@@ -1,0 +1,29 @@
+:root {
+  color-scheme: light;
+
+  /* Registered Post: kraft envelope, form stock, label blue, stamp ink. */
+  --kraft: #c7a272;
+  --kraft-fibre: #b38c5b;
+  --stock: #f4efe2;
+  --stock-shade: #e9e1cd;
+  --ink: #15140f;
+  --ink-soft: #4a4436;
+  --ink-faint: #7a7160;
+  --label: #1d3f8f;
+  --label-deep: #16326f;
+  --label-ink: #f4efe2;
+  --label-ink-soft: #c9d3ea;
+  --stamp: #b8323a;
+  --stamp-ink: #fbf6ea;
+
+  --font-display: "Archivo Variable", "Archivo", sans-serif;
+  --font-body: "Archivo Variable", "Archivo", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --rule-outer: 2px solid var(--ink);
+  --rule-row: 1px solid var(--ink);
+  --perforation: 2px dashed var(--ink);
+
+  --gutter: clamp(16px, 3.9vw, 56px);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
