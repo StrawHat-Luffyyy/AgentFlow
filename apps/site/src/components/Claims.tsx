@@ -14,25 +14,25 @@ export function Claims() {
   return (
     <section className="sheet sheet--claims" aria-labelledby="claims-title">
       <h2 id="claims-title" className="sheet-title">
-        What AgentFlow does not claim.
+        What AgentFlow does not claim
       </h2>
       <ul className="claims">
         <li>
-          <h3>It did not invent durable execution.</h3>
+          <h3>It did not invent durable execution</h3>
           <p>
             Temporal, DBOS and Cadence established it. AgentFlow is a research runtime that studies restricted, inspectable
             durable execution for agents, on a single-machine testbed, not a production cluster product.
           </p>
         </li>
         <li>
-          <h3>No exactly-once delivery over arbitrary networks.</h3>
+          <h3>No exactly-once delivery over arbitrary networks</h3>
           <p>
             Side-effect safety is a contract. A receiver that deduplicates on the idempotency key records a retried write
             once; anything else stops at <code>UNKNOWN</code> and waits for a person.
           </p>
         </li>
         <li>
-          <h3>DBOS does as well on the common subset.</h3>
+          <h3>DBOS does as well on the common subset</h3>
           <p>
             Across {count(dbos.trials)} DBOS trials ({dbos.scenarios.join(", ")}): committed steps re-run{" "}
             <Tally value={dbos.committedReexecutions} />, duplicate effects <Tally value={dbos.duplicates} />. A DBOS
@@ -41,21 +41,21 @@ export function Claims() {
           <Provenance provenance="measured" source={dbos.source} />
         </li>
         <li>
-          <h3>C1 and C2 are not Temporal and LangGraph.</h3>
+          <h3>C1 and C2 are not Temporal and LangGraph</h3>
           <p>
             They are in-repo reimplementations of the relevant semantics, untuned by those projects' maintainers. C1 records
             every LLM call and ties AgentFlow on the reference workflow.
           </p>
         </li>
         <li>
-          <h3>Small samples, scripted tokens.</h3>
+          <h3>Small samples, scripted tokens</h3>
           <p>
             Real campaigns ran {primary.trialsPerCondition} trials per condition. Token counts come from a scripted provider
             and are word-count estimates, not billed usage. No live-provider campaign has been run.
           </p>
         </li>
         <li>
-          <h3>The large numbers are modelled.</h3>
+          <h3>The large numbers are modelled</h3>
           <p>
             The {count(sweep.trials)}-trial E5 sweep and the {count(granularity.trials)}-trial granularity study come from a
             seeded simulator. They explore design trade-offs and are not evidence about the runtime.

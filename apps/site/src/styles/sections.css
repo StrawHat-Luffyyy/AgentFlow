@@ -13,7 +13,7 @@
 }
 
 .sheet-title {
-  margin: 0 0 20px;
+  margin: 0 0 16px;
   max-width: 30ch;
   font-family: var(--font-display);
   font-stretch: 68%;
@@ -25,15 +25,15 @@
 }
 
 .sheet-lede {
-  margin: -6px 0 22px;
+  margin: 0 0 24px;
   max-width: 70ch;
   color: var(--ink-soft);
   font-size: 1.0625rem;
 }
 
 .sheet-foot {
-  margin: 22px 0 0;
-  padding-top: 14px;
+  margin: 24px 0 0;
+  padding-top: 16px;
   border-top: var(--rule-row);
   padding-right: max(0px, calc(100% - 82ch));
   font-size: 0.9375rem;
@@ -45,8 +45,8 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
-  margin-top: 14px;
+  gap: 4px 8px;
+  margin-top: 16px;
   font-size: 0.8125rem;
 }
 
@@ -108,8 +108,8 @@
 .routing-stage {
   display: grid;
   grid-template-rows: auto auto 1fr;
-  gap: 6px;
-  padding: 14px 14px 18px;
+  gap: 8px;
+  padding: 16px 16px 20px;
   border-right: var(--rule-row);
   position: relative;
 }
@@ -161,7 +161,7 @@
 }
 
 .clause {
-  padding: 18px 24px 22px 0;
+  padding: 16px 24px 24px 0;
   border-bottom: var(--rule-row);
 }
 
@@ -182,7 +182,7 @@
 }
 
 .clause-condition {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   color: var(--ink-soft);
   font-size: 0.9375rem;
 }
@@ -202,7 +202,7 @@
 
 .calls-ledger th,
 .calls-ledger td {
-  padding: 9px 14px 9px 0;
+  padding: 8px 16px 8px 0;
   border-bottom: var(--rule-row);
   text-align: left;
   vertical-align: middle;
@@ -280,7 +280,7 @@
 
 .fault-picker legend {
   padding: 0;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   font-weight: 700;
   font-size: 0.9375rem;
 }
@@ -359,7 +359,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 16px;
+  padding: 12px 16px;
   border-bottom: var(--rule-outer);
 }
 
@@ -474,7 +474,7 @@
 }
 
 .copy-measured {
-  margin: 14px 16px 0;
+  margin: 16px 16px 0;
   display: grid;
 }
 
@@ -532,7 +532,7 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 16px 32px;
-  padding: 22px var(--gutter) 28px;
+  padding: 24px var(--gutter) 28px;
   border-top: 3px solid var(--ink);
   font-size: 0.9375rem;
 }
@@ -568,7 +568,7 @@
 
 @media (max-width: 760px) {
   .sheet {
-    padding: 22px 18px 26px;
+    padding: 24px 16px 24px;
   }
   .sheets {
     gap: 24px;
@@ -608,4 +608,10 @@
   .copy-state {
     grid-column: 2;
   }
+}
+
+.clause-sources {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
 }

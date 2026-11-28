@@ -18,7 +18,7 @@ interface Clause {
   clause: string;
   condition: string;
   proof: ReactNode;
-  source: string;
+  sources: string[];
 }
 
 export function Clauses() {
@@ -35,7 +35,7 @@ export function Clauses() {
   const clauses: Clause[] = [
     {
       id: "committed",
-      clause: "A committed step is never run again.",
+      clause: "A committed step is never run again",
       condition: "Completions carry the lease epoch. After a crash the scheduler re-claims the step at a higher epoch, so a stale worker's commit is refused.",
       proof: (
         <>
@@ -43,11 +43,11 @@ export function Clauses() {
           <Tally value={a1.committedReexecutions} />
         </>
       ),
-      source: a1.source,
+      sources: [a1.source],
     },
     {
       id: "receiver",
-      clause: "A retried write to a cooperating receiver is recorded once.",
+      clause: "A retried write to a cooperating receiver is recorded once",
       condition:
         "The write is declared RECEIVER_IDEMPOTENT_WRITE. The runtime derives one idempotency key from the run, step and effect, and the receiver deduplicates on it.",
       proof: (
@@ -57,11 +57,11 @@ export function Clauses() {
           E5 trials and {a0e6.duplicates} of {a0e6.trials} E6 trials.
         </>
       ),
-      source: "real-a0-ablation",
+      sources: [a1.source, a0e5.source],
     },
     {
       id: "unknown",
-      clause: "An ambiguous write stops; it is not resent.",
+      clause: "An ambiguous write stops; it is not resent",
       condition:
         "A write to a receiver that cannot deduplicate is UNSAFE_WRITE. After a crash its outcome is UNKNOWN, the run waits for RECONCILIATION, and an operator decides.",
       proof: (
@@ -70,11 +70,11 @@ export function Clauses() {
           with duplicate effects: <Tally value={e6.duplicates} />
         </>
       ),
-      source: e6.source,
+      sources: [e6.source],
     },
     {
       id: "approval",
-      clause: "A pending approval survives a restart.",
+      clause: "A pending approval survives a restart",
       condition: "The run waits in PostgreSQL without holding a worker. The reviewer approves the exact payload hash, with a role the server checks.",
       proof: (
         <>
@@ -83,14 +83,14 @@ export function Clauses() {
           <Tally value={e7.repeatedLlmCalls} />, against {count(b0e7.repeatedLlmCalls)} for the volatile B0.
         </>
       ),
-      source: e7.source,
+      sources: [e7.source],
     },
   ];
 
   return (
     <section className="sheet" aria-labelledby="clauses-title">
       <h2 id="clauses-title" className="sheet-title">
-        What survives a SIGKILL, and the condition attached to each.
+        What survives a SIGKILL, and the condition attached to each
       </h2>
       <div className="clauses" role="list">
         {clauses.map((item) => (
@@ -98,7 +98,11 @@ export function Clauses() {
             <h3 className="clause-head">{item.clause}</h3>
             <p className="clause-condition">{item.condition}</p>
             <p className="clause-proof">{item.proof}</p>
-            <Provenance provenance="measured" source={item.source} />
+            <div className="clause-sources">
+              {item.sources.map((source) => (
+                <Provenance key={source} provenance="measured" source={source} />
+              ))}
+            </div>
           </article>
         ))}
       </div>

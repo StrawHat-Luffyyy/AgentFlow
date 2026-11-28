@@ -31,7 +31,7 @@ export function RoutingSlip() {
   return (
     <section className="sheet" aria-labelledby="routing-title">
       <h2 id="routing-title" className="sheet-title">
-        PostgreSQL decides what runs. The queue only carries the note.
+        PostgreSQL decides what runs. The queue only carries the note
       </h2>
       <ol className="routing">
         {STAGES.map((stage, index) => (

@@ -68,7 +68,7 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 18px var(--gutter);
+  padding: 16px var(--gutter);
   border-bottom: 3px solid var(--ink);
 }
 

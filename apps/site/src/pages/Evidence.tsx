@@ -34,7 +34,7 @@ export function Evidence() {
 
       <section aria-labelledby="measured-title" className="ledger-section">
         <h2 id="measured-title" className="section-title">
-          Measured: real processes, real crashes.
+          Measured: real processes, real crashes
         </h2>
         {measured.map((campaign) => (
           <MeasuredLedger key={campaign.dir} campaign={campaign} />
@@ -43,7 +43,7 @@ export function Evidence() {
 
       <section aria-labelledby="simulated-title" className="ledger-section ledger-section--simulated">
         <h2 id="simulated-title" className="section-title">
-          Modelled: the seeded simulator, not the runtime.
+          Modelled: the seeded simulator, not the runtime
         </h2>
         <p className="section-lede">
           The simulator's latencies are fixed per-operation constants plus a sampled checkpoint cost, and its receiver behaviour
@@ -57,7 +57,7 @@ export function Evidence() {
 
       <section id="scenarios" aria-labelledby="glossary-title" className="sheet">
         <h2 id="glossary-title" className="sheet-title">
-          Scenarios and systems.
+          Scenarios and systems
         </h2>
         <div className="glossary">
           <dl>
@@ -85,7 +85,7 @@ export function Evidence() {
 
       <section id="limitations" aria-labelledby="limits-title" className="sheet">
         <h2 id="limits-title" className="sheet-title">
-          Limitations and threats to validity.
+          Limitations and threats to validity
         </h2>
         <ul className="limits">
           <li>

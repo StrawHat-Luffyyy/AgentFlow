@@ -50,7 +50,7 @@
 .ledger {
   background: var(--stock);
   border: var(--rule-outer);
-  padding: 24px 32px 26px;
+  padding: 24px 32px 28px;
   position: relative;
   min-width: 0;
   scroll-margin-top: 16px;
@@ -74,11 +74,11 @@
 }
 
 .ledger-head {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .ledger-title {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   font-family: var(--font-display);
   font-stretch: 75%;
   font-weight: 850;
@@ -90,7 +90,7 @@
   margin: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 28px;
+  gap: 8px 28px;
   font-size: 0.875rem;
 }
 
@@ -155,7 +155,7 @@
 }
 
 .ledger-note {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   font-size: 0.875rem;
   color: var(--ink-soft);
 }
@@ -229,7 +229,7 @@
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
   column-gap: 16px;
-  padding: 18px 0 20px;
+  padding: 16px 0 20px;
   border-bottom: var(--rule-row);
 }
 
@@ -247,7 +247,7 @@
 
 .field h3 {
   margin: 0 0 6px;
-  font-size: 1.1875rem;
+  font-size: 1.25rem;
   font-weight: 800;
 }
 
@@ -267,7 +267,7 @@
 }
 
 .code-block figcaption {
-  padding: 7px 112px 7px 14px;
+  padding: 8px 112px 8px 16px;
   border-bottom: 1px solid rgb(244 239 226 / 0.3);
   font-size: 0.8125rem;
   color: #cfc7b3;
@@ -275,7 +275,7 @@
 
 .code-block pre {
   margin: 0;
-  padding: 12px 14px 14px;
+  padding: 12px 16px 16px;
   overflow-x: auto;
   font-size: 0.875rem;
   line-height: 1.55;
@@ -318,12 +318,12 @@
     gap: 24px;
   }
   .ledger {
-    padding: 18px 16px 20px;
+    padding: 16px 16px 20px;
   }
   .model-stamp {
     position: static;
     display: inline-block;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
   }
   .glossary {
     grid-template-columns: minmax(0, 1fr);
@@ -333,10 +333,10 @@
     column-gap: 10px;
   }
   .code-block figcaption {
-    padding-right: 14px;
+    padding-right: 16px;
   }
   .code-copy {
     position: static;
-    margin: 0 14px 12px;
+    margin: 0 16px 12px;
   }
 }

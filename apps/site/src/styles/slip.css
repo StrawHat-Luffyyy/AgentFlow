@@ -13,7 +13,7 @@
 }
 
 .slip-form {
-  padding: 30px 48px 32px;
+  padding: 28px 48px 32px;
   border-right: var(--perforation);
   min-width: 0;
 }
@@ -32,6 +32,15 @@
   line-height: 0.9;
   letter-spacing: -0.015em;
   text-wrap: balance;
+}
+
+.form-title-line {
+  display: block;
+}
+
+/* The actions lead the scan history, so the primary action is in the first viewport at every width. */
+.slip-actions--lead {
+  margin: 0 0 28px;
 }
 
 .form-title--small {
@@ -59,7 +68,7 @@
 .scan-history caption {
   caption-side: bottom;
   text-align: left;
-  padding-top: 10px;
+  padding-top: 12px;
   font-family: var(--font-body);
   font-size: 0.875rem;
   color: var(--ink-soft);
@@ -207,15 +216,15 @@
   padding: 28px 28px 32px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 24px;
   min-width: 0;
 }
 
 .reg-head {
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding-bottom: 18px;
+  gap: 16px;
+  padding-bottom: 16px;
   border-bottom: 2px solid var(--label-ink);
 }
 
@@ -288,16 +297,17 @@
 
 .receipt-card {
   position: relative;
-  margin-top: auto;
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-rows: auto 1fr;
   background: var(--stock);
   color: var(--ink);
-  padding: 18px 18px 22px;
-  min-height: 176px;
+  padding: 16px 16px 24px;
+  min-height: 280px;
 }
 
 .receipt-text {
   margin: 0;
-  max-width: calc(100% - 150px);
   font-weight: 800;
   font-size: 1rem;
   line-height: 1.3;
@@ -315,17 +325,17 @@
   font-size: 0.75rem;
 }
 
+/* The stamp is the label's one large mark, centred in the receipt card as on a returned slip. */
 .stamp {
-  position: absolute;
-  right: 16px;
-  bottom: 14px;
-  width: 150px;
-  height: 150px;
-  margin: 0;
+  align-self: center;
+  justify-self: center;
+  width: 188px;
+  height: 188px;
+  margin: 12px 0 0;
   border: 5px solid var(--stamp);
   border-radius: 50%;
   outline: 2px solid var(--stamp);
-  outline-offset: -14px;
+  outline-offset: -16px;
   color: var(--stamp);
   display: grid;
   place-content: center;
@@ -342,19 +352,19 @@
 
 .stamp-top {
   font-weight: 800;
-  font-size: 0.875rem;
+  font-size: 1rem;
 }
 
 .stamp-mid {
   font-family: var(--font-display);
   font-stretch: 70%;
   font-weight: 900;
-  font-size: 1.75rem;
+  font-size: 2.25rem;
 }
 
 .stamp-date {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
 }
 
 @keyframes stamp-press {
@@ -394,16 +404,16 @@
     border-bottom: 0;
   }
   .receipt-card {
-    min-height: 168px;
+    min-height: 260px;
   }
 }
 
 @media (max-width: 560px) {
   .site-bar {
-    padding-block: 14px;
+    padding-block: 12px;
   }
   .wordmark {
-    font-size: 1.4rem;
+    font-size: 1.375rem;
   }
   .site-bar nav {
     gap: 14px;
@@ -413,7 +423,7 @@
     margin: 16px var(--gutter) 32px;
   }
   .slip-form {
-    padding: 22px 18px 26px;
+    padding: 24px 16px 24px;
   }
   .form-title {
     font-size: 2.75rem;
@@ -454,7 +464,7 @@
     padding-left: 6px;
   }
   .reg-label {
-    padding: 22px 18px 24px;
+    padding: 24px 16px 24px;
   }
   .field-button {
     flex: 1 1 100%;

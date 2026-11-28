@@ -13,12 +13,22 @@ export function TrackingSlip() {
     <article className="slip" aria-labelledby="slip-title">
       <div className="slip-form">
         <h1 id="slip-title" className="form-title">
-          Every step postmarked. No write blindly resent.
+          <span className="form-title-line">Every step postmarked</span>
+          <span className="form-title-line">No write blindly resent</span>
         </h1>
         <p className="form-lede">
           AgentFlow is a durable workflow runtime for AI agents. Each step commits to PostgreSQL before the next one starts,
           so a killed worker loses at most the step in flight, never the steps already committed.
         </p>
+
+        <div className="slip-actions slip-actions--lead">
+          <Link className="field-button field-button--primary" to="/docs#run-locally">
+            Run it locally
+          </Link>
+          <Link className="field-button" to="/evidence">
+            Read the evidence
+          </Link>
+        </div>
 
         <table className="scan-history">
           <caption>
@@ -51,15 +61,6 @@ export function TrackingSlip() {
             ))}
           </tbody>
         </table>
-
-        <div className="slip-actions">
-          <Link className="field-button field-button--primary" to="/docs#run-locally">
-            Run it locally
-          </Link>
-          <Link className="field-button" to="/evidence">
-            Read the evidence
-          </Link>
-        </div>
       </div>
 
       <RegistrationLabel />

@@ -23,7 +23,7 @@ export function CallsLedger() {
   return (
     <section className="sheet" aria-labelledby="calls-title">
       <h2 id="calls-title" className="sheet-title">
-        A crash in the middle of an agent loop costs only the call in flight, when each call is journalled.
+        A crash in the middle of an agent loop costs only the call in flight, when each call is journalled
       </h2>
       <p className="sheet-lede">
         One step makes {calls} LLM calls. The worker is killed after call {crashTurn} has been journalled. Each row is one

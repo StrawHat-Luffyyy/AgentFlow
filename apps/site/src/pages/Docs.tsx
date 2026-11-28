@@ -42,7 +42,7 @@ export function Docs() {
 
       <section id="run-locally" className="sheet docs-section" aria-labelledby="run-locally-title">
         <h2 id="run-locally-title" className="sheet-title">
-          Run it locally.
+          Run it locally
         </h2>
         <ol className="fields">
           <li className="field">
@@ -90,7 +90,7 @@ export function Docs() {
 
       <section id="use-it" className="sheet docs-section" aria-labelledby="use-it-title">
         <h2 id="use-it-title" className="sheet-title">
-          Run the reference workflow.
+          Run the reference workflow
         </h2>
         <p className="sheet-lede">
           From the console: New run, Cloud comparison, Scripted. From the terminal, the <code>agentflow</code> CLI does the
@@ -130,7 +130,7 @@ export function Docs() {
 
       <section id="tests" className="sheet docs-section" aria-labelledby="tests-title">
         <h2 id="tests-title" className="sheet-title">
-          Run the tests.
+          Run the tests
         </h2>
         <p className="sheet-lede">
           Integration tests truncate <code>agentflow_test</code> and refuse any database whose name does not end in{" "}
@@ -144,7 +144,7 @@ export function Docs() {
 
       <section id="evaluation" className="sheet docs-section" aria-labelledby="evaluation-title">
         <h2 id="evaluation-title" className="sheet-title">
-          Reproduce the evidence.
+          Reproduce the evidence
         </h2>
         <p className="sheet-lede">
           Real campaigns spawn separate API, worker and baseline processes and need PostgreSQL databases whose names end in{" "}

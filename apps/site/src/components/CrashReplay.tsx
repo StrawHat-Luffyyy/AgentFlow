@@ -46,7 +46,7 @@ export function CrashReplay() {
   return (
     <section className="sheet sheet--replay" aria-labelledby="replay-title">
       <h2 id="replay-title" className="sheet-title">
-        Pick a fault. Compare the volatile copy with the durable one.
+        Pick a fault. Compare the volatile copy with the durable one
       </h2>
       <fieldset className="fault-picker">
         <legend>Fault to inject</legend>
