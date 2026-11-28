@@ -18,6 +18,8 @@
     "dev:api": "pnpm --filter @agentflow/api dev",
     "dev:worker": "pnpm --filter @agentflow/worker dev",
     "dev:web": "pnpm --filter @agentflow/web dev",
+    "dev:site": "pnpm --filter @agentflow/site dev",
+    "build:site": "pnpm --filter @agentflow/site build",
     "eval:simulate": "pnpm --filter @agentflow/evaluation run simulate",
     "eval:demo": "node --import tsx packages/evaluation/src/real-runner.ts --systems A1 --scenarios DEMO --lease-ms 15000",
     "test:gemini-live": "vitest run tests/integration/gemini-live.test.ts",
