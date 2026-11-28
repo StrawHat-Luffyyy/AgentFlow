@@ -17,6 +17,8 @@ pnpm db:migrate                        # applies packages/db/migrations/*.sql in
 pnpm dev:api                           # Express API :3000 — refuses to start without AGENTFLOW_AUTH_CREDENTIALS
 pnpm dev:worker                        # BullMQ worker
 pnpm dev:web                           # Vite dashboard :4173, proxies /api -> :3000
+pnpm dev:site                          # public project site :4190 (static; no API needed)
+pnpm build:site                        # site typecheck + vite build + dist/404.html; SITE_BASE sets a sub-path
 pnpm agentflow <command>               # terminal CLI (apps/cli) against a running API; see README §13.7
 pnpm typecheck                         # per-package tsc --noEmit
 pnpm build                             # same as typecheck for most packages; web also runs vite build
@@ -77,6 +79,8 @@ Packages:
 - `telemetry` — OpenTelemetry setup (imported via each app's `instrumentation.ts`).
 
 `apps/cli` is the `agentflow` terminal client: Commander commands over a typed `ApiClient` (the only HTTP code), testable via `run(argv, io)`. It must only import `@agentflow/shared` from the workspace (it is kept bundle-ready) and never touches Postgres. `apps/web` is a React 19 + Vite operations dashboard talking to the API through the `/api` proxy (`src/api.ts`).
+
+`apps/site` is the public project site (React 19 + Vite, static). Every evaluation figure it shows is read at build time by a Vite plugin (`apps/site/evidence/load.ts` → `virtual:evidence`, typed via `src/data.ts`) from the campaigns cited in README §15; pages render values from `evidence/derive.ts`, never hand-typed numbers. When README §15 gains or drops a cited campaign, update `MEASURED_CAMPAIGNS` / `SIMULATED_CAMPAIGNS` in `load.ts` and `tests/unit/site-evidence.test.ts` together. Its visual system is in `apps/site/DESIGN.md`; the direction contract lives in `apps/site/.impeccable/surfaces/`.
 
 ## Repo notes
 

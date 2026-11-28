@@ -161,7 +161,8 @@ AgentFlow/
 │   ├── api/                 # Express 5 control API, dual auth, scheduler, outbox
 │   ├── cli/                 # `agentflow` terminal CLI (thin HTTP client of the API)
 │   ├── worker/              # BullMQ worker process, fenced claim, execution
-│   └── web/                 # React 19 / Vite operations console (session auth)
+│   ├── web/                 # React 19 / Vite operations console (session auth)
+│   └── site/                # Public project site (static SPA; figures read from evaluation-results/ at build)
 ├── packages/
 │   ├── config/              # Environment configuration & validation (native .env loading)
 │   ├── db/                  # PostgreSQL pool, migrations (runs, approvals, sessions, users)
@@ -479,10 +480,10 @@ The operations dashboard is served at `http://localhost:4173` and proxies `/api`
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 303 unit + 62 integration, plus 3 live-Gemini and 3 live-Groq tests that run only when the key is configured
+# Complete test suite: 312 unit + 62 integration, plus 3 live-Gemini and 3 live-Groq tests that run only when the key is configured
 pnpm test
 
-# Fast in-memory unit tests only (303 tests, no Postgres/Redis required)
+# Fast in-memory unit tests only (312 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
 
 # Real PostgreSQL + Redis integration tests only
@@ -583,6 +584,20 @@ pnpm --silent agentflow runs list --json | jq -r '.runs[] | select(.publicStatus
 | 13 | `watch`: `--timeout` elapsed |
 | 130 | Interrupted (Ctrl-C); the run itself is unaffected |
 
+### 8. Build the Public Site
+
+`apps/site` is the public project site: a landing page built around the measured audit DEMO run, an evidence ledger for every campaign cited in §15, and condensed docs. It needs no API, database or credentials.
+
+```powershell
+pnpm dev:site        # Vite dev server on http://localhost:4190
+pnpm build:site      # typecheck, static build to apps/site/dist, plus dist/404.html for GitHub Pages
+```
+
+- **Evidence is read at build time.** A Vite plugin (`apps/site/evidence/`) loads `manifest.json` and `summary.json` for exactly the campaigns cited in §15, and `evidence.jsonl` of the audit DEMO. It validates them with zod and exposes them as `virtual:evidence`. A missing campaign or a schema mismatch fails the build, and no evaluation figure is written into the page source. `tests/unit/site-evidence.test.ts` checks the derived figures against the results stated in §9.
+- **Measured and simulated stay apart.** Simulator campaigns are rendered on their own stock and labelled as model output.
+- **Hosting.** Set `SITE_BASE` for a sub-path, for example `$env:SITE_BASE = '/AgentFlow/'` for a GitHub Pages project site. `apps/site/vercel.json` holds the SPA rewrite for Vercel. No deployment is configured.
+- **Design system.** `apps/site/DESIGN.md` records the site's visual system.
+
 ---
 
 ## 14. Evaluation Commands
@@ -652,8 +667,8 @@ Real campaign directories contain `manifest.json` (source revision, hash of the 
 ## 16. Status
 
 - **TypeScript AgentFlow Runtime:** **IMPLEMENTED & EVALUATED (MVP scope)**  
-  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 304 unit/integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
+  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 312 unit and 62 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
 - **Evaluation Artifacts:** **REAL SMALL-SAMPLE CAMPAIGNS + LABELLED SIMULATIONS**  
-  Real process campaigns (160 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
+  Real process campaigns (280 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
 - **Python Execute → Remember → Control Prototype:** **UNIMPLEMENTED / CONCEPTUAL**  
   The Python prototype remains a conceptual research design documented in early design notes; zero Python code exists in this repository.
