@@ -9,6 +9,8 @@ import { App } from "./App.js";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/slip.css";
+import "./styles/sections.css";
+import "./styles/pages.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

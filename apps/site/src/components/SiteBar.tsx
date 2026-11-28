@@ -1,6 +1,5 @@
 import { Link, NavLink } from "react-router";
-
-export const REPOSITORY_URL = "https://github.com/StrawHat-Luffyyy/AgentFlow";
+import { REPOSITORY_URL } from "../lib/format.js";
 
 export function SiteBar() {
   return (

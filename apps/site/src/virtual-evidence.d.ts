@@ -1,5 +1,5 @@
 declare module "virtual:evidence" {
-  import type { Evidence } from "../evidence/schema.js";
-  const evidence: Evidence;
+  // Typed in src/data.ts; an ambient declaration cannot import the schema types by relative path.
+  const evidence: unknown;
   export default evidence;
 }

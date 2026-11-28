@@ -1,8 +1,8 @@
 import { Link } from "react-router";
-import evidence from "virtual:evidence";
+import { evidence } from "../data.js";
 import { measuredCampaign } from "../../evidence/derive.js";
+import { campaignUrl } from "../lib/format.js";
 import { scanRows } from "../lib/slip.js";
-import { REPOSITORY_URL } from "./SiteBar.js";
 
 export function TrackingSlip() {
   const trace = evidence.demo;
@@ -23,7 +23,7 @@ export function TrackingSlip() {
         <table className="scan-history">
           <caption>
             Scan history of one measured run: {trace.steps.length} steps, {trace.faults} injected SIGKILLs, read from{" "}
-            <a href={`${REPOSITORY_URL}/tree/main/evaluation-results/${trace.dir}`} rel="noreferrer">
+            <a href={campaignUrl(trace.dir)} rel="noreferrer">
               evaluation-results/{trace.dir}
             </a>{" "}
             ({campaign.provider} provider, {trace.recordedOn}).
