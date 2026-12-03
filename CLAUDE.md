@@ -27,8 +27,8 @@ pnpm build                             # same as typecheck for most packages; we
 Tests (Vitest, run from repo root; no vitest config file):
 
 ```bash
-pnpm test                                          # unit + integration (+ live-provider tests whenever GEMINI_API_KEY/GROQ_API_KEY is set: they spend tokens)
-pnpm exec vitest run --no-file-parallelism --exclude "**/*-live.test.ts"   # everything except the live-provider tests
+pnpm test                                          # unit + integration; live-provider tests are skipped
+pnpm test:gemini-live / pnpm test:groq-live        # opt-in live tests (--mode live, or AGENTFLOW_LIVE_TESTS=1); spend tokens
 pnpm test:integration                              # needs live Postgres + Redis
 pnpm exec vitest run tests/unit/harness.test.ts          # single file
 pnpm exec vitest run tests/unit/harness.test.ts -t "provider adapters"   # single test/describe by name

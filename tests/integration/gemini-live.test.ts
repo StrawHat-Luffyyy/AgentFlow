@@ -1,15 +1,9 @@
 import { GeminiProvider, type ProviderExecutionContext } from "@agentflow/harness";
 import { describe, expect, it } from "vitest";
+import { liveKey } from "./live-opt-in.js";
 
-if (!process.env.GEMINI_API_KEY) {
-  try {
-    process.loadEnvFile?.();
-  } catch {
-    // ignore if .env is missing
-  }
-}
-
-const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
+// Runs only when requested (pnpm test:gemini-live or AGENTFLOW_LIVE_TESTS=1) and a key is set.
+const hasGeminiKey = liveKey("GEMINI_API_KEY") !== undefined;
 const geminiModel = process.env.GEMINI_MODEL || "gemini-3.5-flash";
 
 const liveContext: ProviderExecutionContext = {

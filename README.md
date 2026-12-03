@@ -492,12 +492,9 @@ pnpm dev:web                        # the console still runs from Vite and proxi
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 315 unit + 62 integration, plus 3 live-Gemini and 3 live-Groq tests.
-# The live tests run whenever GEMINI_API_KEY / GROQ_API_KEY is set (including from .env) and spend tokens on that key.
+# Complete test suite: 315 unit + 62 integration. The 6 live-provider tests are skipped here,
+# even when a key is set, so this never spends tokens.
 pnpm test
-
-# Everything except the live-provider tests
-pnpm exec vitest run --no-file-parallelism --exclude "**/*-live.test.ts"
 
 # Fast in-memory unit tests only (315 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
@@ -512,7 +509,8 @@ pnpm test:e2e
 # Regenerate docs/screenshots (includes a worker crash at the E2B boundary and its recovery)
 pnpm screenshots
 
-# Live provider integration tests (run when GEMINI_API_KEY / GROQ_API_KEY is configured)
+# Live provider integration tests: opt-in. They call the real API and spend tokens on your key,
+# so they run only through these scripts (or with AGENTFLOW_LIVE_TESTS=1), and only when the key is set.
 pnpm test:gemini-live
 pnpm test:groq-live
 
