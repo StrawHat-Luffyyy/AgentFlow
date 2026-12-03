@@ -57,7 +57,8 @@ export function Docs() {
             <h3>Create credentials</h3>
             <p>
               The console signs in with a password; the CLI and runners use a bearer token, provisioned as its SHA-256 hash.
-              The API refuses to start without <code>AGENTFLOW_AUTH_CREDENTIALS</code>.
+              The API starts once either is set: <code>AGENTFLOW_ADMIN_PASSWORD</code> or a credential in{" "}
+              <code>AGENTFLOW_AUTH_CREDENTIALS</code>.
             </p>
             <CodeBlock label="Console password, in .env" code={`AGENTFLOW_ADMIN_PASSWORD="ChooseYourSecurePassword"\nAGENTFLOW_ADMIN_USERNAME="admin"`} />
             <CodeBlock label="Generate a bearer token and its hash" code={TOKEN_GENERATOR} />
