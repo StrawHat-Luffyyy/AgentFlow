@@ -478,8 +478,15 @@ pnpm dev:worker
 pnpm dev:web
 ```
 The operations dashboard is served at `http://localhost:4173` and proxies `/api` to `http://127.0.0.1:3000`. Sign in with:
-- **Username:** `admin` (or `acceptance-owner`)
+- **Username:** the value of `AGENTFLOW_ADMIN_USERNAME` (default `admin`; the user's id is `acceptance-owner`, which is not a login name)
 - **Password:** The password configured in `AGENTFLOW_ADMIN_PASSWORD`
+
+**Or run the API and worker in Docker.** `docker-compose.yml` also defines `api` and `worker` services built from `infra/docker/Dockerfile`. Compose passes them `AGENTFLOW_AUTH_CREDENTIALS`, `AGENTFLOW_ADMIN_USERNAME`, `AGENTFLOW_ADMIN_PASSWORD`, `AGENTFLOW_MODEL_PRICES` and the Gemini/Groq keys and models from your shell or `.env`. As in local development, the API starts only if a credential or the admin password is set.
+
+```powershell
+docker compose up -d --build        # postgres, redis, api (:3000) and worker
+pnpm dev:web                        # the console still runs from Vite and proxies to :3000
+```
 
 ### 5. Run Test Suites
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
