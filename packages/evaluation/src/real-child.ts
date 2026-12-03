@@ -16,6 +16,7 @@ import { redisConnection } from "../../../apps/api/src/redis.js";
 import { processOperationJob } from "../../../apps/worker/src/worker.js";
 import { referenceDefinition, Evidence, evidenceDatabase, executeCommonOperation, measuredHarness,
   publicationTarget, digest, type LlmRecorder, type RealConfig } from "./real-common.js";
+import { listenWithRetry } from "./runner-config.js";
 
 const config = JSON.parse(process.env.AGENTFLOW_EVALUATION_CONFIG!) as RealConfig;
 const definition = referenceDefinition(config);
@@ -108,26 +109,15 @@ if (role === "api") {
   const scheduler = createRecoveryScheduler(db, 50, 300);
   const port = Number(process.env.AGENTFLOW_API_PORT || config.apiPort || 0);
   const app = createApp(db, queue, readCredentials());
-  const maxAttempts = 15;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const server = app.listen(port, "0.0.0.0", () => {
-          const address = server.address();
-          notify({ ready: true, port: typeof address === "object" && address ? address.port : port });
-          resolve();
-        });
-        server.once("error", (err) => reject(err));
-      });
-      break;
-    } catch (error: any) {
-      if (error?.code === "EADDRINUSE" && attempt < maxAttempts) {
-        await delay(300);
-        continue;
-      }
-      throw error;
-    }
-  }
+  // A killed API can leave the port held briefly; retry the bind while it is EADDRINUSE.
+  await listenWithRetry(() => new Promise<void>((resolve, reject) => {
+    const server = app.listen(port, "0.0.0.0", () => {
+      const address = server.address();
+      notify({ ready: true, port: typeof address === "object" && address ? address.port : port });
+      resolve();
+    });
+    server.once("error", (err) => reject(err));
+  }), { attempts: 15, delayMs: 300 });
   dispatcher.start(); scheduler.start();
 } else if (role === "worker") {
   const starts = new Map<string, number>();

@@ -319,7 +319,7 @@ The simulator uses the same scenario names, but its fault positions are not iden
 10. **Recovery 3:** after lease expiry, attempt 2 presents the same idempotency key; the receiver returns the existing receipt and the final checkpoint commits.
 11. **Ledger truth:** the independent receiver ledger holds exactly one publication effect (`duplicateEffects = 0`) and the run ends `SUCCEEDED`.
 
-Use `--non-interactive` to skip the dashboard wait and `--no-keep-alive` to exit when the run finishes. Unless `AGENTFLOW_DEMO_TOKEN` or `--token` is set, the DEMO API on port 3000 accepts a fixed, publicly known bearer token (`packages/evaluation/src/real-runner.ts`), so run it only on loopback. Evidence:
+Use `--non-interactive` to skip the dashboard wait and `--no-keep-alive` to exit when the run finishes. The DEMO API listens on all interfaces (`0.0.0.0:3000`) and, unless overridden, accepts publicly known credentials: the bearer token `DEMO_TOKEN` in `packages/evaluation/src/runner-config.ts` (override with `AGENTFLOW_DEMO_TOKEN` or `--token`) and the console password `demo-operator-2026` (override with `AGENTFLOW_ADMIN_PASSWORD`). Run it only on a machine and network you trust. Evidence:
 
 - [`evaluation-results/real-1791004304094-c27bb567/`](evaluation-results/real-1791004304094-c27bb567/) — original acceptance run (revision `a2fdfed`, supervisor approval).
 - [`evaluation-results/real-demo-audit-20261004/`](evaluation-results/real-demo-audit-20261004/) — re-run during the final audit (revision `06cbe43` plus the audit diff, approval submitted through the dashboard): `SUCCEEDED`, 0 committed re-executions, 0 repeated LLM calls, 1 receiver effect, crash-to-resume 14.7–15.2 s with the 15 s lease.
@@ -492,14 +492,14 @@ pnpm dev:web                        # the console still runs from Vite and proxi
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 312 unit + 62 integration, plus 3 live-Gemini and 3 live-Groq tests.
+# Complete test suite: 315 unit + 62 integration, plus 3 live-Gemini and 3 live-Groq tests.
 # The live tests run whenever GEMINI_API_KEY / GROQ_API_KEY is set (including from .env) and spend tokens on that key.
 pnpm test
 
 # Everything except the live-provider tests
 pnpm exec vitest run --no-file-parallelism --exclude "**/*-live.test.ts"
 
-# Fast in-memory unit tests only (312 tests, no Postgres/Redis required)
+# Fast in-memory unit tests only (315 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
 
 # Real PostgreSQL + Redis integration tests only
@@ -741,7 +741,7 @@ Real campaign directories contain `manifest.json` (source revision, hash of the 
 ## 16. Status
 
 - **TypeScript AgentFlow Runtime:** **IMPLEMENTED & EVALUATED (MVP scope)**  
-  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 312 unit and 62 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
+  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 315 unit and 62 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
 - **Evaluation Artifacts:** **REAL SMALL-SAMPLE CAMPAIGNS + LABELLED SIMULATIONS**  
   Real process campaigns (280 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
 - **Python Execute → Remember → Control Prototype:** **UNIMPLEMENTED / CONCEPTUAL**  

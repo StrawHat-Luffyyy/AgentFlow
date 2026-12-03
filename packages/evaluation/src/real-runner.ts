@@ -16,10 +16,9 @@ import { Evidence, evidenceDatabase, installEvidenceSchema, isAgentFlowSystem, p
 import { llmEventMetrics } from "./real-metrics.js";
 import { costGuardTripped, projectCampaign, renderProjection } from "./campaign-plan.js";
 import { writeTokenReport } from "./token-report.js";
+import { argumentReader, parseSupervisorConfig } from "./runner-config.js";
 
-function argument(name: string, fallback: string): string {
-  const index = process.argv.indexOf(name); return index < 0 ? fallback : process.argv[index + 1]!;
-}
+const argument = argumentReader(process.argv);
 const seed = Number(argument("--seed", "42"));
 const trials = Number(argument("--trials", "1"));
 const systems = argument("--systems", "B0,B1,A1").split(",") as RealSystem[];
@@ -86,15 +85,9 @@ if (dryRun) {
 }
 const campaign = `real-${Date.now()}-${randomUUID().slice(0, 8)}`;
 const output = resolve(argument("--output", `evaluation-results/${campaign}`));
-const isDemo = scenarios.includes("DEMO");
-const defaultPort = isDemo ? "3000" : "0";
-const apiPort = Number(process.env.AGENTFLOW_API_PORT || argument("--api-port", defaultPort));
-const token = process.env.AGENTFLOW_DEMO_TOKEN || argument("--token", "") || (isDemo ? "agentflow-demo-token-12345678901234567890123456789012" : randomBytes(32).toString("hex"));
-const isInteractive = isDemo && argument("--non-interactive", "") === "";
-const interactiveTimeoutMs = Number(argument("--approval-timeout-ms", "120000"));
-const approvalDelayMs = Number(argument("--approval-delay-ms", isDemo ? "6000" : "0"));
+const { isDemo, apiPort, token, isInteractive, interactiveTimeoutMs, approvalDelayMs, keepAlive } =
+  parseSupervisorConfig(process.argv, process.env, scenarios, () => randomBytes(32).toString("hex"));
 const defaultDelayMs = isDemo ? "500" : "0";
-const keepAlive = isDemo ? argument("--no-keep-alive", "") === "" : (argument("--keep-alive", "") !== "" || process.env.AGENTFLOW_KEEP_ALIVE === "true");
 const base: RealConfig = {
   trialId: campaign, system: "A1", scenario: "E0",
   databaseUrl: process.env.EVALUATION_DATABASE_URL ?? "postgresql://agentflow:agentflow@localhost:5432/agentflow_acceptance_eval",

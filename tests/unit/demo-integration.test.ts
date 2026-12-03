@@ -1,126 +1,89 @@
+import { createServer, type Server } from "node:net";
 import { describe, expect, it } from "vitest";
-import { createServer } from "node:net";
+import { DEMO_TOKEN, listenWithRetry, parseSupervisorConfig } from "../../packages/evaluation/src/runner-config.js";
 
-describe("real DEMO configuration and interactive supervisor behavior", () => {
-  function parseDemoConfig(args: string[], env: Record<string, string | undefined> = {}) {
-    const isDemo = args.includes("DEMO");
-    const argument = (name: string, fallback: string) => {
-      const index = args.indexOf(name);
-      return index < 0 ? fallback : args[index + 1]!;
-    };
-    const defaultPort = isDemo ? "3000" : "0";
-    const apiPort = Number(env.AGENTFLOW_API_PORT || argument("--api-port", defaultPort));
-    const token =
-      env.AGENTFLOW_DEMO_TOKEN ||
-      argument("--token", "") ||
-      (isDemo ? "agentflow-demo-token-12345678901234567890123456789012" : "generated-random");
-    const isInteractive = isDemo && argument("--non-interactive", "") === "";
-    const interactiveTimeoutMs = Number(argument("--approval-timeout-ms", "120000"));
-    const approvalDelayMs = Number(argument("--approval-delay-ms", isDemo ? "6000" : "0"));
-    const keepAlive = isDemo
-      ? argument("--no-keep-alive", "") === ""
-      : argument("--keep-alive", "") !== "" || env.AGENTFLOW_KEEP_ALIVE === "true";
+// These exercise the functions real-runner.ts and real-child.ts call, not copies of them.
 
-    return {
-      isDemo,
-      apiPort,
-      token,
-      isInteractive,
-      interactiveTimeoutMs,
-      approvalDelayMs,
-      keepAlive,
-    };
-  }
+const random = () => "random-token";
+const demoArgs = ["--systems", "A1", "--scenarios", "DEMO"];
 
+describe("real runner supervisor configuration", () => {
   it("defaults to port 3000 and the standard demo token for DEMO", () => {
-    const config = parseDemoConfig(["--systems", "A1", "--scenarios", "DEMO"]);
-    expect(config.isDemo).toBe(true);
-    expect(config.apiPort).toBe(3000);
-    expect(config.token).toBe("agentflow-demo-token-12345678901234567890123456789012");
+    const config = parseSupervisorConfig(demoArgs, {}, ["DEMO"], random);
+    expect(config).toMatchObject({ isDemo: true, apiPort: 3000, token: DEMO_TOKEN });
   });
 
-  it("enables interactive approval mode by default for DEMO", () => {
-    const config = parseDemoConfig(["--systems", "A1", "--scenarios", "DEMO"]);
-    expect(config.isInteractive).toBe(true);
-    expect(config.interactiveTimeoutMs).toBe(120000);
+  it("uses a free port and a random token outside DEMO", () => {
+    const config = parseSupervisorConfig(["--scenarios", "E1"], {}, ["E1"], random);
+    expect(config).toMatchObject({ isDemo: false, apiPort: 0, token: "random-token", isInteractive: false, approvalDelayMs: 0 });
   });
 
-  it("disables interactive mode when --non-interactive is specified", () => {
-    const config = parseDemoConfig(["--systems", "A1", "--scenarios", "DEMO", "--non-interactive"]);
-    expect(config.isInteractive).toBe(false);
+  it("detects DEMO from the parsed scenario list, not from a bare argv entry", () => {
+    expect(parseSupervisorConfig(["--scenarios", "E0,DEMO"], {}, ["E0", "DEMO"], random).isDemo).toBe(true);
   });
 
-  it("defaults keep-alive to true for DEMO unless --no-keep-alive is provided", () => {
-    const defaultDemo = parseDemoConfig(["--systems", "A1", "--scenarios", "DEMO"]);
-    expect(defaultDemo.keepAlive).toBe(true);
-
-    const noKeepAlive = parseDemoConfig(["--systems", "A1", "--scenarios", "DEMO", "--no-keep-alive"]);
-    expect(noKeepAlive.keepAlive).toBe(false);
+  it("enables interactive approval for DEMO unless --non-interactive is given", () => {
+    expect(parseSupervisorConfig(demoArgs, {}, ["DEMO"], random)).toMatchObject({ isInteractive: true, interactiveTimeoutMs: 120000 });
+    expect(parseSupervisorConfig([...demoArgs, "--non-interactive"], {}, ["DEMO"], random).isInteractive).toBe(false);
+    expect(parseSupervisorConfig(["--non-interactive", ...demoArgs], {}, ["DEMO"], random).isInteractive).toBe(false);
   });
 
-  it("respects custom port, token, and timeout overrides", () => {
-    const config = parseDemoConfig(
-      ["--systems", "A1", "--scenarios", "DEMO", "--api-port", "3001", "--token", "custom-token-xyz", "--approval-timeout-ms", "30000"],
-    );
-    expect(config.apiPort).toBe(3001);
-    expect(config.token).toBe("custom-token-xyz");
-    expect(config.interactiveTimeoutMs).toBe(30000);
+  it("keeps a DEMO alive unless --no-keep-alive; other campaigns only with --keep-alive or AGENTFLOW_KEEP_ALIVE", () => {
+    expect(parseSupervisorConfig(demoArgs, {}, ["DEMO"], random).keepAlive).toBe(true);
+    expect(parseSupervisorConfig([...demoArgs, "--no-keep-alive"], {}, ["DEMO"], random).keepAlive).toBe(false);
+    expect(parseSupervisorConfig(["--scenarios", "E1"], {}, ["E1"], random).keepAlive).toBe(false);
+    expect(parseSupervisorConfig(["--scenarios", "E1", "--keep-alive"], {}, ["E1"], random).keepAlive).toBe(true);
+    expect(parseSupervisorConfig(["--scenarios", "E1"], { AGENTFLOW_KEEP_ALIVE: "true" }, ["E1"], random).keepAlive).toBe(true);
+  });
+
+  it("lets env and flags override port, token and timeout, env first", () => {
+    const flags = [...demoArgs, "--api-port", "3001", "--token", "custom-token-xyz", "--approval-timeout-ms", "30000"];
+    expect(parseSupervisorConfig(flags, {}, ["DEMO"], random)).toMatchObject({
+      apiPort: 3001, token: "custom-token-xyz", interactiveTimeoutMs: 30000,
+    });
+    expect(parseSupervisorConfig(flags, { AGENTFLOW_API_PORT: "3555", AGENTFLOW_DEMO_TOKEN: "env-token" }, ["DEMO"], random))
+      .toMatchObject({ apiPort: 3555, token: "env-token" });
   });
 });
 
-describe("API port retry and rebind resilience", () => {
-  it("retries port binding on transient EADDRINUSE and binds once available", async () => {
-    // 1. Temporarily occupy a random high port
-    const blocker = createServer();
-    const port = await new Promise<number>((resolve) => {
-      blocker.listen(0, "127.0.0.1", () => {
-        const addr = blocker.address();
-        resolve(typeof addr === "object" && addr ? addr.port : 0);
-      });
+describe("API bind retry (listenWithRetry)", () => {
+  function listen(port: number): Promise<Server> {
+    return new Promise((resolve, reject) => {
+      const server = createServer();
+      server.once("error", reject);
+      server.listen(port, "127.0.0.1", () => resolve(server));
     });
+  }
 
-    expect(port).toBeGreaterThan(0);
-
-    // 2. Simulate the bounded retry logic from real-child.ts
+  it("retries while the port is in use and binds once it is released", async () => {
+    const blocker = await listen(0);
+    const address = blocker.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    setTimeout(() => blocker.close(), 100);
     let attempts = 0;
-    const maxAttempts = 10;
-    const delayMs = 50;
-
-    // Release blocker after 100ms
-    setTimeout(() => {
-      blocker.close();
-    }, 100);
-
-    const boundPort = await new Promise<number>((resolve, reject) => {
-      async function tryBind() {
-        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-          attempts++;
-          try {
-            const server = createServer();
-            await new Promise<void>((res, rej) => {
-              server.listen(port, "127.0.0.1", () => {
-                const a = server.address();
-                server.close();
-                resolve(typeof a === "object" && a ? a.port : port);
-                res();
-              });
-              server.once("error", rej);
-            });
-            return;
-          } catch (err: any) {
-            if (err?.code === "EADDRINUSE" && attempt < maxAttempts) {
-              await new Promise((r) => setTimeout(r, delayMs));
-              continue;
-            }
-            reject(err);
-            return;
-          }
-        }
-      }
-      void tryBind();
-    });
-
-    expect(boundPort).toBe(port);
+    const server = await listenWithRetry(() => { attempts += 1; return listen(port); }, { attempts: 20, delayMs: 25 });
+    const bound = server.address();
+    expect(typeof bound === "object" && bound ? bound.port : 0).toBe(port);
     expect(attempts).toBeGreaterThanOrEqual(2);
+    server.close();
+  });
+
+  it("gives up after the last attempt and rethrows EADDRINUSE", async () => {
+    const blocker = await listen(0);
+    const address = blocker.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    let attempts = 0;
+    await expect(listenWithRetry(() => { attempts += 1; return listen(port); }, { attempts: 3, delayMs: 5 }))
+      .rejects.toMatchObject({ code: "EADDRINUSE" });
+    expect(attempts).toBe(3);
+    blocker.close();
+  });
+
+  it("does not retry other errors", async () => {
+    let attempts = 0;
+    const failure = Object.assign(new Error("denied"), { code: "EACCES" });
+    await expect(listenWithRetry(() => { attempts += 1; return Promise.reject(failure); }, { attempts: 5, delayMs: 5 }))
+      .rejects.toBe(failure);
+    expect(attempts).toBe(1);
   });
 });
