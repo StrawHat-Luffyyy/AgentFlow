@@ -29,15 +29,16 @@ export function ApprovalCard({ approval, onDecided, title = "Approval required",
   }
   return (
     <Card id={`approval-${approval.id}`} title={title} meta={meta ?? `Expires ${formatAbsolute(approval.expiresAt)}`}
-      className="approval-card" actions={<ShieldCheck size={16} aria-hidden="true" />}>
-      <p className="approval-lead">The decision is bound to the exact persisted payload by its hash. A changed payload cannot reuse it.</p>
+      className="border-foreground/70" actions={<ShieldCheck size={16} aria-hidden="true" />}>
+      <div className="flex flex-col gap-4">
+      <p className="text-[13px] text-muted-foreground">The decision is bound to the exact persisted payload by its hash. A changed payload cannot reuse it.</p>
       <KeyValue columns={2} items={[
         { label: "Required role", value: <code>{approval.reviewerRole}</code> },
         { label: "Payload hash", value: <IdChip value={approval.payloadHash} display={`${approval.payloadHash.slice(0, 16)}…`} /> },
       ]} />
       <CodeBlock value={approval.proposal} label="Proposal" maxHeight={260} />
-      <div className="approval-actions">
-        {!canDecide && <span className="approval-note">You need the <code>{approval.reviewerRole}</code> role to decide.</span>}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {!canDecide && <span className="mr-auto text-xs text-muted-foreground">You need the <code>{approval.reviewerRole}</code> role to decide.</span>}
         <Button variant="danger" icon={<X size={16} />} disabled={!canDecide || busy} onClick={() => setConfirm("REJECT")}>Reject</Button>
         <Button variant="primary" icon={<Check size={16} />} disabled={!canDecide || busy} onClick={() => setConfirm("APPROVE")}>Approve</Button>
       </div>
@@ -57,6 +58,7 @@ export function ApprovalCard({ approval, onDecided, title = "Approval required",
           </>
         )}
       />
+      </div>
     </Card>
   );
 }

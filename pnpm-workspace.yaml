@@ -7,3 +7,6 @@ allowBuilds:
   msgpackr-extract: true
   # OpenTelemetry dependency; its install script is not needed and is not run locally.
   protobufjs: false
+  # Gemini SDK: its only install-time script is a no-op preinstall echo. Denying it explicitly keeps
+  # `pnpm install --frozen-lockfile` (Docker image, CI) from failing with ERR_PNPM_IGNORED_BUILDS.
+  "@google/genai": false

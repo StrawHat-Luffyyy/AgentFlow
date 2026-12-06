@@ -14,18 +14,21 @@ Requires Node 24+, pnpm 11.9, and Docker for PostgreSQL 17 + Redis 7.
 pnpm install
 docker compose up -d postgres redis   # fresh volume also creates agentflow_test etc. (infra/docker/init)
 pnpm db:migrate                        # applies packages/db/migrations/*.sql in name order
-pnpm dev:api                           # Express API :3000 — refuses to start without AGENTFLOW_AUTH_CREDENTIALS
+pnpm dev:api                           # Express API :3000 — needs AGENTFLOW_AUTH_CREDENTIALS or AGENTFLOW_ADMIN_PASSWORD; applies pending migrations on start
 pnpm dev:worker                        # BullMQ worker
 pnpm dev:web                           # Vite dashboard :4173, proxies /api -> :3000
+pnpm dev:site                          # public project site :4190 (static; no API needed)
+pnpm build:site                        # site typecheck + vite build + dist/404.html; SITE_BASE sets a sub-path
 pnpm agentflow <command>               # terminal CLI (apps/cli) against a running API; see README §13.7
 pnpm typecheck                         # per-package tsc --noEmit
-pnpm build                             # same as typecheck for most packages; web also runs vite build
+pnpm build                             # same as typecheck for most packages; web and site also run vite build
 ```
 
 Tests (Vitest, run from repo root; no vitest config file):
 
 ```bash
-pnpm test                                          # unit + integration
+pnpm test                                          # unit + integration; live-provider tests are skipped
+pnpm test:gemini-live / pnpm test:groq-live        # opt-in live tests (--mode live, or AGENTFLOW_LIVE_TESTS=1); spend tokens
 pnpm test:integration                              # needs live Postgres + Redis
 pnpm exec vitest run tests/unit/harness.test.ts          # single file
 pnpm exec vitest run tests/unit/harness.test.ts -t "provider adapters"   # single test/describe by name
@@ -35,7 +38,7 @@ Console smoke tests: `pnpm test:e2e` (Playwright, uses the installed Google Chro
 
 Integration tests use `TEST_DATABASE_URL` (default `.../agentflow_test`) and **truncate it** — they refuse any database whose name doesn't end in `_test`/`-test`.
 
-Config is read from `process.env` via zod in `packages/config` (no dotenv loading); `.env.example` lists every variable. `LEASE_HEARTBEAT_MS` must be < `OPERATION_LEASE_MS`. `AGENTFLOW_AUTH_CREDENTIALS` is a JSON array of `{id, tokenHash (sha256 hex), roles}` — see README §13 for a generator one-liner.
+Config is read from `process.env` via zod in `packages/config`, which loads `.env` itself on import (`process.loadEnvFile`, trying `.env`, `../../.env`, `../.env`). `.env.example` lists the runtime variables plus a commented block of the evaluation, web, site and CLI ones (also in README §13.10). `LEASE_HEARTBEAT_MS` must be < `OPERATION_LEASE_MS`. `AGENTFLOW_AUTH_CREDENTIALS` is a JSON array of `{id, tokenHash (sha256 hex), roles}` — see README §13 for a generator one-liner.
 
 Evaluation: `pnpm eval:demo` (one real A1 run with crash recovery), `pnpm eval:run` / `pnpm eval:dbos` (real multi-process campaigns), `pnpm eval:simulate` (seeded simulator). Full campaign invocations are in README §14.
 
@@ -71,12 +74,15 @@ Packages:
 
 - `shared` — canonical JSON, queue contracts, zod schemas, `defaultWorkflowDefinition`.
 - `db` — pg pool + migration runner (tracks applied files in `agentflow_migrations` under an advisory lock; migrations are never edited after being applied — add a new numbered file).
-- `harness` — `AgentHarness`, `ProviderRegistry`/`ToolRegistry`, provider adapters (Google Gemini `gemini-3.5-flash`, `DeterministicFakeProvider`) normalized to a common `LLMResponse`.
+- `harness` — `AgentHarness`, `ProviderRegistry`/`ToolRegistry`, provider adapters (Google Gemini `gemini-3.5-flash`, Groq `openai/gpt-oss-120b`, `DeterministicFakeProvider`) normalized to a common `LLMResponse`.
 - `research` — the nine-step cloud-comparison reference workflow, fixed corpus, and `ScriptedResearchProvider` used by tests and evaluation.
 - `evaluation` — real runner (`real-runner.ts` spawns separate API/worker/baseline OS processes, injects `SIGKILL` at named `ExecutionFaultBoundary` hooks, records an independent receiver ledger), DBOS reference runner, and the separate seeded simulator (`cli.ts`). Systems: B0/B1 (volatile baselines), A0 (AgentFlow without receiver cooperation), A1 (full), A1-nojournal / A1-cache (evaluation-only ablations), DBOS, C1 (Temporal-style) and C2 (LangGraph-style) in-repo baselines. Scenarios E0–E8, E2B and R1 are defined in README §8. `token-report.ts` (`pnpm eval:token-report <dir>`) writes `token-report.md`. Live campaigns (`--provider gemini|groq`) require `--max-campaign-tokens`; use `--dry-run` first.
 - `telemetry` — OpenTelemetry setup (imported via each app's `instrumentation.ts`).
+- `ui` — the shared design system for `apps/web` and `apps/site`: Tailwind CSS v4 theme (`src/styles/theme.css`, shadcn token names, monochrome; `dark:` follows `html[data-theme="dark"]`, and the dark tokens also apply under `prefers-color-scheme: dark` when no attribute is set), shadcn/ui components in `src/components/ui/` (imports rewritten to relative `.js` paths so NodeNext typechecks them; `radix-ui` is pinned to 1.8.1 because 1.8.2 depends on an unpublished `@radix-ui/rect`), shared primitives `StatusChip`, `Tag`, `SectionLabel`, `ListRow`, `ProvenancePanel`, and the brand `AgentFlowMark` / `Wordmark`. Type: only the tokens `--font-display` (Newsreader, headlines and card titles), `--font-sans` (DM Sans, everything else) and `--font-mono` (Geist Mono, data); never a family name in a component. The scale lives in `type-*` utilities, named so `tailwind-merge` does not drop them. Each app's `src/index.css` imports `@agentflow/ui/theme.css` and is bundled by `@tailwindcss/vite`.
 
-`apps/cli` is the `agentflow` terminal client: Commander commands over a typed `ApiClient` (the only HTTP code), testable via `run(argv, io)`. It must only import `@agentflow/shared` from the workspace (it is kept bundle-ready) and never touches Postgres. `apps/web` is a React 19 + Vite operations dashboard talking to the API through the `/api` proxy (`src/api.ts`).
+`apps/cli` is the `agentflow` terminal client: Commander commands over a typed `ApiClient` (the only HTTP code), testable via `run(argv, io)`. It must only import `@agentflow/shared` from the workspace (it is kept bundle-ready) and never touches Postgres. `apps/web` is a React 19 + Vite operations dashboard talking to the API through the `/api` proxy (`src/api.ts`). Its `src/design/*` wrappers (Button, Card, StatusPill, Dialog, Tabs, …) keep their old APIs but render `@agentflow/ui`; routes other than Runs and Login are lazy-loaded (the Usage chart pulls in Recharts). The e2e tests select on marker classes kept beside the utilities (`.run-title .pill[title]`, `.metric`, `.metric-value`, `.wf-step`, `.nav-item`, `.nav-count`) — keep them.
+
+`apps/site` is the public project site (React 19 + Vite, static). Every evaluation figure it shows is read at build time by a Vite plugin (`apps/site/evidence/load.ts` → `virtual:evidence`, typed via `src/data.ts`) from the campaigns cited in README §15; pages render values from `evidence/derive.ts`, never hand-typed numbers. When README §15 gains or drops a cited campaign, update `MEASURED_CAMPAIGNS` / `SIMULATED_CAMPAIGNS` in `load.ts` and `tests/unit/site-evidence.test.ts` together. Its visual system (shared with `apps/web`) is in `apps/site/DESIGN.md`; the direction contract lives in `apps/site/.impeccable/surfaces/`. Evidence is framed with `ProvenancePanel` (measured: solid border; modelled: dashed + "Model output"). The hero's three.js backdrop (`HeroBackdrop.tsx`) is a lazy chunk mounted only after idle, with WebGL, and never under reduced motion; the static CSS gradient is the fallback.
 
 ## Repo notes
 

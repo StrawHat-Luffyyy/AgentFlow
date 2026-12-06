@@ -68,7 +68,7 @@ export function ReconcileAction({ tool, onResolved }: { tool: ToolExecution; onR
           </>
         )}
       >
-        <div className="reconcile-form">
+        <div className="flex flex-col gap-4">
           <SegmentedControl<Resolution>
             label="Resolution"
             value={resolution}

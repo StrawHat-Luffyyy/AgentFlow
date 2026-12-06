@@ -184,6 +184,54 @@ describe("Session-cookie web authentication & API compatibility", () => {
     expect(setCookie).not.toBeNull();
     // Cookie cleared
     expect(setCookie).toContain("agentflow_session=;");
+    // and the expired row is gone
+    const remaining = await database.query("SELECT 1 FROM web_sessions WHERE id = $1", [expiredSessionId]);
+    expect(remaining.rowCount).toBe(0);
+  });
+
+  it("prunes every expired session when a new session is created", async () => {
+    const stale = [randomUUID().replace(/-/g, ""), randomUUID().replace(/-/g, "")];
+    for (const id of stale) {
+      await database.query(
+        `INSERT INTO web_sessions (id, user_id, expires_at) VALUES ($1, $2, NOW() - INTERVAL '1 day')`,
+        [id, "acceptance-owner"],
+      );
+    }
+    const response = await fetch(`${baseUrl}/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: adminPassword }),
+    });
+    expect(response.status).toBe(200);
+    // Over plain HTTP outside production the cookie is not marked Secure.
+    expect(response.headers.get("set-cookie")).not.toMatch(/;\s*Secure/i);
+    const left = await database.query("SELECT 1 FROM web_sessions WHERE id = ANY($1::text[])", [stale]);
+    expect(left.rowCount).toBe(0);
+    const expired = await database.query("SELECT 1 FROM web_sessions WHERE expires_at <= NOW()");
+    expect(expired.rowCount).toBe(0);
+  });
+
+  it("answers 429 with Retry-After once a client exceeds the failed-login limit", async () => {
+    const attempt = (password: string) => fetch(`${baseUrl}/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "throttle-probe", password }),
+    });
+    for (let i = 0; i < 5; i += 1) {
+      expect((await attempt(`wrong-${i}`)).status).toBe(401);
+    }
+    const blocked = await attempt("wrong-again");
+    expect(blocked.status).toBe(429);
+    expect(await blocked.json()).toEqual({ error: "TOO_MANY_LOGIN_ATTEMPTS" });
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // Another username from the same client is unaffected.
+    const admin = await fetch(`${baseUrl}/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: adminPassword }),
+    });
+    expect(admin.status).toBe(200);
   });
 
   it("logs out session on POST /auth/logout, invalidates DB session, and clears cookie", async () => {

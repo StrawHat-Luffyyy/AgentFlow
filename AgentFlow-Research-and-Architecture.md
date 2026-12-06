@@ -1,5 +1,9 @@
 # AgentFlow — Durable Workflow Runtime for AI Agents
 
+> [!IMPORTANT]
+> **Implementation Status Note:**
+> This report is the pre-implementation specification. The TypeScript runtime in this repository now implements it (`@agentflow/runtime`, `@agentflow/harness`, `@agentflow/db`, `apps/api`, `apps/worker`, `apps/web`, `apps/cli`); README.md and the code are authoritative where they differ. Statements below that the system is not implemented, and the proposed numeric targets, are superseded by the measured results in README §9. Not implemented from this specification: an agent SDK (§15; workflows use built-in handlers only), a storage-size limit, and tested recovery from a temporary PostgreSQL outage.
+
 **Recommendation:** Build a small, model-independent runtime with explicit step boundaries, transactional PostgreSQL checkpoints, recoverable scheduling, and a side-effect contract that distinguishes safe retries from uncertain outcomes. Evaluate it through controlled fault injection. This is a credible distributed-systems engineering project; durability, agent checkpointing, and provider abstraction are established techniques, not new inventions.
 
 This specification assumes two students and 12 implementation weeks. It is an architecture and research deliverable, not an implemented system. Numerical acceptance criteria below are proposed targets, not measured results. Technology documentation was checked on 12 September 2026; documentation dates in the matrix denote the surveyed snapshot, not product launch years. Academic papers and vendor documentation provide different kinds of evidence: papers motivate mechanisms and experiments; documentation establishes described product behavior, not comparative performance.

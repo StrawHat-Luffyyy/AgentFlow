@@ -60,13 +60,83 @@ export function parseCookies(header: string | undefined): Record<string, string>
   return cookies;
 }
 
-export const sessionCookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax" as const,
-  path: "/",
-  maxAge: 7 * 24 * 60 * 60 * 1000,
-};
+export const sessionMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Session cookie attributes. `secure` should be true whenever the cookie travels over HTTPS:
+ * the login handler sets it in production and for any request that arrived over TLS.
+ */
+export function sessionCookieOptions(secure: boolean) {
+  return {
+    httpOnly: true,
+    secure,
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge: sessionMaxAgeMs,
+  };
+}
+
+/**
+ * Verifies a password for a username that does not exist, at the same scrypt cost as a real
+ * check, so response time does not reveal which usernames exist.
+ */
+const absentUserHash = hashPassword(randomBytes(16).toString("hex"));
+export function verifyAbsentUserPassword(password: string): false {
+  verifyPassword(password, absentUserHash);
+  return false;
+}
+
+export interface LoginThrottleOptions {
+  /** Failed logins allowed per key inside the window before further attempts are refused. */
+  maxFailures: number;
+  windowMs: number;
+  /** Most keys tracked at once; the oldest key is forgotten beyond this. */
+  maxKeys?: number;
+}
+
+export const defaultLoginThrottle: LoginThrottleOptions = { maxFailures: 5, windowMs: 15 * 60 * 1000, maxKeys: 10_000 };
+
+/**
+ * In-memory sliding-window limiter for failed logins, per API process. Keys are
+ * `ip|username`: a per-IP-only limit would lock out everyone behind one proxy, and a
+ * per-username-only limit would let anyone lock the admin out.
+ */
+export function createLoginThrottle(options: LoginThrottleOptions = defaultLoginThrottle, now: () => number = Date.now) {
+  const failures = new Map<string, number[]>();
+  const maxKeys = options.maxKeys ?? 10_000;
+
+  function recent(key: string): number[] {
+    const cutoff = now() - options.windowMs;
+    const kept = (failures.get(key) ?? []).filter((at) => at > cutoff);
+    if (kept.length === 0) failures.delete(key);
+    else failures.set(key, kept);
+    return kept;
+  }
+
+  return {
+    /** 0 when an attempt is allowed, otherwise milliseconds until the oldest failure leaves the window. */
+    retryAfterMs(key: string): number {
+      const kept = recent(key);
+      if (kept.length < options.maxFailures) return 0;
+      return Math.max(1, kept[0]! + options.windowMs - now());
+    },
+    recordFailure(key: string): void {
+      const kept = recent(key);
+      failures.delete(key);
+      failures.set(key, [...kept, now()]);
+      while (failures.size > maxKeys) {
+        const oldest = failures.keys().next().value;
+        if (oldest === undefined) break;
+        failures.delete(oldest);
+      }
+    },
+    reset(key: string): void {
+      failures.delete(key);
+    },
+  };
+}
+
+export const loginThrottleKey = (ip: string | undefined, username: string) => `${ip ?? "unknown"}|${username.toLowerCase()}`;
 
 export async function ensureAdminUser(
   database: Database,
@@ -159,6 +229,8 @@ export function authenticationMiddleware(
         };
         return next();
       }
+      // An expired session is useless from here on; drop its row rather than leave it behind.
+      await database.query("DELETE FROM web_sessions WHERE id = $1 AND expires_at <= NOW()", [sessionId]);
       response.clearCookie("agentflow_session", { path: "/" });
     }
 

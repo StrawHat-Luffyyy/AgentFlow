@@ -1,23 +1,30 @@
-import type { ReactNode } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { BrandMark, ThemeProvider, ToastProvider, TooltipProvider } from "./design/index.js";
 import { SessionProvider, useSession } from "./lib/session.js";
 import { LoginPage } from "./pages/LoginPage.js";
-import { RunDetailPage } from "./pages/RunDetailPage.js";
 import { RunsPage } from "./pages/RunsPage.js";
-import { ApprovalsPage } from "./pages/ApprovalsPage.js";
-import { SettingsPage } from "./pages/SettingsPage.js";
-import { UsagePage } from "./pages/UsagePage.js";
-import { WorkflowDetailPage, WorkflowsPage } from "./pages/WorkflowsPage.js";
 import { AppShell } from "./shell/AppShell.js";
+
+// Route-level code splitting: the runs list and login load first; heavier pages (the usage chart) load on demand.
+const RunDetailPage = lazy(() => import("./pages/RunDetailPage.js").then((m) => ({ default: m.RunDetailPage })));
+const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage.js").then((m) => ({ default: m.ApprovalsPage })));
+const SettingsPage = lazy(() => import("./pages/SettingsPage.js").then((m) => ({ default: m.SettingsPage })));
+const UsagePage = lazy(() => import("./pages/UsagePage.js").then((m) => ({ default: m.UsagePage })));
+const WorkflowsPage = lazy(() => import("./pages/WorkflowsPage.js").then((m) => ({ default: m.WorkflowsPage })));
+const WorkflowDetailPage = lazy(() => import("./pages/WorkflowsPage.js").then((m) => ({ default: m.WorkflowDetailPage })));
+
+function Lazy({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<div className="p-8" aria-busy="true" />}>{children}</Suspense>;
+}
 
 function RequireSession({ children }: { children: ReactNode }) {
   const { principal, checking } = useSession();
   const location = useLocation();
   if (checking) {
     return (
-      <main className="auth" aria-busy="true">
-        <div className="auth-column auth-column--center"><BrandMark size={28} /><p className="muted">Checking session…</p></div>
+      <main className="grid min-h-svh place-items-center bg-background" aria-busy="true">
+        <div className="flex flex-col items-center gap-3"><BrandMark size={28} /><p className="text-[13px] text-muted-foreground">Checking session…</p></div>
       </main>
     );
   }
@@ -45,12 +52,12 @@ export function App() {
                   <Route index element={<Navigate to="/runs" replace />} />
                   <Route path="/runs" element={<RunsPage />} />
                   <Route path="/runs/new" element={<NewRunRedirect />} />
-                  <Route path="/runs/:id" element={<RunDetailPage />} />
-                  <Route path="/approvals" element={<ApprovalsPage />} />
-                  <Route path="/workflows" element={<WorkflowsPage />} />
-                  <Route path="/workflows/:id" element={<WorkflowDetailPage />} />
-                  <Route path="/usage" element={<UsagePage />} />
-                  <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/runs/:id" element={<Lazy><RunDetailPage /></Lazy>} />
+                  <Route path="/approvals" element={<Lazy><ApprovalsPage /></Lazy>} />
+                  <Route path="/workflows" element={<Lazy><WorkflowsPage /></Lazy>} />
+                  <Route path="/workflows/:id" element={<Lazy><WorkflowDetailPage /></Lazy>} />
+                  <Route path="/usage" element={<Lazy><UsagePage /></Lazy>} />
+                  <Route path="/settings" element={<Lazy><SettingsPage /></Lazy>} />
                   <Route path="*" element={<Navigate to="/runs" replace />} />
                 </Route>
               </Routes>

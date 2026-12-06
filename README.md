@@ -1,6 +1,6 @@
 # AgentFlow — Durable Workflow Runtime for AI Agents
 
-AgentFlow is a model- and framework-agnostic runtime that executes, persists, monitors, and controls AI-agent workflows. It provides an execution layer between an AI agent and external systems (tools, APIs, human reviewers), ensuring that long-running agent workflows survive process crashes, preserve committed progress, enforce human-in-the-loop approvals, and avoid duplicate side effects upon restart.
+AgentFlow is a model-agnostic runtime that executes, persists, monitors, and controls AI-agent workflows. It provides an execution layer between an AI agent and external systems (tools, APIs, human reviewers), ensuring that long-running agent workflows survive process crashes, preserve committed progress, enforce human-in-the-loop approvals, and avoid duplicate side effects upon restart. Workflows are composed from its built-in step kinds and handlers; adding a new handler or tool means changing the repository (see [Limitations](#11-limitations)).
 
 The runtime is implemented in TypeScript with an Express control API, PostgreSQL-authoritative state, BullMQ/Redis transport, worker lease fencing, outbox dispatching, and a React operations dashboard.
 
@@ -40,7 +40,7 @@ Ordinary agent loops execute in volatile process memory. When a worker process c
 AgentFlow decouples workflow control, queue transport, and worker execution through transactional PostgreSQL boundaries:
 
 ```text
-Client / SDK / Dashboard
+Client / CLI / Dashboard
     ↓ HTTP (Bearer Auth & Session Cookies)
 Express API
     ↓ short database transaction
@@ -127,10 +127,10 @@ Atomic result + attempt + operation + checkpoint + successor + outbox
                         └─────────────────────┘               └─────────────────────┘
 ```
 
-1. **Express API:** Validates incoming requests, authenticates callers via session cookies (web dashboard) or bearer tokens (CLI/SDK), manages immutable workflow ownership, and writes run creation keys atomically.
-2. **Outbox Dispatcher:** Reads pending dispatches from PostgreSQL and pushes operation job references to BullMQ. If Redis is restarted or flushed, deliveries are rebuilt from PostgreSQL.
+1. **Express API:** Validates incoming requests, authenticates callers via session cookies (web dashboard) or bearer tokens (CLI and API clients), applies pending database migrations on start, manages immutable workflow ownership, and writes run creation keys atomically.
+2. **Outbox Dispatcher:** Reads pending dispatches from PostgreSQL and pushes operation job references to BullMQ. If Redis is restarted or flushed, deliveries are rebuilt from PostgreSQL: the scheduler re-dispatches any step still `READY` more than `DISPATCH_RECOVERY_MS` (default 10 s) after its job was published, under a new dispatch generation. A queue backlog longer than that therefore also causes re-dispatches; the older generations are ignored when a worker tries to claim them.
 3. **Worker:** Receives a job reference, verifies eligibility against PostgreSQL, claims a time-bounded lease, and invokes the operation through the harness.
-4. **Harness & Tool Boundary:** Maps model inputs/outputs, invokes Google Gemini (`gemini-3.5-flash`) or the scripted provider, enforces tool allowlists, checks capability contracts, and executes deterministic or side-effecting operations.
+4. **Harness & Tool Boundary:** Maps model inputs/outputs, invokes Google Gemini (`gemini-3.5-flash`), Groq (`openai/gpt-oss-120b`) or the scripted provider, enforces tool allowlists, checks capability contracts, and executes deterministic or side-effecting operations.
 5. **Atomic Result Commit:** Worker commits operation outputs, creates successor steps, advances run status, and commits the checkpoint in a single PostgreSQL transaction.
 
 ---
@@ -139,7 +139,7 @@ Atomic result + attempt + operation + checkpoint + successor + outbox
 
 - **Runtime & Language:** Node.js v24+, TypeScript 5.9 (strict ESM)
 - **API Framework:** Express 5.1
-- **LLM Integration:** Google Gemini SDK (`@google/genai` 2.27+) targeting `gemini-3.5-flash`
+- **LLM Integration:** Google Gemini SDK (`@google/genai` 2.27+) targeting `gemini-3.5-flash`; Groq through its OpenAI-compatible Chat Completions API over plain `fetch` (default `openai/gpt-oss-120b`)
 - **Database & Storage:** PostgreSQL 17 (Docker Compose image; via `pg` pool, schema migrations in `packages/db`)
 - **Queue & Transport:** Redis 7, BullMQ 5
 - **Authentication:** Dual-mode authentication:
@@ -161,7 +161,8 @@ AgentFlow/
 │   ├── api/                 # Express 5 control API, dual auth, scheduler, outbox
 │   ├── cli/                 # `agentflow` terminal CLI (thin HTTP client of the API)
 │   ├── worker/              # BullMQ worker process, fenced claim, execution
-│   └── web/                 # React 19 / Vite operations console (session auth)
+│   ├── web/                 # React 19 / Vite operations console (session auth)
+│   └── site/                # Public project site (static SPA; figures read from evaluation-results/ at build)
 ├── packages/
 │   ├── config/              # Environment configuration & validation (native .env loading)
 │   ├── db/                  # PostgreSQL pool, migrations (runs, approvals, sessions, users)
@@ -208,7 +209,7 @@ publish-report (CONTROLLED SIDE EFFECT - Idempotent Receiver)
 
 - **Fixed Deterministic Corpus:** Uses six versioned, immutable provider source records (`cloud-comparison-2026-09-30.v1`, hash `79b076dd...`). This prevents changing live web content from confounding reliability benchmarks.
 - **Approval Gate:** The generated Markdown report, source citations, and publication target are bound by SHA-256 hashes into an approval proposal. The run suspends in `WAITING` until an authorized reviewer (`research-reviewer` role) approves the exact payload hash.
-- **Idempotent Publication:** Calls `publishToControlledReceiver` with `RECEIVER_IDEMPOTENT_WRITE`. The independent receiver commits the receipt into its own ledger (`controlled_publication_effects`).
+- **Idempotent Publication:** Calls `publishToControlledReceiver` with `RECEIVER_IDEMPOTENT_WRITE`. The controlled receiver commits the receipt into its own ledger (`controlled_publication_effects`) in a transaction separate from the step checkpoint. It is independent of the checkpoint commit, not a separate service: it runs in the worker process and its table lives in the same PostgreSQL database.
 
 ---
 
@@ -240,12 +241,16 @@ The evidence comes from two different kinds of campaign, and they must not be co
 - **A0 (AgentFlow Ablation):** Full AgentFlow checkpoint durability, but with receiver cooperation disabled (`UNSAFE_WRITE`) by an evaluation-only adapter.
 - **A1 (Full AgentFlow):** The production sequential durable runtime with PostgreSQL checkpoints and receiver idempotency contracts.
 - **DBOS (Reference):** Matched common subset executed using the DBOS TypeScript SDK v5.2.11 against a dedicated PostgreSQL database (`agentflow_reference_eval`).
-- **C1 (Temporal-style baseline, in-repo):** Every workflow step is an activity whose result is recorded on completion and replayed after a restart. Every LLM call is also its own recorded activity, so a recorded response is never re-requested. Activities retry whole on failure. No Temporal server is used: this is a minimal reimplementation of the semantics.
+- **C1 (Temporal-style baseline, in-repo):** Every workflow step is an activity whose result is recorded on completion and replayed after a restart. Every LLM call (and, in an agent loop, every tool call) is also its own recorded activity, so a recorded response is never re-requested. Activities retry whole on failure. No Temporal server is used: this is a minimal reimplementation of the semantics.
+- **C1-step (Temporal-style variant, in-repo):** C1 with the whole agent loop inside one step activity: only completed steps are recorded, so a crash in the middle of an agent loop re-runs the loop from its first call. It differs from C1 only in journal granularity.
 - **C2 (LangGraph-style baseline, in-repo):** A full-state checkpoint after each node; a restart resumes from the last checkpoint. The LLM call inside a node is not journaled separately.
 - **A1-nojournal (ablation):** A1 with LLM journal replay disabled through an evaluation-only worker option (each attempt gets fresh harness ordinals), and with the response cache off. It isolates what the journal contributes.
 - **A1-cache (ablation, R1 only):** A1 on a workflow version with `cacheScope: "version"`, so identical requests are answered across runs.
 
-On this workload every AGENT step makes exactly one LLM call. C1 therefore records responses at the same granularity as AgentFlow's journal and is **expected to tie A1** under crash faults. DBOS and C2 checkpoint per step/node, so they repeat a response that arrived but was not yet checkpointed (E2B). A tool-using workload where one step makes several calls, which would separate per-call journaling from per-node checkpointing *within* a step, is future work.
+### Workloads
+
+- **cloud-comparison (default):** the nine-step reference workflow above. Every AGENT step makes exactly one LLM call, so C1 records responses at the same granularity as AgentFlow's journal and is **expected to tie A1** under crash faults. DBOS and C2 checkpoint per step/node, so they repeat a response that arrived but was not yet checkpointed (E2B).
+- **tool-research (`--workload tool-research`, scripted only):** four deterministic corpus steps, then one AGENT step, `investigate`, that reads four corpus sources through the PURE `read-source` tool, one per turn, and then answers: **five LLM calls in one step**. The `ScriptedToolResearchProvider` uses the same word-count estimate as the reference provider (provenance `estimated`), and the workflow sets `cacheScope: "off"` so every first-time call reaches the provider. Every system runs the same agent loop and sends identical prompts. Only scenarios E0, E1, E2 and E2B are defined; E2 and E2B crash after call `--crash-turn` (default 3) of the loop. This workload separates per-call journaling (A1, C1) from per-step checkpointing (C1-step, DBOS, C2) *within* a step.
 
 ### Injected Fault Scenarios (E0–E8 + E2B, R1; real runner)
 - **E0:** No fault (baseline overhead, checkpoint latency).
@@ -261,6 +266,8 @@ On this workload every AGENT step makes exactly one LLM call. C1 therefore recor
 - **R1:** Repeated identical fault-free runs (requires `--context minimal`). It measures the version-scoped response cache (A1-cache vs A1) and is the only scenario where A1-cache is allowed, so cache savings never mix with fault results.
 - **E9 (crash mid-stream) is not implemented:** no provider adapter streams responses.
 
+On the tool-research workload, E1 crashes before `investigate` starts, E2 crashes after the provider returns call 3 (before AgentFlow journals it), and E2B crashes after call 3 is journalled. Token metrics count one logical call per step and turn, so the calls of one loop are never counted as repeats of each other.
+
 The simulator uses the same scenario names, but its fault positions are not identical (for example, simulator E1 crashes after the `collect-sources` checkpoint).
 
 ---
@@ -275,6 +282,7 @@ The simulator uses the same scenario names, but its fault positions are not iden
 | **Targeted A0 Ablation** | A0 | E0, E5, E6 | **15** (5/condition) | A0 preserved checkpoints but produced a duplicate effect in **5/5** E5 and **5/5** E6 trials: checkpoint durability alone does not prevent duplicate effects after a remote-success/local-crash. |
 | **DBOS Reference** | DBOS | E0, E1, E2, E5, E7 | **25** (5/condition) | DBOS also showed 0 committed re-executions and 0 duplicates on the common subset; p95 crash-to-resume 2.39–2.47 s (includes process relaunch; not a like-for-like latency comparison). |
 | **Acceptance DEMO** | A1 | DEMO | **1** | See [Demo](#10-demo). |
+| **Multi-call workload** (tool-research, scripted) | A1, A1-nojournal, C1, C1-step, C2, DBOS | E0, E1, E2, E2B | **120** (5/condition) | All 120 trials `SUCCEEDED` with the expected answer and 0 duplicate effects. Crash after call 3 of 5 had been journalled (E2B): A1 and C1 repeated **0** calls; C1-step, C2, DBOS and A1-nojournal repeated **3 calls (947 estimated tokens) per run**. Crash before call 3 was journalled (E2): A1 and C1 repeated the 1 un-journalled call (356 tokens), the others 3 (947). A1 replayed 3 calls per E2B run from its journal (4,735 tokens saved over 5 runs). |
 
 - **Checkpoint commit latency (A1):** p95 per condition **24–32 ms** on local PostgreSQL (A0: 26–34 ms). Instrumentation overhead is included.
 - **Crash recovery (A1, 1,000 ms lease):** p95 crash-to-resumed-operation **1.19–1.23 s**.
@@ -287,6 +295,8 @@ The simulator uses the same scenario names, but its fault positions are not iden
 |---|---|---|---|---|
 | **E5 model sweep** | B0, B1, A0, A1 | E5 | 4,000 (1,000/system) | A1 and B1: 0 duplicates; A0 and B0: duplicates in 1,000/1,000. The model is deterministic for this condition, so the trial count adds no statistical evidence about the real runtime. |
 | **Checkpoint granularity model** | A1 | E0, E1, E5 | 900 (g = 1, 2, 4) | Grouping checkpoints over non-side-effecting operations reduced *modelled* median elapsed time by 7–8% (g=2) and 10–12% (g=4), with 0 modelled duplicates. Production AgentFlow always checkpoints per operation; grouping is not implemented in the runtime. |
+
+**What the multi-call result shows.** The gap between A1 and C2/DBOS grows with the number of LLM calls a step has made before a crash: per-call journaling saves the calls already returned, per-step checkpointing repeats all of them. C1, which also records each call, ties A1, and C1-step, which differs from C1 only in recording the agent loop as one activity, behaves like C2 and DBOS. The difference therefore comes from **journal granularity, not from AgentFlow as a product**: a Temporal or DBOS application that makes every LLM call its own activity or step gets the same saving. All token figures are scripted estimates (n = 5 per condition, zero-variance by construction); no live provider was used.
 
 > [!NOTE]
 > Token counts are labelled estimates from the scripted research provider (`usageProvenance: "estimated-scripted-provider"`, word count × 1.35), not billed provider usage.
@@ -309,7 +319,7 @@ The simulator uses the same scenario names, but its fault positions are not iden
 10. **Recovery 3:** after lease expiry, attempt 2 presents the same idempotency key; the receiver returns the existing receipt and the final checkpoint commits.
 11. **Ledger truth:** the independent receiver ledger holds exactly one publication effect (`duplicateEffects = 0`) and the run ends `SUCCEEDED`.
 
-Use `--non-interactive` to skip the dashboard wait and `--no-keep-alive` to exit when the run finishes. Evidence:
+Use `--non-interactive` to skip the dashboard wait and `--no-keep-alive` to exit when the run finishes. The DEMO API listens on all interfaces (`0.0.0.0:3000`) and, unless overridden, accepts publicly known credentials: the bearer token `DEMO_TOKEN` in `packages/evaluation/src/runner-config.ts` (override with `AGENTFLOW_DEMO_TOKEN` or `--token`) and the console password `demo-operator-2026` (override with `AGENTFLOW_ADMIN_PASSWORD`). Run it only on a machine and network you trust. Evidence:
 
 - [`evaluation-results/real-1791004304094-c27bb567/`](evaluation-results/real-1791004304094-c27bb567/) — original acceptance run (revision `a2fdfed`, supervisor approval).
 - [`evaluation-results/real-demo-audit-20261004/`](evaluation-results/real-demo-audit-20261004/) — re-run during the final audit (revision `06cbe43` plus the audit diff, approval submitted through the dashboard): `SUCCEEDED`, 0 committed re-executions, 0 repeated LLM calls, 1 receiver effect, crash-to-resume 14.7–15.2 s with the 15 s lease.
@@ -332,6 +342,7 @@ Use `--non-interactive` to skip the dashboard wait and `--no-keep-alive` to exit
 - **Context Minimization Is Not a Fault-Tolerance Result:** Declaring `inputs` is prompt design that any orchestrator's workflow author could do. Its savings are reported as their own ablation, with the same prompts given to every system in a `--context minimal` campaign, and are never credited to AgentFlow's recovery mechanisms. Scripted-provider reductions are word-count estimates of the JSON prompt (`estimated`). Only live provider runs give `reported` billed reductions.
 - **Budgets Are Checked Between Calls:** A budget is evaluated before each provider call and after each response, never mid-call, so one call can overshoot by its own size. Calls whose usage the provider did not report (provenance `unknown`, for example lost responses) cannot be charged; they are reported as `unreportedCalls`. Cost accuracy depends entirely on the configured price table.
 - **Campaign Cost Guard:** Live campaigns require `--max-campaign-tokens`. The runner stops before the next trial once the reported tokens spent reach the ceiling, so the trial in progress can overshoot it. `--dry-run` projections are planning estimates, not usage.
+- **Closed Step and Tool Set:** Workflows are composed only from built-in handlers: the deterministic handlers of the reference and default workflows, the `approval` gate, two publish tools (`publish-report`, `publish-approved-report`) declared `RECEIVER_IDEMPOTENT_WRITE` or `UNSAFE_WRITE`, and AGENT steps whose only registered tool is `read-source`. Adding a handler or tool means changing `packages/shared` (schema), `packages/runtime` or `packages/research` (handler), and the worker's registries. There is no SDK. The other effect classes (`PURE`, `REPEATABLE_READ`, `TRANSACTIONAL_LOCAL_WRITE`, `RECONCILIABLE_WRITE`) are defined but not accepted on tool steps.
 - **Reconcile UI Not End-to-End Tested:** Operators resolve `UNKNOWN` effects from the run page (or `POST /tool-executions/:id/reconcile`). The API path is covered by the integration suite; the console's Reconcile dialog is not in the Playwright smoke tests, which have no way to produce an `UNKNOWN` effect.
 
 ### Threats to Validity
@@ -340,7 +351,7 @@ Use `--non-interactive` to skip the dashboard wait and `--no-keep-alive` to exit
 - **Testbed:** a single machine with containerized PostgreSQL and Redis. No network partitions or multi-node scheduling.
 - **Sample size:** campaigns run a small number of trials per condition. Intervals are 95% bootstrap (means) and Wilson (rates), and are descriptive when n is small.
 - **Baseline fidelity:** DBOS uses its real SDK, but on a matched common subset. C1 (Temporal-style) and C2 (LangGraph-style) are in-repo reimplementations of the relevant semantics, not the products, and none were tuned by their maintainers. A DBOS app that wraps each LLM call in its own step would behave like C1.
-- **Workload shape:** with one LLM call per AGENT step, per-call journaling (A1, C1) and per-step checkpointing (DBOS, C2) differ only when the crash lands between response and checkpoint (E2B).
+- **Workload shape:** with one LLM call per AGENT step, per-call journaling (A1, C1) and per-step checkpointing (DBOS, C2) differ only when the crash lands between response and checkpoint (E2B). The tool-research workload (five calls in one step) shows the repeated work growing with the calls already made, but it is one scripted workload with a fixed crash point (call 3), not a distribution of real agent traces.
 - **Pricing and caching assumptions:** cost figures depend on the operator-configured price table. Provider-side prompt caching (for example Groq's automatic cache) and its TTL can change billed input between otherwise identical runs.
 - **Tokenizers differ across providers:** token counts are compared between systems within one provider, never across providers.
 
@@ -380,7 +391,7 @@ On an existing PostgreSQL volume, create any missing databases once:
 docker compose exec postgres psql -U agentflow -d agentflow -c "CREATE DATABASE agentflow_test" -c "CREATE DATABASE agentflow_acceptance_eval" -c "CREATE DATABASE agentflow_reference_eval"
 ```
 
-Copy the example environment configuration to `.env` (Node.js 24+ automatically loads `.env` if present):
+Copy the example environment configuration to `.env` (the config package loads `.env` from the working directory or the repository root when a process starts):
 
 ```powershell
 copy .env.example .env
@@ -388,23 +399,27 @@ copy .env.example .env
 
 ### 2. Configure Authentication & Optional Gemini Key
 
-The API supports dual authentication: **Session Cookies** for the React web operations console and **Bearer Tokens** for CLI, runners, and automated API clients.
+The API supports dual authentication: **Session Cookies** for the React web operations console and **Bearer Tokens** for CLI, runners, and automated API clients. The API refuses to start unless at least one is configured: a bearer credential in `AGENTFLOW_AUTH_CREDENTIALS`, or `AGENTFLOW_ADMIN_PASSWORD`.
 
 #### A. Web Operations Console (Username & Password)
-Set an administrator password in `.env` (or environment variable). When the API starts, it automatically provisions the `acceptance-owner` user (username defaults to `admin`) with `research-reviewer` and `operator` roles:
+Set an administrator password in `.env` (or environment variable). When the API starts, it provisions the `acceptance-owner` user (username defaults to `admin`) with `research-reviewer` and `operator` roles. This is an upsert: the username, password and roles are reset to these values on every API start. Sessions are HttpOnly cookies valid for 7 days. They are marked `Secure` in production (`NODE_ENV=production`) and whenever the login request itself arrived over HTTPS. Expired sessions are deleted when they are presented and whenever a new session is created.
+
+Failed logins are throttled per client IP and username: after 5 failures within 15 minutes, `POST /auth/login` answers `429 TOO_MANY_LOGIN_ATTEMPTS` with `Retry-After` until the oldest failure ages out, and a successful login clears the count. The limiter is in memory, per API process, so a restart resets it. Behind a reverse proxy every client appears with the proxy's IP, so the limit then applies per username. An unknown username costs the same scrypt check as a wrong password, so response time does not reveal which usernames exist.
 
 ```env
 AGENTFLOW_ADMIN_PASSWORD="ChooseYourSecurePassword"
 AGENTFLOW_ADMIN_USERNAME="admin"
 ```
 
-#### B. Bearer Tokens (CLI, Tests & SDK)
+#### B. Bearer Tokens (CLI, Tests & API Clients)
 For programmatic access, generate a token and provision its SHA-256 hash in `AGENTFLOW_AUTH_CREDENTIALS`:
 
 ```powershell
 node -e "const c=require('crypto');const t=c.randomBytes(32).toString('hex');console.log('token:',t);console.log(JSON.stringify([{id:'local-owner',tokenHash:c.createHash('sha256').update(t).digest('hex'),roles:['research-reviewer','operator']}]))"
 $env:AGENTFLOW_AUTH_CREDENTIALS = '<JSON array printed above>'
 ```
+
+A credential may also carry `expiresAt` (an ISO UTC timestamp); after it, the token is rejected. To revoke a token, remove its entry and restart the API.
 
 #### C. Optional: Google Gemini Live API
 To enable live LLM inference with Google Gemini (`gemini-3.5-flash`), add your Gemini API key to `.env`:
@@ -451,6 +466,8 @@ Provider-specific feature support:
 pnpm db:migrate
 ```
 
+The API also applies any pending migration when it starts; `pnpm db:migrate` applies them without starting it. Applied files are recorded in `agentflow_migrations` and never edited afterwards.
+
 ### 4. Start Development Services
 ```powershell
 # Terminal 1: Express API on port 3000
@@ -463,17 +480,25 @@ pnpm dev:worker
 pnpm dev:web
 ```
 The operations dashboard is served at `http://localhost:4173` and proxies `/api` to `http://127.0.0.1:3000`. Sign in with:
-- **Username:** `admin` (or `acceptance-owner`)
+- **Username:** the value of `AGENTFLOW_ADMIN_USERNAME` (default `admin`; the user's id is `acceptance-owner`, which is not a login name)
 - **Password:** The password configured in `AGENTFLOW_ADMIN_PASSWORD`
+
+**Or run the API and worker in Docker.** `docker-compose.yml` also defines `api` and `worker` services built from `infra/docker/Dockerfile`. Compose passes them `AGENTFLOW_AUTH_CREDENTIALS`, `AGENTFLOW_ADMIN_USERNAME`, `AGENTFLOW_ADMIN_PASSWORD`, `AGENTFLOW_MODEL_PRICES` and the Gemini/Groq keys and models from your shell or `.env`. As in local development, the API starts only if a credential or the admin password is set.
+
+```powershell
+docker compose up -d --build        # postgres, redis, api (:3000) and worker
+pnpm dev:web                        # the console still runs from Vite and proxies to :3000
+```
 
 ### 5. Run Test Suites
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 294 unit + 61 integration, plus 3 live-Gemini and 3 live-Groq tests that run only when the key is configured
+# Complete test suite: 320 unit + 64 integration. The 6 live-provider tests are skipped here,
+# even when a key is set, so this never spends tokens.
 pnpm test
 
-# Fast in-memory unit tests only (294 tests, no Postgres/Redis required)
+# Fast in-memory unit tests only (320 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
 
 # Real PostgreSQL + Redis integration tests only
@@ -486,7 +511,8 @@ pnpm test:e2e
 # Regenerate docs/screenshots (includes a worker crash at the E2B boundary and its recovery)
 pnpm screenshots
 
-# Live provider integration tests (run when GEMINI_API_KEY / GROQ_API_KEY is configured)
+# Live provider integration tests: opt-in. They call the real API and spend tokens on your key,
+# so they run only through these scripts (or with AGENTFLOW_LIVE_TESTS=1), and only when the key is set.
 pnpm test:gemini-live
 pnpm test:groq-live
 
@@ -574,6 +600,79 @@ pnpm --silent agentflow runs list --json | jq -r '.runs[] | select(.publicStatus
 | 13 | `watch`: `--timeout` elapsed |
 | 130 | Interrupted (Ctrl-C); the run itself is unaffected |
 
+### 8. Build the Public Site
+
+`apps/site` is the public project site: a landing page built around the measured audit DEMO run, an evidence ledger for every campaign cited in §15, and condensed docs. It needs no API, database or credentials.
+
+```powershell
+pnpm dev:site        # Vite dev server on http://localhost:4190
+pnpm build:site      # typecheck, static build to apps/site/dist, plus dist/404.html for GitHub Pages
+```
+
+- **Evidence is read at build time.** A Vite plugin (`apps/site/evidence/`) loads `manifest.json` and `summary.json` for exactly the campaigns cited in §15, and `evidence.jsonl` of the audit DEMO. It validates them with zod and exposes them as `virtual:evidence`. A missing campaign or a schema mismatch fails the build, and no evaluation figure is written into the page source. `tests/unit/site-evidence.test.ts` checks the derived figures against the results stated in §9.
+- **Measured and simulated stay apart.** Simulator campaigns are rendered on their own stock and labelled as model output.
+- **Hosting.** Set `SITE_BASE` for a sub-path, for example `$env:SITE_BASE = '/AgentFlow/'` for a GitHub Pages project site. `apps/site/vercel.json` holds the SPA rewrite for Vercel. No deployment is configured.
+- **Design system.** `apps/site/DESIGN.md` records the site's visual system.
+
+### 9. HTTP API Reference
+
+All routes are defined in `apps/api/src/app.ts`; request bodies are validated with the zod schemas in `packages/shared`. Bodies are JSON, at most 1 MB.
+
+- **Public:** `/health`, `/ready`, `/auth/login`, `/auth/logout`.
+- **Everything else:** needs `Authorization: Bearer <token>` or the `agentflow_session` cookie.
+- **Owner scoping:** workflows, runs, approvals and tool executions are scoped to their owner; another owner's resource answers `404 NOT_FOUND`.
+
+| Method & path | Purpose / notes |
+|---|---|
+| `GET /health` | Liveness: `{status:"ok"}`. |
+| `GET /ready` | Readiness of PostgreSQL and the queue. |
+| `POST /auth/login` | `{username, password}` → sets the session cookie; `401 INVALID_CREDENTIALS` on failure; `429 TOO_MANY_LOGIN_ATTEMPTS` (with `Retry-After`) after 5 failures per IP and username in 15 minutes. |
+| `POST /auth/logout` | Deletes the session and clears the cookie. |
+| `GET /me` | The caller's id, roles and (for sessions) username. |
+| `GET /runtime/providers` | Providers advertised by workers in the last 30 s. Advisory only. |
+| `GET /reference-corpora/cloud-comparison-v1` | The fixed corpus manifest. |
+| `POST /reference-workflows/cloud-comparison` | Ensures the reference workflow version: `{mode: "scripted"\|"live", provider?, model?, reviewerRole?, approvalExpiresAfterMs?, context: "minimal"\|"full"}`. `201` when created, `200` when it already existed. |
+| `POST /workflows` · `GET /workflows` | Create `{name, description?}` (owner = caller) · list your workflows. |
+| `GET /workflows/:id` | A workflow with its versions. |
+| `POST /workflows/:id/versions` | Register an immutable version `{version, definition}`. A duplicate version answers `409`. |
+| `POST /runs` | Start a run: `{workflowVersionId, input, creationKey?, deadlineMs?, retryPolicy?, maxTokens?, maxCostUsd?}`. Repeating a `creationKey` with the same body returns the same run; a different body answers `409`. |
+| `GET /runs` | List runs: `limit` (1–100, default 50), `offset`, `status` (comma-separated public statuses), `workflowId`, `from`, `to`. |
+| `GET /runs/:id` | Run state, including its public status and steps. |
+| `GET /runs/:id/history` · `/attempts` · `/approvals` · `/tool-executions` · `/harness-operations` · `/sources` | Audit events, attempts with epochs, approvals, side-effect records, journalled LLM and tool operations, and the corpus sources used. |
+| `GET /runs/:id/usage` | Usage records, replays and a summary: billed tokens, journal and cache savings, budget. |
+| `POST /runs/:id/pause` · `/resume` · `/cancel` | Run control, applied at operation boundaries. |
+| `GET /usage` | Owner-wide usage per UTC day: `from`/`to`, default last 30 days, at most 92 days. |
+| `GET /approvals` | Pending, unexpired approvals your roles can decide (`runId` to filter). |
+| `POST /approvals/:id/decisions` | `{decisionRequestId, decision: "APPROVE"\|"REJECT", proposalHash, payloadHash}`. Needs the approval's reviewer role (`403` otherwise). Resubmitting the same `decisionRequestId` replays the result. |
+| `POST /tool-executions/:id/reconcile` | Resolve an `UNKNOWN` effect: `{resolution: "CONFIRM_SUCCEEDED"\|"FAIL_FINAL", receiverId?, receipt?}` (both required to confirm). Needs the `operator` role. |
+
+| Status | When |
+|---|---|
+| `400 VALIDATION_ERROR` | A body or query that fails validation, or a malformed id in the path. |
+| `400 INVALID_REQUEST_BODY` | Malformed JSON. |
+| `401 UNAUTHENTICATED` | Missing, unknown or expired credentials. |
+| `429 TOO_MANY_LOGIN_ATTEMPTS` | Too many failed logins from this client for this username; see `Retry-After`. |
+| `403 FORBIDDEN` | Missing the role a decision or reconciliation needs. |
+| `404 NOT_FOUND` | Not found, or owned by someone else. |
+| `409 CONFLICT` | State conflicts: a terminal run, a resolved approval, hash mismatch, a reused creation key or decision id, a duplicate immutable identity. |
+| `413 PAYLOAD_TOO_LARGE` | A body over 1 MB. |
+
+### 10. Other Environment Variables
+
+The runtime variables are in `.env.example`. These are read by the tools around the runtime, and are listed there as comments:
+
+| Variable | Used by | Default |
+|---|---|---|
+| `EVALUATION_DATABASE_URL` | evaluation runner | `…/agentflow_acceptance_eval` |
+| `EVALUATION_REDIS_URL` | evaluation runner | `redis://localhost:6379` |
+| `DBOS_SYSTEM_DATABASE_URL` | DBOS reference runner | `…/agentflow_reference_eval` |
+| `AGENTFLOW_API_PORT` | evaluation runner | 3000 for DEMO, otherwise a free port |
+| `AGENTFLOW_DEMO_TOKEN` | evaluation runner | a fixed, publicly known demo token (DEMO) |
+| `AGENTFLOW_WEB_PORT`, `AGENTFLOW_API_PROXY_TARGET` | console dev server | `4173`, `http://127.0.0.1:3000` |
+| `VITE_API_BASE_URL` | console (browser) | `/api` |
+| `SITE_BASE` | public site build | `/` |
+| `AGENTFLOW_URL`, `AGENTFLOW_TOKEN`, `AGENTFLOW_PROFILE`, `AGENTFLOW_CONFIG` | CLI | stored profile; `http://localhost:3000` |
+
 ---
 
 ## 14. Evaluation Commands
@@ -630,6 +729,7 @@ Real (measured):
 - **[`real-primary-matrix/`](evaluation-results/real-primary-matrix/):** 120 primary trials.
 - **[`real-a0-ablation/`](evaluation-results/real-a0-ablation/):** 15 A0 ablation trials.
 - **[`real-dbos-reference/`](evaluation-results/real-dbos-reference/):** 25 DBOS reference trials.
+- **[`real-tool-research/`](evaluation-results/real-tool-research/):** 120 multi-call workload trials (scripted; `token-report.md` has the per-system table). Its manifest records revision `f23f20e` plus uncommitted changes (the diff hash covers tracked files only, not the then-new `tool-research.ts`); the code that ran was committed without further edits as `afc1a46`.
 
 Simulated (modelled):
 - **[`e5-safety-1000/`](evaluation-results/e5-safety-1000/):** 4,000-trial E5 model sweep.
@@ -642,8 +742,8 @@ Real campaign directories contain `manifest.json` (source revision, hash of the 
 ## 16. Status
 
 - **TypeScript AgentFlow Runtime:** **IMPLEMENTED & EVALUATED (MVP scope)**  
-  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 304 unit/integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
+  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 320 unit and 64 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
 - **Evaluation Artifacts:** **REAL SMALL-SAMPLE CAMPAIGNS + LABELLED SIMULATIONS**  
-  Real process campaigns (160 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
+  Real process campaigns (280 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
 - **Python Execute → Remember → Control Prototype:** **UNIMPLEMENTED / CONCEPTUAL**  
   The Python prototype remains a conceptual research design documented in early design notes; zero Python code exists in this repository.

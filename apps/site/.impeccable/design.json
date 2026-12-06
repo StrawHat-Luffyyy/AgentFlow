@@ -1,0 +1,215 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T00:00:00Z",
+  "title": "Design System: AgentFlow public site and console",
+  "extensions": {
+    "colorMeta": {
+      "background": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#ffffff"
+      },
+      "foreground": {
+        "role": "primary",
+        "displayName": "Ink",
+        "canonical": "#0a0a0a",
+        "tonalRamp": [
+          "#0a0a0a",
+          "#262626",
+          "#404040",
+          "#525252",
+          "#737373",
+          "#a3a3a3",
+          "#d4d4d4",
+          "#ececec"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted stock",
+        "canonical": "#f5f5f5"
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#ececec"
+      },
+      "border-strong": {
+        "role": "neutral",
+        "displayName": "Strong hairline (modelled edge)",
+        "canonical": "#d4d4d4"
+      },
+      "destructive": {
+        "role": "semantic",
+        "displayName": "Error ink (only exception)",
+        "canonical": "#b4413c"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "One per page: large, light Inter, -0.03em."
+      },
+      "headline": {
+        "displayName": "Section statement",
+        "purpose": "One plain statement heading each section."
+      },
+      "title": {
+        "displayName": "Card title",
+        "purpose": "Panel and claim titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Running text and descriptions."
+      },
+      "tag": {
+        "displayName": "Tag",
+        "purpose": "Uppercase 10.5px chip for states and kinds."
+      },
+      "data": {
+        "displayName": "Recorded value",
+        "purpose": "JetBrains Mono for IDs, keys, steps, epochs, durations, directories."
+      }
+    },
+    "shadows": [
+      {
+        "name": "frame",
+        "value": "0 30px 60px -20px rgb(0 0 0 / 25%), 0 0 0 1px rgb(0 0 0 / 4%)",
+        "purpose": "The hero run preview and the console login card only."
+      },
+      {
+        "name": "overlay",
+        "value": "0 1px 2px rgb(0 0 0 / 6%), 0 12px 32px -8px rgb(0 0 0 / 18%)",
+        "purpose": "Menus, dialogs, sheets."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Page and panel fades."
+      },
+      {
+        "name": "page-fade",
+        "value": "200ms fade + 4px rise",
+        "purpose": "Console route change (CSS, tw-animate-css)."
+      },
+      {
+        "name": "backdrop-fade",
+        "value": "1600ms",
+        "purpose": "Hero WebGL layer fading in over the static gradient."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "all animations off; WebGL backdrop never mounts",
+        "purpose": "Honour prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Black fill, white text, 8px radius.",
+      "html": "<a class=\"inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground\" href=\"#\">Run it locally</a>"
+    },
+    {
+      "name": "Ghost Link",
+      "kind": "link",
+      "refersTo": "link-ghost",
+      "description": "Text with a trailing arrow, like Get Started →.",
+      "html": "<a class=\"inline-flex items-center gap-1.5 text-sm font-medium hover:underline\" href=\"#\">Read the evidence →</a>"
+    },
+    {
+      "name": "StatusChip",
+      "kind": "badge",
+      "refersTo": "status-chip",
+      "description": "Tone by fill weight and icon: solid (failed), dashed (waiting), check (succeeded), loader (running), gray (neutral).",
+      "html": "<span class=\"pill inline-flex h-6 items-center gap-1.5 rounded-full border border-foreground bg-foreground px-2.5 text-xs text-background\" title=\"FAILED\">Failed</span>"
+    },
+    {
+      "name": "Tag",
+      "kind": "badge",
+      "refersTo": "tag",
+      "description": "Uppercase chip; solid variant for the one exception row.",
+      "html": "<span class=\"inline-flex h-5 items-center rounded-[4px] border px-1.5 text-[10.5px] font-medium uppercase tracking-[0.04em]\">Committed</span>"
+    },
+    {
+      "name": "ListRow",
+      "kind": "list-item",
+      "refersTo": "list-row",
+      "description": "Icon or mono lead, title, description, meta, trailing tag; hairline dividers.",
+      "html": "<div class=\"flex min-h-10 items-center gap-3 border-b py-2\"><span class=\"font-mono text-xs text-muted-foreground\">06 · e2</span><div class=\"flex-1\">analyze-features</div><span class=\"tag\">Committed</span></div>"
+    },
+    {
+      "name": "ProvenancePanel (measured)",
+      "kind": "card",
+      "refersTo": "provenance-measured",
+      "description": "Solid 1px hairline on white.",
+      "html": "<section data-provenance=\"measured\" class=\"rounded-xl border bg-card p-5\">…</section>"
+    },
+    {
+      "name": "ProvenancePanel (modelled)",
+      "kind": "card",
+      "refersTo": "provenance-modelled",
+      "description": "Dashed strong edge on muted stock, with the Model output tag.",
+      "html": "<section data-provenance=\"modelled\" class=\"rounded-xl border border-dashed border-border-strong bg-muted/50 p-5\"><span class=\"tag\">Model output</span>…</section>"
+    },
+    {
+      "name": "Tally slot",
+      "kind": "data",
+      "refersTo": "tally",
+      "description": "Zero drawn as a dashed empty slot holding 0.",
+      "html": "<span role=\"img\" aria-label=\"zero\" class=\"inline-flex h-5 min-w-6 items-center justify-center rounded-[5px] border border-dashed font-mono text-[11px]\">0</span>"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Monochrome Ledger",
+    "overview": "A durable runtime shown as a calm black-and-white product: one light headline, a framed run window on a darkening floor, and evidence framed by its provenance. State is encoded by shape, weight, icon and words, never hue.",
+    "keyCharacteristics": [
+      "White ground, near-black ink, hairline borders",
+      "Large light Inter display headings; mono for recorded values",
+      "Bordered frames only for evidence; prose on a muted tint",
+      "Lazy, reduced-motion-aware WebGL texture over a static gradient"
+    ],
+    "rules": [
+      "Monochrome Rule: neutrals only; --destructive for errors only",
+      "Status Without Hue Rule",
+      "Provenance-by-Border Rule: measured solid, modelled dashed + Model output",
+      "Zero Is Drawn Rule"
+    ],
+    "dos": [
+      "Read figures from virtual:evidence",
+      "Use ProvenancePanel for every figure",
+      "Keep e2e marker classes beside utilities",
+      "Pair every chart with a screen-reader table",
+      "Keep three.js in its own lazy chunk"
+    ],
+    "donts": [
+      "Introduce a hue or gradient accent",
+      "Border a card that carries no evidence",
+      "Bold a display heading",
+      "Add eyebrow kickers",
+      "Animate without honouring reduced motion"
+    ]
+  }
+}
