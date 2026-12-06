@@ -402,7 +402,9 @@ copy .env.example .env
 The API supports dual authentication: **Session Cookies** for the React web operations console and **Bearer Tokens** for CLI, runners, and automated API clients. The API refuses to start unless at least one is configured: a bearer credential in `AGENTFLOW_AUTH_CREDENTIALS`, or `AGENTFLOW_ADMIN_PASSWORD`.
 
 #### A. Web Operations Console (Username & Password)
-Set an administrator password in `.env` (or environment variable). When the API starts, it provisions the `acceptance-owner` user (username defaults to `admin`) with `research-reviewer` and `operator` roles. This is an upsert: the username, password and roles are reset to these values on every API start. Sessions are HttpOnly cookies valid for 7 days, marked `Secure` only when `NODE_ENV=production`.
+Set an administrator password in `.env` (or environment variable). When the API starts, it provisions the `acceptance-owner` user (username defaults to `admin`) with `research-reviewer` and `operator` roles. This is an upsert: the username, password and roles are reset to these values on every API start. Sessions are HttpOnly cookies valid for 7 days. They are marked `Secure` in production (`NODE_ENV=production`) and whenever the login request itself arrived over HTTPS. Expired sessions are deleted when they are presented and whenever a new session is created.
+
+Failed logins are throttled per client IP and username: after 5 failures within 15 minutes, `POST /auth/login` answers `429 TOO_MANY_LOGIN_ATTEMPTS` with `Retry-After` until the oldest failure ages out, and a successful login clears the count. The limiter is in memory, per API process, so a restart resets it. Behind a reverse proxy every client appears with the proxy's IP, so the limit then applies per username. An unknown username costs the same scrypt check as a wrong password, so response time does not reveal which usernames exist.
 
 ```env
 AGENTFLOW_ADMIN_PASSWORD="ChooseYourSecurePassword"
@@ -492,11 +494,11 @@ pnpm dev:web                        # the console still runs from Vite and proxi
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 315 unit + 62 integration. The 6 live-provider tests are skipped here,
+# Complete test suite: 320 unit + 64 integration. The 6 live-provider tests are skipped here,
 # even when a key is set, so this never spends tokens.
 pnpm test
 
-# Fast in-memory unit tests only (315 tests, no Postgres/Redis required)
+# Fast in-memory unit tests only (320 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
 
 # Real PostgreSQL + Redis integration tests only
@@ -624,7 +626,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 |---|---|
 | `GET /health` | Liveness: `{status:"ok"}`. |
 | `GET /ready` | Readiness of PostgreSQL and the queue. |
-| `POST /auth/login` | `{username, password}` → sets the session cookie; `401 INVALID_CREDENTIALS` on failure. |
+| `POST /auth/login` | `{username, password}` → sets the session cookie; `401 INVALID_CREDENTIALS` on failure; `429 TOO_MANY_LOGIN_ATTEMPTS` (with `Retry-After`) after 5 failures per IP and username in 15 minutes. |
 | `POST /auth/logout` | Deletes the session and clears the cookie. |
 | `GET /me` | The caller's id, roles and (for sessions) username. |
 | `GET /runtime/providers` | Providers advertised by workers in the last 30 s. Advisory only. |
@@ -649,6 +651,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `400 VALIDATION_ERROR` | A body or query that fails validation, or a malformed id in the path. |
 | `400 INVALID_REQUEST_BODY` | Malformed JSON. |
 | `401 UNAUTHENTICATED` | Missing, unknown or expired credentials. |
+| `429 TOO_MANY_LOGIN_ATTEMPTS` | Too many failed logins from this client for this username; see `Retry-After`. |
 | `403 FORBIDDEN` | Missing the role a decision or reconciliation needs. |
 | `404 NOT_FOUND` | Not found, or owned by someone else. |
 | `409 CONFLICT` | State conflicts: a terminal run, a resolved approval, hash mismatch, a reused creation key or decision id, a duplicate immutable identity. |
@@ -739,7 +742,7 @@ Real campaign directories contain `manifest.json` (source revision, hash of the 
 ## 16. Status
 
 - **TypeScript AgentFlow Runtime:** **IMPLEMENTED & EVALUATED (MVP scope)**  
-  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 315 unit and 62 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
+  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 320 unit and 64 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
 - **Evaluation Artifacts:** **REAL SMALL-SAMPLE CAMPAIGNS + LABELLED SIMULATIONS**  
   Real process campaigns (280 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
 - **Python Execute → Remember → Control Prototype:** **UNIMPLEMENTED / CONCEPTUAL**  

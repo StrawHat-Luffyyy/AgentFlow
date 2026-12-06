@@ -1,13 +1,18 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   authenticationMiddleware,
-  bearerAuthentication,
+  createLoginThrottle,
+  defaultLoginThrottle,
+  loginThrottleKey,
   parseCookies,
   readCredentials,
   sessionCookieOptions,
+  sessionMaxAgeMs,
+  verifyAbsentUserPassword,
   verifyPassword,
   type AuthenticatedPrincipal,
   type Credential,
+  type LoginThrottleOptions,
 } from "./auth.js";
 import type { Database } from "@agentflow/db";
 import {
@@ -58,6 +63,8 @@ import { z } from "zod";
 export interface AppOptions {
   /** Operator-configured model prices for run cost budgets (AGENTFLOW_MODEL_PRICES). */
   modelPrices?: ModelPriceTable;
+  /** Failed-login limits for POST /auth/login (defaults: 5 failures per IP and username per 15 minutes). */
+  loginThrottle?: LoginThrottleOptions;
 }
 
 export function createApp(
@@ -68,6 +75,7 @@ export function createApp(
 ): express.Express {
   const app = express();
   app.disable("x-powered-by");
+  const loginThrottle = createLoginThrottle(options.loginThrottle ?? defaultLoginThrottle);
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/health", (_request: express.Request, response: express.Response) => response.json({ status: "ok" }));
@@ -88,6 +96,13 @@ export function createApp(
       return;
     }
     const { username, password } = parsed.data;
+    const throttleKey = loginThrottleKey(request.ip, username);
+    const retryAfterMs = loginThrottle.retryAfterMs(throttleKey);
+    if (retryAfterMs > 0) {
+      response.setHeader("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
+      response.status(429).json({ error: "TOO_MANY_LOGIN_ATTEMPTS" });
+      return;
+    }
     const userResult = await database.query<{
       id: string;
       username: string;
@@ -97,23 +112,25 @@ export function createApp(
       "SELECT id, username, password_hash, roles FROM web_users WHERE LOWER(username) = LOWER($1)",
       [username],
     );
-    if (userResult.rowCount === 0 || !userResult.rows[0]) {
-      response.status(401).json({ error: "INVALID_CREDENTIALS" });
-      return;
-    }
     const user = userResult.rows[0];
-    if (!verifyPassword(password, user.password_hash)) {
+    const valid = user ? verifyPassword(password, user.password_hash) : verifyAbsentUserPassword(password);
+    if (!user || !valid) {
+      loginThrottle.recordFailure(throttleKey);
       response.status(401).json({ error: "INVALID_CREDENTIALS" });
       return;
     }
+    loginThrottle.reset(throttleKey);
 
+    // Expired sessions are never valid again; prune them whenever a new one is created.
+    await database.query("DELETE FROM web_sessions WHERE expires_at <= NOW()");
     const sessionId = randomBytes(32).toString("hex");
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + sessionMaxAgeMs);
     await database.query(
       "INSERT INTO web_sessions (id, user_id, expires_at) VALUES ($1, $2, $3)",
       [sessionId, user.id, expiresAt],
     );
-    response.cookie("agentflow_session", sessionId, sessionCookieOptions);
+    // Secure in production, and whenever this request itself arrived over HTTPS.
+    response.cookie("agentflow_session", sessionId, sessionCookieOptions(process.env.NODE_ENV === "production" || request.secure));
     response.json({
       user: {
         id: user.id,
