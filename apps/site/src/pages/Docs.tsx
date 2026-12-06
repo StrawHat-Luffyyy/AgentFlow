@@ -5,9 +5,9 @@ import { CodeBlock } from "../components/CodeBlock.js";
 import { container, lede, section, sectionTitle } from "../lib/ui.js";
 
 const ic = "font-mono text-[12.5px] text-foreground";
-/** Numbered steps: the counter draws "01", "02"… in a hairline circle. */
+/** Numbered steps: a small gray "01", "02"… in the left column, content on the right, hairline between rows. */
 const stepItem =
-  "relative grid gap-3 pl-12 [counter-increment:step] before:absolute before:left-0 before:top-0 before:flex before:size-7 before:items-center before:justify-center before:rounded-full before:border before:border-border before:font-mono before:text-[11px] before:text-muted-foreground before:content-[counter(step,decimal-leading-zero)]";
+  "grid grid-cols-[3rem_minmax(0,1fr)] gap-x-4 gap-y-3 border-b border-border py-7 [counter-increment:step] before:col-start-1 before:row-start-1 before:pt-0.5 before:type-index before:content-[counter(step,decimal-leading-zero)] [&>*]:col-start-2";
 
 // README §13–14, condensed. Commands are copied verbatim; README stays authoritative.
 
@@ -31,7 +31,7 @@ export function Docs() {
   return (
     <div>
       <header className={cn(container, "pb-12 pt-16 md:pt-20")}>
-        <h1 className="text-display text-[44px] md:text-[56px]">Docs</h1>
+        <h1 className="type-display text-[44px] md:text-[56px]">Docs</h1>
         <p className={cn(lede, "mt-5")}>
           From a clean checkout to a run that survives a killed worker. Requires Node.js 24 or later, pnpm 11.9 or later, and
           Docker for PostgreSQL 17 and Redis 7. Commands are written for PowerShell; the README has the full reference.
@@ -55,9 +55,9 @@ export function Docs() {
         <h2 id="run-locally-title" className={sectionTitle}>
           Run it locally
         </h2>
-        <ol className="m-0 mt-10 flex list-none flex-col gap-10 p-0 [counter-reset:step]">
+        <ol className="m-0 mt-10 list-none border-t border-border p-0 [counter-reset:step]">
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Install and start PostgreSQL and Redis</h3>
+            <h3 className="text-[15px] font-medium">Install and start PostgreSQL and Redis</h3>
             <p className="text-[14px] leading-relaxed text-muted-foreground">A fresh volume also creates the test and evaluation databases.</p>
             <CodeBlock
               label="Install, start the databases, copy the environment file"
@@ -65,7 +65,7 @@ export function Docs() {
             />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Create credentials</h3>
+            <h3 className="text-[15px] font-medium">Create credentials</h3>
             <p className="text-[14px] leading-relaxed text-muted-foreground">
               The console signs in with a password; the CLI and runners use a bearer token, provisioned as its SHA-256 hash.
               The API starts once either is set: <code className={ic}>AGENTFLOW_ADMIN_PASSWORD</code> or a credential in{" "}
@@ -75,11 +75,11 @@ export function Docs() {
             <CodeBlock label="Generate a bearer token and its hash" code={TOKEN_GENERATOR} />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Migrate</h3>
+            <h3 className="text-[15px] font-medium">Migrate</h3>
             <CodeBlock label="Apply the SQL migrations in order" code="pnpm db:migrate" />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Start the API, the worker and the console</h3>
+            <h3 className="text-[15px] font-medium">Start the API, the worker and the console</h3>
             <p className="text-[14px] leading-relaxed text-muted-foreground">
               One terminal each. The console is at <code className={ic}>http://localhost:4173</code> and proxies <code className={ic}>/api</code> to the API
               on port 3000.
@@ -87,7 +87,7 @@ export function Docs() {
             <CodeBlock label="Three terminals" code={`pnpm dev:api\npnpm dev:worker\npnpm dev:web`} />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Optional: a live provider</h3>
+            <h3 className="text-[15px] font-medium">Optional: a live provider</h3>
             <p className="text-[14px] leading-relaxed text-muted-foreground">
               Without a key, runs use the scripted provider: no cost, deterministic. A worker registers Gemini or Groq only when
               its key is set.
@@ -110,21 +110,21 @@ export function Docs() {
           From the console: New run, Cloud comparison, Scripted. From the terminal, the <code className={ic}>agentflow</code> CLI does the
           same over HTTP and exits with a code a script can act on.
         </p>
-        <ol className="m-0 mt-10 flex list-none flex-col gap-10 p-0 [counter-reset:step]">
+        <ol className="m-0 mt-10 list-none border-t border-border p-0 [counter-reset:step]">
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Log in and start a run</h3>
+            <h3 className="text-[15px] font-medium">Log in and start a run</h3>
             <CodeBlock
               label="Start and watch; the run stops at the approval gate (exit 12)"
               code={`"<token>" | pnpm agentflow login --token --url http://localhost:3000\n$version = pnpm --silent agentflow workflows reference -q\npnpm agentflow runs start $version --input input.json --watch`}
             />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Approve the exact payload</h3>
+            <h3 className="text-[15px] font-medium">Approve the exact payload</h3>
             <p className="text-[14px] leading-relaxed text-muted-foreground">The CLI recomputes the proposal's hashes and refuses to sign if they differ from the server's.</p>
             <CodeBlock label="Approve, then watch to the end" code={`pnpm agentflow approvals list\npnpm agentflow approvals approve <approval-id>\npnpm agentflow runs watch <run-id>`} />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Kill the worker mid-run</h3>
+            <h3 className="text-[15px] font-medium">Kill the worker mid-run</h3>
             <p className="text-[14px] leading-relaxed text-muted-foreground">
               Stop <code className={ic}>pnpm dev:worker</code> while a step runs, then start it again. The lease expires, the step is
               re-claimed at the next fencing epoch, and committed steps stay committed. <code className={ic}>runs history</code> shows the
@@ -133,7 +133,7 @@ export function Docs() {
             <CodeBlock label="Inspect what happened" code={`pnpm agentflow runs history <run-id>\npnpm agentflow runs show <run-id>`} />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Resolve an UNKNOWN effect</h3>
+            <h3 className="text-[15px] font-medium">Resolve an UNKNOWN effect</h3>
             <p className="text-[14px] leading-relaxed text-muted-foreground">
               Only an <code className={ic}>operator</code> can, and nothing is resent: confirm the receiver's receipt, or fail the run.
             </p>
@@ -169,27 +169,27 @@ export function Docs() {
           Real campaigns spawn separate API, worker and baseline processes and need PostgreSQL databases whose names end in{" "}
           <code className={ic}>_eval</code>. Each writes a manifest, raw events, the receiver ledger and a summary.
         </p>
-        <ol className="m-0 mt-10 flex list-none flex-col gap-10 p-0 [counter-reset:step]">
+        <ol className="m-0 mt-10 list-none border-t border-border p-0 [counter-reset:step]">
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">The acceptance demo</h3>
+            <h3 className="text-[15px] font-medium">The acceptance demo</h3>
             <CodeBlock label="One run, two crash boundaries, a pending approval across restarts" code="pnpm eval:demo" />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">The primary matrix and the A0 ablation</h3>
+            <h3 className="text-[15px] font-medium">The primary matrix and the A0 ablation</h3>
             <CodeBlock
               label="Measured campaigns"
               code={`node --import tsx packages/evaluation/src/real-runner.ts --systems B0,B1,A1 --scenarios E0,E1,E2,E3,E4,E5,E6,E7 --trials 5 --lease-ms 1000 --output evaluation-results/real-primary-matrix\nnode --import tsx packages/evaluation/src/real-runner.ts --systems A0 --scenarios E0,E5,E6 --trials 5 --lease-ms 1000 --output evaluation-results/real-a0-ablation`}
             />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">DBOS and the multi-call workload</h3>
+            <h3 className="text-[15px] font-medium">DBOS and the multi-call workload</h3>
             <CodeBlock
               label="Reference and workload campaigns"
               code={`pnpm eval:dbos\npnpm eval:run --workload tool-research --systems A1,A1-nojournal,C1,C1-step,C2,DBOS --scenarios E0,E1,E2,E2B --trials 5`}
             />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">The simulator</h3>
+            <h3 className="text-[15px] font-medium">The simulator</h3>
             <p className="text-[14px] leading-relaxed text-muted-foreground">Model output only. It is reported apart from the measured campaigns.</p>
             <CodeBlock
               label="Seeded simulator sweeps"
@@ -197,7 +197,7 @@ export function Docs() {
             />
           </li>
           <li className={stepItem}>
-            <h3 className="pt-0.5 text-[16px] font-medium tracking-tight">Live providers</h3>
+            <h3 className="text-[15px] font-medium">Live providers</h3>
             <p className="text-[14px] leading-relaxed text-muted-foreground">Project the cost first, then run under a hard token ceiling.</p>
             <CodeBlock
               label="Dry run, then a capped live campaign"

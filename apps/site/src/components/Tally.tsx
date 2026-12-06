@@ -13,5 +13,5 @@ export function Tally({ value }: { value: number }) {
       </span>
     );
   }
-  return <span className="font-mono font-medium tabular-nums text-foreground">{count(value)}</span>;
+  return <span className="font-mono font-medium tabular text-foreground">{count(value)}</span>;
 }

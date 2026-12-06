@@ -33,8 +33,8 @@ const variantMap = { primary: "default", secondary: "outline", ghost: "ghost", d
 
 function buttonExtras(variant: ButtonVariant, size: "sm" | "md"): string {
   return cn(
-    "gap-1.5 rounded-lg font-medium shadow-none no-underline hover:no-underline [&_svg:not([class*='size-'])]:size-4",
-    size === "sm" ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-[13px]",
+    "gap-1.5 no-underline hover:no-underline [&_svg:not([class*='size-'])]:size-4",
+    size === "sm" ? "h-7 px-3 text-xs" : "h-8 px-4 text-[13px]",
     variant === "secondary" && "border-border bg-background hover:bg-accent",
   );
 }
@@ -74,7 +74,7 @@ export const IconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
           type={type}
           variant="ghost"
           size="icon"
-          className={cn("rounded-lg text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-4", size === "sm" ? "size-7" : "size-8", className)}
+          className={cn("text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-4", size === "sm" ? "size-7" : "size-8", className)}
           aria-label={label}
           {...rest}
         >

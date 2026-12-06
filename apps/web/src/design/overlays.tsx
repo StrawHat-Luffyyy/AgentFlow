@@ -88,7 +88,7 @@ export function Tabs<T extends string>({
             className="relative h-9 flex-none rounded-none border-0 bg-transparent px-0 text-[13px] font-normal text-muted-foreground shadow-none after:absolute after:inset-x-0 after:-bottom-px after:h-px after:bg-transparent hover:text-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none data-[state=active]:after:bg-foreground dark:data-[state=active]:bg-transparent"
           >
             {tab.label}
-            {tab.count !== undefined && <span className="ml-1 font-mono text-[11px] tabular-nums text-muted-foreground">{tab.count}</span>}
+            {tab.count !== undefined && <span className="ml-1 font-mono text-[11px] tabular text-muted-foreground">{tab.count}</span>}
           </TabsTrigger>
         ))}
       </TabsList>

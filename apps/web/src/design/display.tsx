@@ -1,4 +1,4 @@
-import { Skeleton as UiSkeleton, StatusChip, Tag as UiTag, cn } from "@agentflow/ui";
+import { AgentFlowMark, Skeleton as UiSkeleton, StatusChip, Tag as UiTag, cn } from "@agentflow/ui";
 import { AlertTriangle, Check, Copy, Info, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { humanize } from "../lib/format.js";
@@ -59,7 +59,7 @@ export function Card({
       {(title || actions) && (
         <header className="flex min-h-12 items-center justify-between gap-3 border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-baseline gap-2.5">
-            {title && <h2 id={id ? `${id}-title` : undefined} className="truncate text-sm font-medium tracking-tight">{title}</h2>}
+            {title && <h2 id={id ? `${id}-title` : undefined} className="type-h3 truncate">{title}</h2>}
             {meta && <span className="truncate text-xs text-muted-foreground">{meta}</span>}
           </div>
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
@@ -268,14 +268,5 @@ export function Timeline({ items, label }: { items: readonly TimelineItem[]; lab
 
 /* -------------------------------------------------------------------- Brand */
 export function BrandMark({ size = 22 }: { size?: number }) {
-  return (
-    <span className="inline-grid flex-none place-items-center rounded-[6px] bg-foreground text-background" style={{ width: size, height: size }} aria-hidden="true">
-      <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 2 2 7l10 5 10-5-10-5Z" />
-        <path d="m2 17 10 5 10-5" />
-        <path d="m2 12 10 5 10-5" />
-      </svg>
-    </span>
-  );
+  return <AgentFlowMark size={size} className="text-foreground" />;
 }

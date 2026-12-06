@@ -1,5 +1,4 @@
 import { cn } from "@agentflow/ui";
-import { ArrowRight } from "lucide-react";
 import { container, foot, section, sectionTitle } from "../lib/ui.js";
 
 // The execution pipeline (README §1 and §3), drawn as the routing slip an item travels on.
@@ -38,17 +37,17 @@ export function RoutingSlip() {
         <h2 id="routing-title" className={sectionTitle}>
           PostgreSQL decides what runs. The queue only carries the note
         </h2>
-        <ol className="m-0 mt-10 grid list-none gap-3 p-0 sm:grid-cols-2 lg:grid-cols-3">
+        <ol className="m-0 mt-12 list-none border-t border-border p-0">
           {STAGES.map((stage, index) => (
-            <li key={stage.office} className="relative flex flex-col gap-2 rounded-xl bg-muted/50 p-5">
-              <span className="flex items-center justify-between">
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">{String(index + 1).padStart(2, "0")}</span>
-                {index < STAGES.length - 1 ? <ArrowRight className="size-3.5 text-border-strong" aria-hidden="true" /> : null}
-              </span>
-              <span className={cn("text-[15px] font-medium tracking-tight", stage.office === "PostgreSQL" && "underline decoration-foreground decoration-2 underline-offset-[6px]")}>
+            <li
+              key={stage.office}
+              className="grid grid-cols-[3rem_minmax(0,1fr)] gap-x-4 gap-y-1 border-b border-border py-5 md:grid-cols-[3.5rem_13rem_minmax(0,1fr)]"
+            >
+              <span className="type-index pt-0.5">{String(index + 1).padStart(2, "0")}</span>
+              <span className={cn("text-[15px] font-medium", stage.office === "PostgreSQL" && "underline decoration-foreground decoration-1 underline-offset-[5px]")}>
                 {stage.office}
               </span>
-              <span className="text-[13px] leading-relaxed text-muted-foreground">{stage.note}</span>
+              <span className="type-body col-start-2 text-muted-foreground md:col-start-auto">{stage.note}</span>
             </li>
           ))}
         </ol>

@@ -42,8 +42,8 @@ export function WorkflowsPage() {
               <TableRow className="hover:bg-transparent">
                 <TableHead className={tableHead}>Name</TableHead>
                 <TableHead className={tableHead}>Description</TableHead>
-                <TableHead className={cn(tableHead, numCell)}>Latest</TableHead>
-                <TableHead className={cn(tableHead, numCell)}>Versions</TableHead>
+                <TableHead className={cn(tableHead, "text-right")}>Latest</TableHead>
+                <TableHead className={cn(tableHead, "text-right")}>Versions</TableHead>
                 <TableHead className={tableHead}>Created</TableHead>
               </TableRow>
             </TableHeader>
@@ -73,13 +73,13 @@ export function WorkflowsPage() {
 function VersionSteps({ version }: { version: WorkflowVersionSummary }) {
   if (!version.steps) return <p className="text-[13px] text-muted-foreground">{version.stepCount} steps.</p>;
   return (
-    <ol className="m-0 flex list-none flex-col overflow-hidden rounded-xl border border-border p-0">
+    <ol className="m-0 flex list-none flex-col border-t border-border p-0">
       {version.steps.map((step, index) => {
         const type = stepType(step.kind);
         const { key, kind: _kind, handler, ...rest } = step;
         return (
-          <li key={key} className="wf-step grid grid-cols-[24px_20px_minmax(0,1fr)] items-start gap-2 border-b border-border px-4 py-3 last:border-b-0">
-            <span className="pt-0.5 font-mono text-xs text-muted-foreground tabular-nums">{index + 1}</span>
+          <li key={key} className="wf-step grid grid-cols-[2.5rem_20px_minmax(0,1fr)] items-start gap-2 border-b border-border py-3.5">
+            <span className="type-index pt-0.5">{String(index + 1).padStart(2, "0")}</span>
             <span className="flex pt-0.5 text-muted-foreground [&_svg]:size-4" aria-hidden="true">{type.icon}</span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 text-[13px]"><code className="font-mono text-[12.5px] font-medium">{key}</code><Tag>{type.label}</Tag><span className="text-xs text-muted-foreground">{handler}</span></div>

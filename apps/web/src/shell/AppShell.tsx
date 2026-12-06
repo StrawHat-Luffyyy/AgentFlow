@@ -142,7 +142,7 @@ function PrimarySidebar({ pending }: { pending: number }) {
       <SidebarHeader className="h-14 justify-center px-3">
         <Link to="/runs" className="flex items-center gap-2 rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="AgentFlow home">
           <BrandMark size={24} />
-          <span className="truncate text-[15px] font-semibold tracking-tight group-data-[collapsible=icon]:hidden">AgentFlow</span>
+          <span className="truncate text-[15px] font-semibold leading-none tracking-[-0.03em] group-data-[collapsible=icon]:hidden"><span className="text-foreground">Agent</span><span className="text-muted-foreground">Flow</span></span>
         </Link>
       </SidebarHeader>
       <SidebarContent className="gap-0 px-1">
@@ -169,7 +169,7 @@ function PrimarySidebar({ pending }: { pending: number }) {
                           <span className="nav-label flex-1 truncate">{label}</span>
                           {to === "/approvals" && pending > 0 && (
                             <span
-                              className="nav-count rounded-full bg-foreground px-1.5 font-mono text-[10.5px] leading-4 text-background tabular-nums group-data-[collapsible=icon]:hidden"
+                              className="nav-count rounded-full bg-foreground px-1.5 font-mono text-[10.5px] leading-4 text-background tabular group-data-[collapsible=icon]:hidden"
                               aria-label={`${pending} pending`}
                             >
                               {pending}

@@ -5,7 +5,7 @@ colors:
   background: "#ffffff"
   foreground: "#0a0a0a"
   muted: "#f5f5f5"
-  muted-foreground: "#737373"
+  muted-foreground: "#6b6b6b"
   subtle-foreground: "#525252"
   border: "#ececec"
   border-strong: "#d4d4d4"
@@ -19,50 +19,60 @@ colors:
   chart-4: "#d4d4d4"
 typography:
   display:
-    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "clamp(2.75rem, 6vw, 4.25rem)"
-    fontWeight: 420
+    fontFamily: "var(--font-display): Newsreader Variable (optical size auto)"
+    fontSize: "clamp(3rem, 7.5vw, 5.25rem)"
+    fontWeight: 400
     lineHeight: 1.05
-    letterSpacing: "-0.03em"
-  headline:
-    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "clamp(1.75rem, 3vw, 2.25rem)"
-    fontWeight: 420
+    letterSpacing: "-0.02em"
+  section:
+    fontFamily: "var(--font-display)"
+    fontSize: "clamp(2.125rem, 4vw, 2.875rem)"
+    fontWeight: 400
     lineHeight: 1.05
-    letterSpacing: "-0.03em"
-  title:
-    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.0625rem"
-    fontWeight: 500
-    lineHeight: 1.3
+    letterSpacing: "-0.02em"
+  h2:
+    fontFamily: "var(--font-display)"
+    fontSize: "1.5rem"
+    fontWeight: 400
+    lineHeight: 1.15
+    letterSpacing: "-0.015em"
+  h3:
+    fontFamily: "var(--font-display)"
+    fontSize: "1.1875rem"
+    fontWeight: 400
+    lineHeight: 1.2
     letterSpacing: "-0.01em"
   body:
-    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.875rem"
-    fontWeight: 400
-    lineHeight: 1.6
-  lede:
-    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.0625rem"
+    fontFamily: "var(--font-sans): DM Sans Variable"
+    fontSize: "0.9375rem"
     fontWeight: 400
     lineHeight: 1.6
   meta:
-    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.75rem"
-    fontWeight: 400
-    lineHeight: 1.4
-  tag:
-    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.65625rem"
-    fontWeight: 500
-    lineHeight: 1
-    letterSpacing: "0.04em"
-    textTransform: uppercase
-  data:
-    fontFamily: "JetBrains Mono Variable, ui-monospace, monospace"
+    fontFamily: "var(--font-sans)"
     fontSize: "0.78125rem"
     fontWeight: 400
     lineHeight: 1.5
+  eyebrow:
+    fontFamily: "var(--font-sans)"
+    fontSize: "0.6875rem"
+    fontWeight: 500
+    letterSpacing: "0.06em"
+    textTransform: uppercase
+  index:
+    fontFamily: "var(--font-sans)"
+    fontSize: "0.8125rem"
+    fontWeight: 500
+    usage: "01, 02… in the left column of numbered lists"
+  button:
+    fontFamily: "var(--font-sans)"
+    fontSize: "0.8125rem"
+    fontWeight: 500
+    shape: pill
+  data:
+    fontFamily: "var(--font-mono): Geist Mono Variable"
+    fontSize: "0.78125rem"
+    fontWeight: 400
+    fontVariantNumeric: "tabular-nums slashed-zero"
 rounded:
   tag: "4px"
   control: "8px"
@@ -111,10 +121,20 @@ no attribute is set. The site is light only (`<html data-theme="light">`).
 
 ## Typography
 
-Inter Variable for everything, JetBrains Mono Variable for recorded values: IDs, keys, step names, epochs, durations
-and campaign directories (**Mono-for-Values Rule**). Display and section headings use the `text-display` utility
-(weight 420, tracking −0.03em, leading 1.05): large and light, never bold. Sentence case throughout; no trailing
-periods on headings; no eyebrow label above a heading, except the console's greeting line on Runs.
+Three tokens, and components use only these (`font-display`, `font-sans`, `font-mono`); no family name appears outside
+`packages/ui/src/styles/theme.css`:
+- **`--font-display`: Newsreader** (variable, optical size follows the rendered size, so headlines get the display cut).
+  Regular weight, sentence case, tracking −0.02em, leading 1.05. Hero headlines, page titles, section statements and
+  card titles only (`type-display`, `type-h2`, `type-h3`). The hero's line 2 is gray, with "blindly" in italic.
+- **`--font-sans`: DM Sans** for body (15px, `type-body`), nav, buttons, tables and labels; meta 12–13px; secondary
+  text in `--muted-foreground` (#6b6b6b).
+- **`--font-mono`: Geist Mono** for data, ids, hashes, keys, step names and numeric cells, always with `tabular`
+  (tabular figures, slashed zero).
+
+Roles are kept far apart: a big black serif headline, a small gray sans paragraph, generous space between them.
+Numbered lists follow one pattern: a small gray index (`type-index`, "01") in a left column, content on the right,
+hairline dividers, no boxes or cards (the pipeline, the Docs steps, a workflow version's steps). Buttons are small
+pills with a 13px medium sans label. Type utilities are named `type-*` so `tailwind-merge` never drops them.
 
 ## Layout
 
@@ -135,6 +155,13 @@ Flat by default. Two shadows exist: `--shadow-frame` on the site's framed run pr
   tag. Prose cards that carry no figures get a muted tint and no border, so a border always means evidence.
 - **Zero Is Drawn Rule.** A zero count is a dashed empty slot holding "0" (`Tally`), never omitted.
 
+## Brand
+
+The AgentFlow mark (`AgentFlowMark`, `@agentflow/ui`) is an ink rounded square holding two solid staggered bars (committed
+steps) and one dashed-outline bar (the step in flight), cut out with a mask so it inverts with the theme. The wordmark
+(`Wordmark`) is the sans at 600, tracking −0.03em: "Agent" in ink, "Flow" in the tertiary gray. `public/favicon.svg` in both apps
+is the static black-and-white version.
+
 ## Shapes
 
 Tags 4px, controls 8px, cards 12px, the hero frame 16px, chips and nav pills fully round.
@@ -142,7 +169,7 @@ Tags 4px, controls 8px, cards 12px, the hero frame 16px, chips and nav pills ful
 ## Components
 
 ### Buttons
-Primary: black fill, white text, 8px radius, 32–36px tall, optional trailing arrow. Secondary: white with a 1px border.
+Primary: a small pill, black fill, white 13px medium sans label, 32px tall, optional trailing arrow. Secondary: the same pill, white with a 1px border.
 Ghost: text plus arrow ("Read the evidence →", "View all ↗").
 
 ### StatusChip and Tag
@@ -154,8 +181,11 @@ The reference's activity row: icon or mono lead, title, gray description, right-
 dividers.
 
 ### ProvenancePanel and Provenance line
-Every figure sits in a `ProvenancePanel` and carries a `Provenance` line: a "Measured" tag (or dashed "Modelled" tag)
-and the campaign directory, linked.
+Every figure sits in a `ProvenancePanel`. On the Evidence ledger the kind is a header chip ("Measured" via `showKind`, or
+"Model output"), the campaign metadata is a 4-column definition grid (eyebrow label over mono value), and tables have a
+sticky eyebrow header, hairline rows with hover, right-aligned mono numbers with muted zeros, the completion rate in ink
+with its 95% interval in small gray, system and scenario as mono chips, and any non-zero duplicate effect as a solid ink
+chip. Elsewhere a `Provenance` line carries the tag and the linked campaign directory.
 
 ### Crash replay
 Fault picker as round chips; B0 and A1 copies side by side. Rows differ by icon and tag text ("Run twice", "Kept",

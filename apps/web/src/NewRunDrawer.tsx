@@ -174,7 +174,7 @@ export function NewRunDrawer({
       <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-[520px]" aria-labelledby={ids.title}>
         <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => void submit(event)} noValidate>
           <SheetHeader className="gap-1 border-b border-border px-6 py-5">
-            <SheetTitle id={ids.title} className="text-display text-xl">New run</SheetTitle>
+            <SheetTitle id={ids.title} className="type-display text-xl">New run</SheetTitle>
             <SheetDescription className="text-[13px]">Start the reference workflow or any published version. The run is created in PostgreSQL before anything executes.</SheetDescription>
           </SheetHeader>
 

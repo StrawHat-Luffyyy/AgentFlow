@@ -1,4 +1,4 @@
-import { Button, ListRow, ProvenancePanel, Tag, cn } from "@agentflow/ui";
+import { AgentFlowMark, Button, ListRow, ProvenancePanel, Tag, cn } from "@agentflow/ui";
 import { ArrowRight, Check, CircleDashed, ShieldCheck, Zap } from "lucide-react";
 import { lazy, Suspense } from "react";
 import { Link } from "react-router";
@@ -8,7 +8,6 @@ import { campaignUrl } from "../lib/format.js";
 import { scanRows, type ScanRow } from "../lib/slip.js";
 import { useHeroBackdrop } from "../lib/hero-backdrop.js";
 import { container, textLink } from "../lib/ui.js";
-import { BrandMark } from "./Wordmark.js";
 import { Tally } from "./Tally.js";
 
 // The WebGL backdrop is its own chunk: three.js never loads on the critical path.
@@ -29,17 +28,20 @@ export function Hero() {
   return (
     <section aria-labelledby="hero-title" className="relative overflow-hidden">
       <div className={cn(container, "pb-6 pt-16 md:pt-24")}>
-        <h1 id="hero-title" className="text-display max-w-4xl text-[44px] text-balance sm:text-[56px] md:text-[68px]">
-          <span className="block">Every step postmarked</span>
-          <span className="block">No write blindly resent</span>
+        <h1 id="hero-title" className="type-display max-w-4xl text-[48px] sm:text-[64px] md:text-[84px]">
+          <span className="block text-foreground">Every step postmarked</span>
+          {/* One serif accent per headline: the word the runtime exists to prevent. */}
+          <span className="block text-muted-foreground">
+            No write <em className="italic text-foreground">blindly</em> resent
+          </span>
         </h1>
         <div className="mt-6 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-          <p className="max-w-xl text-[17px] leading-relaxed text-muted-foreground">
+          <p className="type-body max-w-xl text-muted-foreground">
             AgentFlow is a durable workflow runtime for AI agents. Each step commits to PostgreSQL before the next one starts, so a
             killed worker loses at most the step in flight, never the steps already committed.
           </p>
           <div className="flex shrink-0 items-center gap-5">
-            <Button asChild className="h-9 rounded-lg px-4 shadow-none">
+            <Button asChild>
               <Link to="/docs#run-locally">Run it locally</Link>
             </Button>
             <Link to="/evidence" className="inline-flex items-center gap-1.5 text-[14px] font-medium text-foreground underline-offset-4 hover:underline">
@@ -83,7 +85,7 @@ function RunPreview() {
     <figure className="m-0 overflow-hidden rounded-2xl border border-border bg-card shadow-frame">
       <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
         <span className="flex min-w-0 items-center gap-2 text-[13px] font-medium">
-          <BrandMark size={18} />
+          <AgentFlowMark size={18} className="text-foreground" />
           <span className="truncate">One measured run</span>
           <span className="hidden truncate font-mono text-xs font-normal text-muted-foreground sm:inline">· {trace.dir}</span>
         </span>
@@ -120,8 +122,8 @@ function RunPreview() {
             <p className="mb-3 font-mono text-xs text-muted-foreground">key …{trace.idempotencyKeyTail}</p>
             <dl className="m-0 grid grid-cols-3 gap-2">
               {[
-                ["Deliveries", <span key="d" className="font-mono text-lg tabular-nums">{trace.publishAttempts}</span>],
-                ["Recorded", <span key="r" className="font-mono text-lg tabular-nums">{trace.receiverEffects}</span>],
+                ["Deliveries", <span key="d" className="font-mono text-lg tabular">{trace.publishAttempts}</span>],
+                ["Recorded", <span key="r" className="font-mono text-lg tabular">{trace.receiverEffects}</span>],
                 ["Duplicates", <Tally key="x" value={trace.duplicates} />],
               ].map(([label, value]) => (
                 <div key={String(label)} className="flex flex-col gap-1 rounded-lg border border-border p-2.5">

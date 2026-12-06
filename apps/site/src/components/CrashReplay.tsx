@@ -127,7 +127,7 @@ function ReplayCopy({ kind, scenario, crashIndex }: { kind: CopyKind; scenario: 
               )}
             >
               <span aria-hidden="true" className="flex">{mark.icon}</span>
-              <span className="font-mono text-xs text-muted-foreground tabular-nums">{ordinal(step.position)}</span>
+              <span className="font-mono text-xs text-muted-foreground tabular">{ordinal(step.position)}</span>
               <span className="min-w-0">
                 <code className={cn("block truncate font-mono text-[12.5px]", state === "crash" && "font-semibold")}>{step.key}</code>
                 {detail ? <span className="block text-xs leading-snug text-muted-foreground">{detail}</span> : null}

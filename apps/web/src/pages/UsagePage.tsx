@@ -127,22 +127,22 @@ export function UsagePage() {
           <div className="grid grid-cols-[repeat(auto-fit,minmax(210px,1fr))] gap-3">
             <div className="metric flex flex-col gap-1 rounded-xl border border-border bg-card p-5">
               <span className="metric-label text-xs text-muted-foreground">{billedLabel}</span>
-              <span className="metric-value text-display text-[28px] tabular-nums">{formatNumber(totals.billed)}</span>
+              <span className="metric-value font-mono text-[26px] tabular">{formatNumber(totals.billed)}</span>
               <span className="metric-detail text-xs text-muted-foreground">{plural(data.totals.billedCalls, "provider call")} · {formatNumber(data.totals.billedInputTokens)} in · {formatNumber(data.totals.billedOutputTokens)} out</span>
             </div>
             <div className="metric flex flex-col gap-1 rounded-xl border border-border bg-card p-5">
               <span className="metric-label text-xs text-muted-foreground">Avoided by journal replay</span>
-              <span className="metric-value text-display text-[28px] tabular-nums">{formatNumber(totals.savedByReplay)}</span>
+              <span className="metric-value font-mono text-[26px] tabular">{formatNumber(totals.savedByReplay)}</span>
               <span className="metric-detail text-xs text-muted-foreground">{plural(data.totals.replayedCalls, "call")} not repeated after a crash or retry</span>
             </div>
             <div className="metric flex flex-col gap-1 rounded-xl border border-border bg-card p-5">
               <span className="metric-label text-xs text-muted-foreground">Avoided by response cache</span>
-              <span className="metric-value text-display text-[28px] tabular-nums">{formatNumber(totals.savedByCache)}</span>
+              <span className="metric-value font-mono text-[26px] tabular">{formatNumber(totals.savedByCache)}</span>
               <span className="metric-detail text-xs text-muted-foreground">{plural(data.totals.cacheHitCalls, "identical request")} answered from earlier responses</span>
             </div>
             <div className="metric flex flex-col gap-1 rounded-xl border border-border bg-card p-5">
               <span className="metric-label text-xs text-muted-foreground">Share avoided</span>
-              <span className="metric-value text-display text-[28px] tabular-nums">{share === null ? "—" : `${(share * 100).toFixed(1)}%`}</span>
+              <span className="metric-value font-mono text-[26px] tabular">{share === null ? "—" : `${(share * 100).toFixed(1)}%`}</span>
               <span className="metric-detail text-xs text-muted-foreground">Of billed plus avoided tokens</span>
             </div>
           </div>
@@ -166,11 +166,11 @@ export function UsagePage() {
                 <TableRow className="hover:bg-transparent">
                   <TableHead className={tableHead}>Provider</TableHead>
                   <TableHead className={tableHead}>Model</TableHead>
-                  <TableHead className={cn(tableHead, numCell)}>Calls</TableHead>
-                  <TableHead className={cn(tableHead, numCell)}>Billed in</TableHead>
-                  <TableHead className={cn(tableHead, numCell)}>Billed out</TableHead>
-                  <TableHead className={cn(tableHead, numCell)}>Avoided · replay</TableHead>
-                  <TableHead className={cn(tableHead, numCell)}>Avoided · cache</TableHead>
+                  <TableHead className={cn(tableHead, "text-right")}>Calls</TableHead>
+                  <TableHead className={cn(tableHead, "text-right")}>Billed in</TableHead>
+                  <TableHead className={cn(tableHead, "text-right")}>Billed out</TableHead>
+                  <TableHead className={cn(tableHead, "text-right")}>Avoided · replay</TableHead>
+                  <TableHead className={cn(tableHead, "text-right")}>Avoided · cache</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

@@ -98,7 +98,7 @@ export function Clauses() {
         <div className="mt-10 grid gap-4 md:grid-cols-2" role="list">
           {clauses.map((item) => (
             <ProvenancePanel key={item.id} kind="measured" role="listitem" className="flex flex-col">
-              <h3 className="text-[17px] font-medium leading-snug tracking-tight">{item.clause}</h3>
+              <h3 className="type-h3">{item.clause}</h3>
               <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{item.condition}</p>
               <p className="mt-4 border-t border-border pt-4 text-[14px] leading-relaxed">{item.proof}</p>
               <div className="mt-4 flex flex-wrap gap-3">

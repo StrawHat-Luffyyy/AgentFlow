@@ -6,7 +6,7 @@ export function NotFound() {
   const { pathname } = useLocation();
   return (
     <article className={cn(container, "flex flex-col gap-5 py-28")} aria-labelledby="nf-title">
-      <h1 id="nf-title" className="text-display text-[44px] md:text-[56px]">
+      <h1 id="nf-title" className="type-display text-[44px] md:text-[56px]">
         Return to sender
       </h1>
       <p className={lede}>
@@ -14,10 +14,10 @@ export function NotFound() {
         from the run.
       </p>
       <div className="flex flex-wrap gap-3">
-        <Button asChild className="h-9 rounded-lg px-4 shadow-none">
+        <Button asChild>
           <Link to="/">Back to the run</Link>
         </Button>
-        <Button asChild variant="outline" className="h-9 rounded-lg px-4 shadow-none">
+        <Button asChild variant="outline">
           <Link to="/evidence">Read the evidence</Link>
         </Button>
       </div>

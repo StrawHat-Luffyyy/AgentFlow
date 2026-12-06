@@ -62,23 +62,23 @@ function TokenPanel({ summary, usage }: { summary: ServerUsageSummary | null; us
       <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
         <div className="metric flex flex-col gap-1 rounded-xl border border-border bg-background p-4">
           <span className="metric-label text-xs text-muted-foreground">Billed</span>
-          <span className="metric-value text-display text-2xl tabular-nums">{formatNumber(billed)}</span>
-          <span className="metric-detail text-xs text-muted-foreground tabular-nums">{formatNumber(summary.billedInputTokens)} in · {formatNumber(summary.billedOutputTokens)} out · {summary.billedCalls ?? 0} calls</span>
+          <span className="metric-value font-mono text-[22px] tabular">{formatNumber(billed)}</span>
+          <span className="metric-detail text-xs text-muted-foreground tabular">{formatNumber(summary.billedInputTokens)} in · {formatNumber(summary.billedOutputTokens)} out · {summary.billedCalls ?? 0} calls</span>
         </div>
         <div className="metric flex flex-col gap-1 rounded-xl border border-border bg-background p-4">
           <span className="metric-label text-xs text-muted-foreground">Cached input</span>
-          <span className="metric-value text-display text-2xl tabular-nums">{formatNumber(summary.billedCachedInputTokens)}</span>
+          <span className="metric-value font-mono text-[22px] tabular">{formatNumber(summary.billedCachedInputTokens)}</span>
           <span className="metric-detail text-xs text-muted-foreground">Provider-side cache, part of billed input</span>
         </div>
         <div className={cn("metric flex flex-col gap-1 rounded-xl border border-border bg-background p-4", replayed > 0 && "border-foreground")}>
           <span className="metric-label text-xs text-muted-foreground">Saved by journal replay</span>
-          <span className="metric-value text-display text-2xl tabular-nums">{formatNumber(replayed)}</span>
-          <span className="metric-detail text-xs text-muted-foreground tabular-nums">{summary.replayedCalls} calls not repeated after recovery</span>
+          <span className="metric-value font-mono text-[22px] tabular">{formatNumber(replayed)}</span>
+          <span className="metric-detail text-xs text-muted-foreground tabular">{summary.replayedCalls} calls not repeated after recovery</span>
         </div>
         <div className={cn("metric flex flex-col gap-1 rounded-xl border border-border bg-background p-4", cached > 0 && "border-foreground")}>
           <span className="metric-label text-xs text-muted-foreground">Saved by response cache</span>
-          <span className="metric-value text-display text-2xl tabular-nums">{formatNumber(cached)}</span>
-          <span className="metric-detail text-xs text-muted-foreground tabular-nums">{summary.cacheLookups.hits} hits · {summary.cacheLookups.misses} misses · scope {summary.cacheScope ?? "run"}</span>
+          <span className="metric-value font-mono text-[22px] tabular">{formatNumber(cached)}</span>
+          <span className="metric-detail text-xs text-muted-foreground tabular">{summary.cacheLookups.hits} hits · {summary.cacheLookups.misses} misses · scope {summary.cacheScope ?? "run"}</span>
         </div>
       </div>
       {(summary.unreportedCalls ?? 0) > 0 && (
@@ -164,7 +164,7 @@ function StepInspector({
                   <div className="flex flex-wrap items-center gap-2 text-[13px]">
                     <strong className="font-medium">Attempt {attempt.attemptNo}</strong>
                     <StatusPill value={attempt.status} size="sm" />
-                    <span className="ml-auto text-xs text-muted-foreground tabular-nums" title={formatAbsolute(attempt.startedAt)}>{formatClock(attempt.startedAt)} · {formatSpan(attempt.startedAt, attempt.finishedAt, now)}</span>
+                    <span className="ml-auto text-xs text-muted-foreground tabular" title={formatAbsolute(attempt.startedAt)}>{formatClock(attempt.startedAt)} · {formatSpan(attempt.startedAt, attempt.finishedAt, now)}</span>
                   </div>
                   <KeyValue columns={2} items={[
                     { label: "Worker", value: <code>{attempt.workerId}</code> },
@@ -204,9 +204,9 @@ function StepInspector({
                     <TableRow key={record.id}>
                       <TableCell className="max-w-36 truncate px-3 font-mono">{record.model}</TableCell>
                       <TableCell className="px-3"><Badge tone={record.provenance === "reported" ? "success" : "neutral"}>{record.provenance}</Badge></TableCell>
-                      <TableCell className="px-3 text-right tabular-nums">{formatNumber(record.inputTokens)}</TableCell>
-                      <TableCell className="px-3 text-right tabular-nums">{formatNumber(record.outputTokens)}</TableCell>
-                      <TableCell className="px-3 text-right tabular-nums">{formatNumber(record.cachedInputTokens)}</TableCell>
+                      <TableCell className="px-3 text-right tabular">{formatNumber(record.inputTokens)}</TableCell>
+                      <TableCell className="px-3 text-right tabular">{formatNumber(record.outputTokens)}</TableCell>
+                      <TableCell className="px-3 text-right tabular">{formatNumber(record.cachedInputTokens)}</TableCell>
                     </TableRow>
                   ))}</TableBody>
                 </Table>
@@ -333,11 +333,11 @@ export function RunDetailPage() {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">
           <div className="run-title flex flex-wrap items-center gap-3">
-            <h1 className="text-display text-[28px] md:text-[32px]">{run.workflowName ?? "Workflow run"}</h1>
+            <h1 className="type-display text-[32px] md:text-[40px]">{run.workflowName ?? "Workflow run"}</h1>
             <StatusPill value={run.publicStatus} />
             <ProviderBadge providers={run.providers} />
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular">
             <IdChip value={run.id} display={shortId(run.id)} />
             <span title={formatAbsolute(run.createdAt)}>Started {formatRelative(run.createdAt, now)}</span>
             <span className="tabular">{run.finishedAt ? "Took" : "Running for"} {formatSpan(run.createdAt, run.finishedAt, now)}</span>
@@ -384,7 +384,7 @@ export function RunDetailPage() {
                     <span className={cn("size-1.5 rounded-full", event.tone === "danger" || event.tone === "warning" ? "bg-foreground ring-2 ring-foreground/20" : event.tone === "success" ? "bg-foreground" : "border border-foreground")} aria-hidden="true" />
                     <span className="font-medium">{event.label}</span>
                     {step && <code className="font-mono text-[11px] text-muted-foreground">{step.nodeKey}</code>}
-                    <time className="text-muted-foreground tabular-nums" dateTime={event.createdAt}>{formatClock(event.createdAt)}</time>
+                    <time className="text-muted-foreground tabular" dateTime={event.createdAt}>{formatClock(event.createdAt)}</time>
                   </button>
                 </li>
               );
@@ -441,8 +441,8 @@ export function RunDetailPage() {
                   const step = run.steps.find((item) => item.id === event.stepId);
                   return (
                     <li key={event.id} className="grid min-h-8 grid-cols-[44px_76px_minmax(0,1fr)_auto] items-center gap-3 px-5 text-xs hover:bg-accent/60">
-                      <span className="text-muted-foreground tabular-nums">#{event.sequence}</span>
-                      <time className="text-muted-foreground tabular-nums" dateTime={event.createdAt} title={formatAbsolute(event.createdAt)}>{formatClock(event.createdAt)}</time>
+                      <span className="text-muted-foreground tabular">#{event.sequence}</span>
+                      <time className="text-muted-foreground tabular" dateTime={event.createdAt} title={formatAbsolute(event.createdAt)}>{formatClock(event.createdAt)}</time>
                       <span className="flex min-w-0 items-center gap-2 truncate font-medium"><HistoryDot tone={historyTone(event.type)} />{humanize(event.type)}</span>
                       <span className="flex items-center gap-2 text-muted-foreground [&_code]:font-mono">
                         {step && <button type="button" className="text-foreground underline-offset-4 hover:underline" onClick={() => setUrl({ step: step.id })}>{step.nodeKey}</button>}

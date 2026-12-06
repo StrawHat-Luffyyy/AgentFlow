@@ -49,8 +49,8 @@ export function PageHeader({
     <header className="page-header flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
       <div className="flex min-w-0 flex-col gap-1.5">
         {eyebrow && <p className="text-[13px] text-muted-foreground">{eyebrow}</p>}
-        <h1 className="text-display text-[28px] md:text-[32px]">{title}</h1>
-        {description && <p className="max-w-3xl text-[13px] leading-relaxed text-muted-foreground">{description}</p>}
+        <h1 className="type-display text-[32px] md:text-[40px]">{title}</h1>
+        {description && <p className="type-body max-w-3xl text-muted-foreground">{description}</p>}
         {meta && <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">{meta}</div>}
       </div>
       {actions && <div className="ml-auto flex flex-wrap items-center gap-3">{actions}</div>}
@@ -65,7 +65,7 @@ export function LiveIndicator({ updatedAt, refreshing, error, now }: { updatedAt
   const text = stale ? "Connection lost · showing last data" : updatedAt === null ? "Connecting…" : seconds! < 3 ? "Live" : `Updated ${seconds}s ago`;
   return (
     <span
-      className={cn("inline-flex min-w-32 items-center justify-end gap-1.5 text-xs tabular-nums", stale ? "font-medium text-foreground" : "text-muted-foreground")}
+      className={cn("inline-flex min-w-32 items-center justify-end gap-1.5 text-xs tabular", stale ? "font-medium text-foreground" : "text-muted-foreground")}
       role="status"
       aria-live="polite"
     >
@@ -83,6 +83,6 @@ export function LiveIndicator({ updatedAt, refreshing, error, now }: { updatedAt
 }
 
 /** Shared table styling over the shadcn Table primitives. */
-export const tableHead = "h-10 px-4 text-xs font-normal text-muted-foreground first:pl-5 last:pr-5";
+export const tableHead = "type-eyebrow h-10 px-4 font-medium text-muted-foreground first:pl-5 last:pr-5";
 export const tableCell = "px-4 text-[13px] first:pl-5 last:pr-5";
-export const numCell = "text-right tabular-nums";
+export const numCell = "text-right font-mono tabular";

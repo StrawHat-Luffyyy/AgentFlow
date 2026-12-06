@@ -26,3 +26,4 @@ export * from "./components/tag.js";
 export * from "./components/section-label.js";
 export * from "./components/list-row.js";
 export * from "./components/provenance-panel.js";
+export * from "./components/agentflow-mark.js";

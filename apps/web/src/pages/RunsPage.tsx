@@ -107,7 +107,7 @@ export function RunsPage() {
         <Select label="Created" size="sm" value={query.range} onChange={(value) => update({ range: value as RangePreset })}
           options={Object.entries(rangePresets).map(([value, preset]) => ({ value, label: preset.label }))} />
         {isFiltered(query) && <Button variant="ghost" size="sm" onClick={() => setParams(new URLSearchParams(), { replace: true })}>Clear filters</Button>}
-        <span className="ml-auto text-xs text-muted-foreground tabular-nums">{runs.data ? `${list.length}${total > list.length ? ` of ${total}` : ""} runs` : ""}</span>
+        <span className="ml-auto text-xs text-muted-foreground tabular">{runs.data ? `${list.length}${total > list.length ? ` of ${total}` : ""} runs` : ""}</span>
       </div>
 
       <div className="overflow-hidden rounded-xl border border-border bg-card">
@@ -129,9 +129,9 @@ export function RunsPage() {
                   <TableHead scope="col" className={tableHead}>Workflow</TableHead>
                   <TableHead scope="col" className={tableHead}>Provider</TableHead>
                   <TableHead scope="col" className={tableHead}>Started</TableHead>
-                  <TableHead scope="col" className={cn(tableHead, numCell)}>Duration</TableHead>
+                  <TableHead scope="col" className={cn(tableHead, "text-right")}>Duration</TableHead>
                   <TableHead scope="col" className={tableHead}>Progress</TableHead>
-                  <TableHead scope="col" className={cn(tableHead, numCell)}>Tokens</TableHead>
+                  <TableHead scope="col" className={cn(tableHead, "text-right")}>Tokens</TableHead>
                   <TableHead scope="col" className={tableHead}>Budget</TableHead>
                 </TableRow>
               </TableHeader>
@@ -158,7 +158,7 @@ export function RunsPage() {
                     <TableCell className={tableCell}>
                       <span className="flex min-w-32 items-center gap-2.5 text-xs text-muted-foreground">
                         <ProgressBar value={run.completedStepCount} total={run.stepCount} label={`${run.workflowName} progress`} tone={statusTone(run.publicStatus)} />
-                        <span className="tabular-nums">{run.completedStepCount}/{run.stepCount}</span>
+                        <span className="tabular">{run.completedStepCount}/{run.stepCount}</span>
                       </span>
                     </TableCell>
                     <TableCell className={cn(tableCell, numCell)}><TokensCell run={run} /></TableCell>

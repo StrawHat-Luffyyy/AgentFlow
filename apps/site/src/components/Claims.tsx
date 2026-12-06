@@ -9,7 +9,7 @@ import { Provenance } from "./Provenance.js";
 import { Tally } from "./Tally.js";
 import { container, proseCard, section, sectionTitle } from "../lib/ui.js";
 
-const claimTitle = "text-[15px] font-medium leading-snug tracking-tight";
+const claimTitle = "type-h3";
 const claimBody = "mt-2 text-[13px] leading-relaxed text-muted-foreground";
 const inlineCode = "font-mono text-[12px] text-foreground";
 
@@ -73,10 +73,10 @@ export function Claims() {
           </li>
         </ul>
         <div className="mt-12 flex flex-wrap items-center gap-3">
-          <Button asChild className="h-9 rounded-lg px-4 shadow-none">
+          <Button asChild>
             <Link to="/evidence">Read every campaign <ArrowRight aria-hidden="true" /></Link>
           </Button>
-          <Button asChild variant="outline" className="h-9 rounded-lg px-4 shadow-none">
+          <Button asChild variant="outline">
             <Link to="/docs#run-locally">Run it locally</Link>
           </Button>
         </div>
