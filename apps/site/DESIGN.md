@@ -1,239 +1,183 @@
 ---
-name: AgentFlow public site
-description: Registered Post — a durable workflow runtime shown as the tracking slip of a run that survived SIGKILL
+name: AgentFlow public site and console
+description: Monochrome Ledger — a durable workflow runtime shown as a calm, black-and-white product, with every figure framed by its provenance
 colors:
-  kraft: "#c7a272"
-  form-stock: "#f4efe2"
-  form-stock-shade: "#e9e1cd"
-  carbon-stock: "#e6e2d8"
-  ink: "#15140f"
-  ink-soft: "#4a4436"
-  ink-faint: "#7a7160"
-  registration-blue: "#1d3f8f"
-  registration-blue-deep: "#16326f"
-  label-ink: "#f4efe2"
-  label-ink-soft: "#c9d3ea"
-  stamp-red: "#b8323a"
-  stamp-ink: "#fbf6ea"
+  background: "#ffffff"
+  foreground: "#0a0a0a"
+  muted: "#f5f5f5"
+  muted-foreground: "#737373"
+  subtle-foreground: "#525252"
+  border: "#ececec"
+  border-strong: "#d4d4d4"
+  input: "#e5e5e5"
+  primary: "#0a0a0a"
+  primary-foreground: "#ffffff"
+  destructive: "#b4413c"
+  chart-1: "#0a0a0a"
+  chart-2: "#737373"
+  chart-3: "#a3a3a3"
+  chart-4: "#d4d4d4"
 typography:
   display:
-    fontFamily: "Archivo Variable, Archivo, sans-serif"
-    fontSize: "clamp(3rem, 5.9vw, 5.375rem)"
-    fontWeight: 880
-    lineHeight: 0.9
-    letterSpacing: "-0.015em"
-    fontVariation: "'wdth' 64"
-  headline:
-    fontFamily: "Archivo Variable, Archivo, sans-serif"
-    fontSize: "clamp(2rem, 3.6vw, 3.25rem)"
-    fontWeight: 860
-    lineHeight: 0.95
-    letterSpacing: "-0.01em"
-    fontVariation: "'wdth' 68"
-  title:
-    fontFamily: "Archivo Variable, Archivo, sans-serif"
-    fontSize: "1.25rem"
-    fontWeight: 800
-    lineHeight: 1.2
-  body:
-    fontFamily: "Archivo Variable, Archivo, sans-serif"
-    fontSize: "1rem"
-    fontWeight: 400
-    lineHeight: 1.5
-    fontFeature: "'tnum'"
-  subhead:
-    fontFamily: "Archivo Variable, Archivo, sans-serif"
-    fontSize: "1.75rem"
-    fontWeight: 850
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(2.75rem, 6vw, 4.25rem)"
+    fontWeight: 420
     lineHeight: 1.05
-    fontVariation: "'wdth' 72"
-  numeral:
-    fontFamily: "IBM Plex Mono, ui-monospace, monospace"
-    fontSize: "1.375rem"
-    fontWeight: 600
-    lineHeight: 1
-  lede-large:
-    fontFamily: "Archivo Variable, Archivo, sans-serif"
-    fontSize: "1.125rem"
-    fontWeight: 400
-    lineHeight: 1.45
-  lede:
-    fontFamily: "Archivo Variable, Archivo, sans-serif"
+    letterSpacing: "-0.03em"
+  headline:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(1.75rem, 3vw, 2.25rem)"
+    fontWeight: 420
+    lineHeight: 1.05
+    letterSpacing: "-0.03em"
+  title:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
     fontSize: "1.0625rem"
-    fontWeight: 400
-    lineHeight: 1.45
-  caption:
-    fontFamily: "Archivo Variable, Archivo, sans-serif"
+    fontWeight: 500
+    lineHeight: 1.3
+    letterSpacing: "-0.01em"
+  body:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
-    lineHeight: 1.4
-  label:
-    fontFamily: "Archivo Variable, Archivo, sans-serif"
-    fontSize: "0.8125rem"
-    fontWeight: 700
-    lineHeight: 1.4
-  data:
-    fontFamily: "IBM Plex Mono, ui-monospace, monospace"
-    fontSize: "0.9375rem"
+    lineHeight: 1.6
+  lede:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1.0625rem"
     fontWeight: 400
-    lineHeight: 1.35
+    lineHeight: 1.6
+  meta:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 400
+    lineHeight: 1.4
+  tag:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.65625rem"
+    fontWeight: 500
+    lineHeight: 1
+    letterSpacing: "0.04em"
+    textTransform: uppercase
+  data:
+    fontFamily: "JetBrains Mono Variable, ui-monospace, monospace"
+    fontSize: "0.78125rem"
+    fontWeight: 400
+    lineHeight: 1.5
 rounded:
-  none: "0px"
+  tag: "4px"
+  control: "8px"
+  card: "12px"
+  frame: "16px"
+  pill: "999px"
 spacing:
-  xs: "4px"
-  sm: "8px"
-  md: "16px"
-  lg: "24px"
-  xl: "32px"
-  xxl: "48px"
-  gutter: "clamp(16px, 3.9vw, 56px)"
-components:
-  button-primary:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.form-stock}"
-    rounded: "{rounded.none}"
-    padding: "0 24px"
-    height: "52px"
-  button-primary-hover:
-    backgroundColor: "{colors.registration-blue-deep}"
-    textColor: "{colors.label-ink}"
-  button-secondary:
-    backgroundColor: "{colors.form-stock}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
-    padding: "0 24px"
-    height: "52px"
-  button-secondary-hover:
-    backgroundColor: "{colors.form-stock-shade}"
-  sheet:
-    backgroundColor: "{colors.form-stock}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
-    padding: "32px 48px 36px"
-  sheet-modelled:
-    backgroundColor: "{colors.carbon-stock}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
-  registration-label:
-    backgroundColor: "{colors.registration-blue}"
-    textColor: "{colors.label-ink}"
-    padding: "28px"
-  scan-row-exception:
-    backgroundColor: "{colors.stamp-red}"
-    textColor: "{colors.stamp-ink}"
+  section: "96px"
+  card-padding: "20px"
+  gutter: "20px / 32px"
+  content-width: "1120px"
 ---
 
-# Design System: AgentFlow public site
+# Design System: AgentFlow public site and console
+
+The public site (`apps/site`) and the operations console (`apps/web`) share one visual system, shipped as the workspace
+package `@agentflow/ui`: Tailwind CSS v4 tokens in `packages/ui/src/styles/theme.css`, shadcn/ui components, and the
+shared primitives `StatusChip`, `Tag`, `SectionLabel`, `ListRow` and `ProvenancePanel`. The reference is a clean,
+minimal, monochrome product site: a white ground, near-black ink, hairline borders, softly rounded cards, a black
+primary button, generous whitespace, one large light headline, small gray meta text and chip tags, and a framed
+product preview on a floor that darkens toward the fold.
 
 ## Overview
 
-**Creative North Star: "The Registered Slip"**
-
-A run is a registered item. Every committed step is a scan entry on a tracking slip, a crash is an exception row struck through in stamp ink, and the receiver signs once. The page is built from the stationery of certified mail: a kraft envelope ground, sheets of form stock laid on it, carbon-copy rules, a blue registration label torn along a perforation, and a rubber stamp. The world carries run state; nothing on the page is postal decoration without a fact behind it.
-
-Density is that of a filled-in form: tables of mono entries ruled in ink, generous sheet margins, one heavy condensed headline per sheet. Every figure carries its provenance line, and modelled output sits on a different stock than measured output, so the reader can tell evidence from model without reading a word.
-
-**Key Characteristics:**
-- Kraft ground, form-stock sheets, square corners, ink rules; no radius anywhere.
-- Heavy condensed display (Archivo at 64–68% width) for statements, IBM Plex Mono for every identifier, ordinal, epoch and count.
-- One blue (registration label, approvals, focus) and one red (exceptions, duplicates, stamps); each means something.
-- A zero is drawn as an empty ledger slot, never omitted.
+North star: **the Monochrome Ledger.** AgentFlow's claims are about state that survives a crash; the surface stays
+quiet so the state reads loudly. Nothing is coloured to look important. A run's status, a crash, a duplicate or a
+modelled figure is told apart by shape, weight, icon and words, so it survives a grayscale print, a screen reader, and
+any colour-vision difference.
 
 ## Colors
 
-Envelope and stationery colours, with two inks that carry meaning.
-
-### Primary
-- **Registration Blue** (registration-blue): the registration label, approval state, `UNKNOWN` outcomes, focus rings and text selection. The colour of a thing held safely.
-- **Stamp Red** (stamp-red): exception rows (SIGKILL), duplicate effects, repeated calls, the receipt stamp. The colour of a thing that went wrong or was marked by hand.
-
-### Neutral
-- **Kraft** (kraft): the page ground, with a faint turbulence fibre that never sits under text.
-- **Form Stock** (form-stock): every sheet, slip and ledger that holds measured content. Shade (form-stock-shade) marks hover on secondary controls and the final routing stage.
-- **Carbon Stock** (carbon-stock): sheets holding simulator output only.
-- **Ink** (ink), **Ink Soft** (ink-soft), **Ink Faint** (ink-faint): primary text and rules; secondary text and conditions; epochs and stage numbers.
+All tokens use the shadcn names (`--background`, `--foreground`, `--muted`, `--muted-foreground`, `--border`,
+`--primary`, `--ring`, `--chart-1…5`, `--sidebar-*`), plus `--subtle-foreground` and `--border-strong`. The console has
+a dark theme (the same ramp inverted, ground `#0a0a0a`) applied by `html[data-theme="dark"]` or by the OS preference when
+no attribute is set. The site is light only (`<html data-theme="light">`).
 
 ### Named Rules
-**The Two Inks Rule.** Blue means held, red means broken. Neither is used as decoration, and neither appears on a surface that carries no state.
 
-**The Stock Tells Provenance Rule.** Measured evidence sits on form stock with solid rules; modelled output sits on carbon stock with dashed edges and says "Model output" in words. Never put the two on the same stock.
+- **Monochrome Rule.** Neutrals only. The single exception is `--destructive`, a desaturated red used for error text and
+  the destructive button, nowhere else, and never as the only signal.
+- **Status Without Hue Rule.** A status is a `StatusChip`: failed and errored chips are solid ink, waiting chips are
+  dashed outlines, succeeded chips carry a check, running chips a spinning loader, neutral chips a gray fill. The label
+  text is always present.
+- **Lightness Series Rule.** Charts separate series by lightness (`--chart-1` ink → `--chart-3` mid gray →
+  `--chart-4` light gray), with a legend and an equivalent screen-reader table.
 
 ## Typography
 
-**Display Font:** Archivo Variable, width axis 64–80% (fallback Archivo, sans-serif)
-**Body Font:** Archivo Variable at normal width
-**Label/Mono Font:** IBM Plex Mono (400, 500, 600)
-
-**Character:** A heavy condensed form-title face over a plain grotesk, with a typewriter-honest mono for everything a clerk would write into a field.
-
-### Hierarchy
-- **Display** (880, clamp 3–5.375rem, 0.9): the slip's form title, one per page. Statements set as block lines, no trailing periods.
-- **Headline** (860, clamp 2–3.25rem, 0.95): one plain statement heading each sheet.
-- **Subhead** (850, 1.75rem, width 72%): the wordmark and ledger campaign titles.
-- **Title** (800, 1.125–1.25rem, 1.2): clause heads, field titles, claim heads.
-- **Lede** (400, 1.0625–1.125rem, 1.45): the paragraph under a form title or sheet statement.
-- **Body** (400, 1rem, 1.5): prose at 62–82ch; secondary prose in ink-soft.
-- **Caption** (400, 0.875rem): table captions, ledger notes, provenance-adjacent notes.
-- **Label** (700, 0.8125rem): table headers and legends, sentence case.
-- **Numeral** (mono 600, 1.375rem): ledger counts on the registration label and the calls ledger.
-- **Data** (mono 400–600, 0.875–0.9375rem): step keys, ordinals, epochs, counts, campaign directories, status values.
-
-### Named Rules
-**The Clerk's Hand Rule.** Mono is for what was recorded (identifiers, counts, statuses, paths), never for prose or decoration.
+Inter Variable for everything, JetBrains Mono Variable for recorded values: IDs, keys, step names, epochs, durations
+and campaign directories (**Mono-for-Values Rule**). Display and section headings use the `text-display` utility
+(weight 420, tracking −0.03em, leading 1.05): large and light, never bold. Sentence case throughout; no trailing
+periods on headings; no eyebrow label above a heading, except the console's greeting line on Runs.
 
 ## Layout
 
-Sheets stack on the kraft ground with a fluid gutter (clamp 16–56px) and 40px between sheets (24px under 760px). Spacing sits on a 4px grid (8, 16, 24, 32, 48); 2px steps are reserved for nudges inside rows and small controls. The landing slip is a two-column form: content left of a dashed perforation, a 360px registration label right (300px under 1100px; stacked under 860px, the perforation turning horizontal). Grids inside sheets (routing slip, clauses, claims, replay copies) fall to fewer columns at 1100px and to one at 760px. Wide data tables scroll inside their own ruled container; the page never scrolls sideways. Primary actions come directly after the lede, ahead of long tables, so they are in the first viewport at every width.
+One content width of 1120px on the site, 1400px in the console. Sections are separated by a hairline and 96px of
+space. Grids are 2–3 columns of cards with 12px gaps. The console shell is a left sidebar (group labels "Modules" and
+"Workspace", rows with a boxed ↗ on hover) beside a borderless top bar with breadcrumbs, search (Ctrl K), health,
+theme and an account pill.
 
 ## Elevation & Depth
 
-Flat. Depth comes from stacking paper on paper: a sheet of form stock on kraft, a label on a sheet, a receipt card on a label. There are no drop shadows. The stamp uses `mix-blend-mode: multiply` so it reads as ink on paper.
+Flat by default. Two shadows exist: `--shadow-frame` on the site's framed run preview and the console login card, and
+`--shadow-overlay` on menus, dialogs and sheets. Depth otherwise comes from a hairline or a 50% muted tint.
 
 ### Named Rules
-**The Paper Stack Rule.** Separate surfaces with a different stock and an ink rule, never with a shadow.
+
+- **Provenance-by-Border Rule.** Evidence is framed by `ProvenancePanel`. Measured campaigns: solid 1px hairline on
+  white. Modelled (simulator) output: a dashed `--border-strong` edge on muted stock, and always the "Model output"
+  tag. Prose cards that carry no figures get a muted tint and no border, so a border always means evidence.
+- **Zero Is Drawn Rule.** A zero count is a dashed empty slot holding "0" (`Tally`), never omitted.
 
 ## Shapes
 
-Square everything: sheets, buttons, tags, code blocks, tally slots (0px radius). Rules carry the structure: a 2px ink outer rule per sheet and table, 1px row rules, a 2px dashed perforation between a form and its label, dashed rules for anything modelled. The only curves are the stamp (a 5px ring with an inner 2px ring) and nothing else.
+Tags 4px, controls 8px, cards 12px, the hero frame 16px, chips and nav pills fully round.
 
 ## Components
 
 ### Buttons
-- **Shape:** square, 3px ink border, 52px tall, 24px side padding, weight 800.
-- **Primary:** ink fill with form-stock text; hover turns registration-blue-deep.
-- **Secondary:** form stock with ink border; hover steps to form-stock-shade.
-- **Focus:** 3px registration-blue outline, 3px offset.
+Primary: black fill, white text, 8px radius, 32–36px tall, optional trailing arrow. Secondary: white with a 1px border.
+Ghost: text plus arrow ("Read the evidence →", "View all ↗").
 
-### Provenance tag
-Every figure's source line: a small boxed kind ("Measured" solid, "Modelled" dashed and in ink-soft) followed by the campaign directory in mono, linked to the repository.
+### StatusChip and Tag
+`StatusChip` for run, step and attempt states (marker class `.pill` and `title` kept in the console). `Tag` is the
+11px uppercase chip ("COMMITTED", "AGENT"); `solid` inverts it for the one row that must stand out (an exception).
 
-### Tally slot
-A count written into a ledger field. Zero renders as an empty 1.5px-ruled slot with a faint mono 0 inside, so absence is drawn.
+### ListRow
+The reference's activity row: icon or mono lead, title, gray description, right-aligned meta, trailing tag; hairline
+dividers.
 
-### Scan history row
-One attempt per row: ordinal and epoch in the left margin, step key in mono with a note, status right-aligned. Exception rows fill stamp red with a 45° hatch so they read without colour; approval rows put their status in registration blue.
+### ProvenancePanel and Provenance line
+Every figure sits in a `ProvenancePanel` and carries a `Provenance` line: a "Measured" tag (or dashed "Modelled" tag)
+and the campaign directory, linked.
 
-### Registration label and stamp
-A registration-blue panel with a boxed "R" mark, the registered key in mono, a ruled ledger (deliveries, effects, duplicates) and a form-stock receipt card holding a centred rubber stamp with the receiver status and the run's date. The stamp presses in once on load (scale 1.14 → 1, 560ms ease-out) and stays still.
+### Crash replay
+Fault picker as round chips; B0 and A1 copies side by side. Rows differ by icon and tag text ("Run twice", "Kept",
+"SIGKILL", "Waiting"), never by colour.
 
-### Volatile and durable copies
-The crash replay's paired slips differ by stamp text and pattern: the volatile copy has a hatched head and a dashed stamp, the durable copy a solid blue stamp. Rows re-scan top to bottom (55ms stagger) each time the fault changes; rows are visible throughout.
-
-### Fault picker
-Square tick-box options with 2px ink borders; the checked option inverts to ink with a red tick.
+### Hero backdrop
+A lazy-loaded three.js shader (`HeroBackdrop`, its own chunk) adds a faint, slow ink drift inside the dark floor under
+the framed preview. It is `aria-hidden`, mounts only after idle, only with WebGL, never under
+`prefers-reduced-motion`, and pauses off-screen. The static CSS radial gradient underneath is the complete design on
+its own; the shader is texture, not content.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** read every figure from the evidence pipeline and attach a provenance tag naming its campaign directory.
-- **Do** draw zero as the empty tally slot.
-- **Do** distinguish volatile from durable, and measured from modelled, by text and pattern as well as colour.
-- **Do** keep corners square and separate surfaces with stock and rules.
-- **Do** set headlines as plain statements without trailing periods.
+- Read every figure from `virtual:evidence`; never type a number into a page.
+- Frame evidence with `ProvenancePanel`; label modelled output on the panel and on the line.
+- Encode state with icon, weight, fill and words.
+- Keep marker classes (`.run-title .pill[title]`, `.metric`, `.metric-value`, `.wf-step`, `.nav-item`, `.nav-count`)
+  next to utilities; the console smoke tests select on them.
 
 ### Don't:
-- **Don't** put modelled output on form stock or without the words "Model output".
-- **Don't** use registration blue or stamp red on a surface that carries no state.
-- **Don't** add drop shadows, gradients or rounded corners to the stationery.
-- **Don't** use mono for prose.
-- **Don't** place a kicker or eyebrow label above a heading.
+- Introduce a hue, a gradient accent, or glow.
+- Put a border on a card that carries no evidence.
+- Bold a display heading or add an eyebrow kicker.
+- Load three.js on the critical path, or animate without honouring reduced motion.

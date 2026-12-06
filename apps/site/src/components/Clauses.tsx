@@ -1,3 +1,4 @@
+import { ProvenancePanel, cn } from "@agentflow/ui";
 import type { ReactNode } from "react";
 import { evidence } from "../data.js";
 import {
@@ -12,6 +13,7 @@ import {
 import { count, msRange, pct } from "../lib/format.js";
 import { Provenance } from "./Provenance.js";
 import { Tally } from "./Tally.js";
+import { container, foot, section, sectionTitle } from "../lib/ui.js";
 
 interface Clause {
   id: string;
@@ -88,30 +90,32 @@ export function Clauses() {
   ];
 
   return (
-    <section className="sheet" aria-labelledby="clauses-title">
-      <h2 id="clauses-title" className="sheet-title">
-        What survives a SIGKILL, and the condition attached to each
-      </h2>
-      <div className="clauses" role="list">
-        {clauses.map((item) => (
-          <article key={item.id} className="clause" role="listitem">
-            <h3 className="clause-head">{item.clause}</h3>
-            <p className="clause-condition">{item.condition}</p>
-            <p className="clause-proof">{item.proof}</p>
-            <div className="clause-sources">
-              {item.sources.map((source) => (
-                <Provenance key={source} provenance="measured" source={source} />
-              ))}
-            </div>
-          </article>
-        ))}
+    <section className={section} aria-labelledby="clauses-title">
+      <div className={container}>
+        <h2 id="clauses-title" className={sectionTitle}>
+          What survives a SIGKILL, and the condition attached to each
+        </h2>
+        <div className="mt-10 grid gap-4 md:grid-cols-2" role="list">
+          {clauses.map((item) => (
+            <ProvenancePanel key={item.id} kind="measured" role="listitem" className="flex flex-col">
+              <h3 className="text-[17px] font-medium leading-snug tracking-tight">{item.clause}</h3>
+              <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{item.condition}</p>
+              <p className="mt-4 border-t border-border pt-4 text-[14px] leading-relaxed">{item.proof}</p>
+              <div className="mt-4 flex flex-wrap gap-3">
+                {item.sources.map((source) => (
+                  <Provenance key={source} provenance="measured" source={source} />
+                ))}
+              </div>
+            </ProvenancePanel>
+          ))}
+        </div>
+        <p className={cn(foot, "mt-8")}>
+          The price is one checkpoint commit per step: p95 {msRange(checkpoint.min, checkpoint.max)} per condition on local
+          PostgreSQL. Each condition ran {primary.trialsPerCondition} times; seeing no failure in{" "}
+          {primary.trialsPerCondition} trials bounds the failure rate only below {pct(upper)} (Wilson, 95%). The invariants held in
+          every observed trial; that is not a statistical guarantee.
+        </p>
       </div>
-      <p className="sheet-foot">
-        The price is one checkpoint commit per step: p95 {msRange(checkpoint.min, checkpoint.max)} per condition on local
-        PostgreSQL. Each condition ran {primary.trialsPerCondition} times; seeing no failure in{" "}
-        {primary.trialsPerCondition} trials bounds the failure rate only below {pct(upper)} (Wilson, 95%). The invariants held in
-        every observed trial; that is not a statistical guarantee.
-      </p>
     </section>
   );
 }

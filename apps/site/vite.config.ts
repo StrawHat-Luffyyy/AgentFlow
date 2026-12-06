@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
@@ -25,7 +26,7 @@ function evidence(): Plugin {
 
 export default defineConfig({
   base: process.env.SITE_BASE ?? "/",
-  plugins: [react(), evidence()],
+  plugins: [react(), tailwindcss(), evidence()],
   server: { port: 4190 },
   preview: { port: 4191 },
 });

@@ -1,11 +1,12 @@
-import { ChevronDown, ChevronRight, Play, X } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, cn } from "@agentflow/ui";
+import { ChevronDown, ChevronRight, Play } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type FormEvent } from "react";
 import { api, ApiError, type ProviderAvailability, type WorkflowSummary, type WorkflowVersionSummary } from "./api.js";
 import {
   budgetFromText, deadlineMsFromMinutes, LIVE_PROVIDERS, liveProviderLabel, parseRunInput, readiness, referenceTemplate,
   SCRIPTED_PROVIDER, selectedVersionFor, type LiveProviderName,
 } from "./new-run.js";
-import { Button, IconButton, InlineAlert } from "./design/index.js";
+import { Button, InlineAlert } from "./design/index.js";
 
 const REFERENCE = "reference";
 const AVAILABILITY_POLL_MS = 5_000;
@@ -35,7 +36,6 @@ export function NewRunDrawer({
   onStarted: (runId: string) => void;
   onSessionExpired: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const ids = { title: useId(), workflow: useId(), version: useId(), provider: useId(), model: useId(), input: useId(), inputError: useId(), key: useId(), deadline: useId(), maxTokens: useId(), maxCost: useId() };
 
   const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
@@ -69,13 +69,6 @@ export function NewRunDrawer({
     }
     setError(errorMessage(cause));
   }, []);
-
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    if (open && !element.open) element.showModal();
-    if (!open && element.open) element.close();
-  }, [open]);
 
   // Reset transient state each time the drawer opens; workflows may have changed meanwhile.
   useEffect(() => {
@@ -174,157 +167,185 @@ export function NewRunDrawer({
     }
   }
 
+  const readinessDot = ready.state === "ok" ? "bg-foreground" : ready.state === "unknown" ? "bg-border-strong" : ready.state === "warn-no-workers" ? "border border-foreground bg-background" : "bg-destructive";
+
   return (
-    <dialog
-      ref={dialog}
-      className="drawer"
-      aria-labelledby={ids.title}
-      onClose={onClose}
-      onClick={(event) => { if (event.target === dialog.current) onClose(); }}
-    >
-      <form className="drawer-form" onSubmit={(event) => void submit(event)} noValidate>
-        <header className="drawer-header">
-          <h2 id={ids.title}>New run</h2>
-          <IconButton type="button" label="Close" onClick={onClose}><X size={16} /></IconButton>
-        </header>
+    <Sheet open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-[520px]" aria-labelledby={ids.title}>
+        <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => void submit(event)} noValidate>
+          <SheetHeader className="gap-1 border-b border-border px-6 py-5">
+            <SheetTitle id={ids.title} className="text-display text-xl">New run</SheetTitle>
+            <SheetDescription className="text-[13px]">Start the reference workflow or any published version. The run is created in PostgreSQL before anything executes.</SheetDescription>
+          </SheetHeader>
 
-        <div className="drawer-body">
-          <div className="field">
-            <label htmlFor={ids.workflow}>Workflow</label>
-            <select id={ids.workflow} className="select" value={workflowId} onChange={(event) => setWorkflowId(event.target.value)}>
-              <option value={REFERENCE}>Cloud comparison (reference)</option>
-              {workflows.filter((workflow) => !workflow.name.startsWith("cloud-comparison-")).map((workflow) => (
-                <option key={workflow.id} value={workflow.id} disabled={workflow.latestVersion === null}>
-                  {workflow.name}{workflow.latestVersion === null ? " · no versions" : ` · v${workflow.latestVersion}`}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {isReference ? (
-            <fieldset className="field">
-              <legend>Execution mode</legend>
-              <div className="segmented" role="radiogroup">
-                {([
-                  ["scripted", "Scripted", "Deterministic evaluation provider · no API key, no cost"],
-                  ["live", "Live", "Real provider calls (Gemini or Groq) · uses tokens"],
-                ] as const).map(([value, label, help]) => (
-                  <label key={value} className={`segmented-option ${mode === value ? "segmented-option--selected" : ""}`}>
-                    <input type="radio" name="mode" value={value} checked={mode === value} onChange={() => setMode(value)} />
-                    <span className="segmented-label">{label}</span>
-                    <span className="segmented-help">{help}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          ) : (
-            <div className="field">
-              <label htmlFor={ids.version}>Version</label>
-              <select id={ids.version} className="select" value={versionId} onChange={(event) => setVersionId(event.target.value)} disabled={versions.length === 0}>
-                {versions.length === 0 && <option value="">Loading versions…</option>}
-                {versions.map((version) => (
-                  <option key={version.id} value={version.id}>
-                    v{version.version} · {version.stepCount} steps · {version.providers.length ? version.providers.join(", ") : "no LLM"}
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+            <div className={fieldClass}>
+              <label htmlFor={ids.workflow} className={labelClass}>Workflow</label>
+              <NativeSelect id={ids.workflow} value={workflowId} onChange={(event) => setWorkflowId(event.target.value)}>
+                <option value={REFERENCE}>Cloud comparison (reference)</option>
+                {workflows.filter((workflow) => !workflow.name.startsWith("cloud-comparison-")).map((workflow) => (
+                  <option key={workflow.id} value={workflow.id} disabled={workflow.latestVersion === null}>
+                    {workflow.name}{workflow.latestVersion === null ? " · no versions" : ` · v${workflow.latestVersion}`}
                   </option>
                 ))}
-              </select>
-              <span className="field-help">Provider and model are fixed by the version's definition.</span>
+              </NativeSelect>
             </div>
-          )}
 
-          {isReference && mode === "live" && (
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor={ids.provider}>Provider</label>
-                <select id={ids.provider} className="select" value={liveProviderName}
-                  onChange={(event) => setLiveProviderName(event.target.value as LiveProviderName)}>
-                  {LIVE_PROVIDERS.map((provider) => <option key={provider.name} value={provider.name}>{provider.label}</option>)}
-                </select>
+            {isReference ? (
+              <fieldset className={fieldClass}>
+                <legend className={cn(labelClass, "mb-1.5")}>Execution mode</legend>
+                <div className="grid grid-cols-2 gap-2" role="radiogroup">
+                  {([
+                    ["scripted", "Scripted", "Deterministic evaluation provider · no API key, no cost"],
+                    ["live", "Live", "Real provider calls (Gemini or Groq) · uses tokens"],
+                  ] as const).map(([value, label, help]) => (
+                    <label
+                      key={value}
+                      className={cn(
+                        "flex cursor-pointer flex-col gap-1 rounded-xl border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
+                        mode === value ? "border-foreground bg-background" : "border-border hover:border-border-strong",
+                      )}
+                    >
+                      <input className="sr-only" type="radio" name="mode" value={value} checked={mode === value} onChange={() => setMode(value)} />
+                      <span className="flex items-center gap-2 text-[13px] font-medium">
+                        <span aria-hidden="true" className={cn("size-3 rounded-full border", mode === value ? "border-[4px] border-foreground" : "border-border-strong")} />
+                        {label}
+                      </span>
+                      <span className="text-xs leading-snug text-muted-foreground">{help}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : (
+              <div className={fieldClass}>
+                <label htmlFor={ids.version} className={labelClass}>Version</label>
+                <NativeSelect id={ids.version} value={versionId} onChange={(event) => setVersionId(event.target.value)} disabled={versions.length === 0}>
+                  {versions.length === 0 && <option value="">Loading versions…</option>}
+                  {versions.map((version) => (
+                    <option key={version.id} value={version.id}>
+                      v{version.version} · {version.stepCount} steps · {version.providers.length ? version.providers.join(", ") : "no LLM"}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <span className={helpClass}>Provider and model are fixed by the version's definition.</span>
               </div>
-              <div className="field">
-                <label htmlFor={ids.model}>Model</label>
-                <select id={ids.model} className="select" value={model} onChange={(event) => setModel(event.target.value)}>
-                  {liveModels.map((name) => <option key={name} value={name}>{name}</option>)}
-                </select>
+            )}
+
+            {isReference && mode === "live" && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className={fieldClass}>
+                  <label htmlFor={ids.provider} className={labelClass}>Provider</label>
+                  <NativeSelect id={ids.provider} value={liveProviderName}
+                    onChange={(event) => setLiveProviderName(event.target.value as LiveProviderName)}>
+                    {LIVE_PROVIDERS.map((provider) => <option key={provider.name} value={provider.name}>{provider.label}</option>)}
+                  </NativeSelect>
+                </div>
+                <div className={fieldClass}>
+                  <label htmlFor={ids.model} className={labelClass}>Model</label>
+                  <NativeSelect id={ids.model} value={model} onChange={(event) => setModel(event.target.value)}>
+                    {liveModels.map((name) => <option key={name} value={name}>{name}</option>)}
+                  </NativeSelect>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <p className={`readiness readiness--${ready.state}`} role="status" aria-live="polite">
-            <span className="readiness-dot" aria-hidden="true" />
-            {ready.message}
-          </p>
+            <p className="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-subtle-foreground" role="status" aria-live="polite">
+              <span className={cn("size-2 shrink-0 rounded-full", readinessDot)} aria-hidden="true" />
+              {ready.message}
+            </p>
 
-          <div className="field">
-            <div className="field-label-row">
-              <label htmlFor={ids.input}>Input (JSON)</label>
-              <button type="button" className="link-button" onClick={() => { setInputText(template()); setInputDirty(false); }}>
-                Reset to template
-              </button>
+            <div className={fieldClass}>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor={ids.input} className={labelClass}>Input (JSON)</label>
+                <button type="button" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => { setInputText(template()); setInputDirty(false); }}>
+                  Reset to template
+                </button>
+              </div>
+              <textarea
+                id={ids.input}
+                className={cn(
+                  "min-h-56 w-full resize-y rounded-lg border bg-muted/40 px-3 py-2.5 font-mono text-xs leading-relaxed outline-none transition-[border-color,box-shadow] focus:border-foreground focus:ring-[3px] focus:ring-ring/10 focus-visible:outline-none",
+                  parsedInput.ok ? "border-input" : "border-destructive",
+                )}
+                value={inputText}
+                spellCheck={false}
+                rows={12}
+                aria-invalid={!parsedInput.ok}
+                aria-describedby={ids.inputError}
+                onChange={(event) => { setInputText(event.target.value); setInputDirty(true); }}
+              />
+              <span id={ids.inputError} className={parsedInput.ok ? helpClass : errorClass} aria-live="polite">
+                {parsedInput.ok ? "Must be a JSON object." : parsedInput.error}
+              </span>
             </div>
-            <textarea
-              id={ids.input}
-              className={`json-input ${parsedInput.ok ? "" : "json-input--invalid"}`}
-              value={inputText}
-              spellCheck={false}
-              rows={12}
-              aria-invalid={!parsedInput.ok}
-              aria-describedby={ids.inputError}
-              onChange={(event) => { setInputText(event.target.value); setInputDirty(true); }}
-            />
-            <span id={ids.inputError} className={parsedInput.ok ? "field-help" : "field-error"} aria-live="polite">
-              {parsedInput.ok ? "Must be a JSON object." : parsedInput.error}
-            </span>
+
+            <button type="button" className="flex w-fit items-center gap-1 text-[13px] font-medium text-foreground" aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)}>
+              {advanced ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+              Advanced
+            </button>
+            {advanced && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className={fieldClass}>
+                  <label htmlFor={ids.key} className={labelClass}>Creation key</label>
+                  <input id={ids.key} className={inputClass} value={creationKey} maxLength={200}
+                    placeholder="Optional — repeats return the same run" onChange={(event) => setCreationKey(event.target.value)} />
+                </div>
+                <div className={fieldClass}>
+                  <label htmlFor={ids.deadline} className={labelClass}>Deadline (minutes)</label>
+                  <input id={ids.deadline} className={inputClass} inputMode="numeric" value={deadline}
+                    aria-invalid={!parsedDeadline.ok} onChange={(event) => setDeadline(event.target.value)} />
+                  {!parsedDeadline.ok && <span className={errorClass}>{parsedDeadline.error}</span>}
+                </div>
+                <div className={fieldClass}>
+                  <label htmlFor={ids.maxTokens} className={labelClass}>Token budget</label>
+                  <input id={ids.maxTokens} className={inputClass} inputMode="numeric" value={maxTokens}
+                    placeholder="Optional — billed input + output tokens" aria-invalid={!parsedMaxTokens.ok}
+                    onChange={(event) => setMaxTokens(event.target.value)} />
+                  {!parsedMaxTokens.ok && <span className={errorClass}>{parsedMaxTokens.error}</span>}
+                </div>
+                <div className={fieldClass}>
+                  <label htmlFor={ids.maxCost} className={labelClass}>Cost budget (USD)</label>
+                  <input id={ids.maxCost} className={inputClass} inputMode="decimal" value={maxCost}
+                    placeholder="Optional — needs configured model prices" aria-invalid={!parsedMaxCost.ok}
+                    onChange={(event) => setMaxCost(event.target.value)} />
+                  {!parsedMaxCost.ok && <span className={errorClass}>{parsedMaxCost.error}</span>}
+                </div>
+              </div>
+            )}
+
+            {error && <InlineAlert>{error}</InlineAlert>}
           </div>
 
-          <button type="button" className="disclosure" aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)}>
-            {advanced ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-            Advanced
-          </button>
-          {advanced && (
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor={ids.key}>Creation key</label>
-                <input id={ids.key} className="text-input" value={creationKey} maxLength={200}
-                  placeholder="Optional — repeats return the same run" onChange={(event) => setCreationKey(event.target.value)} />
-              </div>
-              <div className="field">
-                <label htmlFor={ids.deadline}>Deadline (minutes)</label>
-                <input id={ids.deadline} className="text-input" inputMode="numeric" value={deadline}
-                  aria-invalid={!parsedDeadline.ok} onChange={(event) => setDeadline(event.target.value)} />
-                {!parsedDeadline.ok && <span className="field-error">{parsedDeadline.error}</span>}
-              </div>
-            </div>
-          )}
-          {advanced && (
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor={ids.maxTokens}>Token budget</label>
-                <input id={ids.maxTokens} className="text-input" inputMode="numeric" value={maxTokens}
-                  placeholder="Optional — billed input + output tokens" aria-invalid={!parsedMaxTokens.ok}
-                  onChange={(event) => setMaxTokens(event.target.value)} />
-                {!parsedMaxTokens.ok && <span className="field-error">{parsedMaxTokens.error}</span>}
-              </div>
-              <div className="field">
-                <label htmlFor={ids.maxCost}>Cost budget (USD)</label>
-                <input id={ids.maxCost} className="text-input" inputMode="decimal" value={maxCost}
-                  placeholder="Optional — needs configured model prices" aria-invalid={!parsedMaxCost.ok}
-                  onChange={(event) => setMaxCost(event.target.value)} />
-                {!parsedMaxCost.ok && <span className="field-error">{parsedMaxCost.error}</span>}
-              </div>
-            </div>
-          )}
+          <SheetFooter className="flex-row justify-end gap-2 border-t border-border px-6 py-4">
+            <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="primary" loading={submitting} disabled={!canStart} icon={<Play />}>
+              {liveLabel ? `Start live run · ${liveLabel}` : "Start run"}
+            </Button>
+          </SheetFooter>
+        </form>
+      </SheetContent>
+    </Sheet>
+  );
+}
 
-          {error && <InlineAlert>{error}</InlineAlert>}
-        </div>
+const fieldClass = "flex min-w-0 flex-col gap-1.5";
+const labelClass = "text-[13px] font-medium";
+const helpClass = "text-xs text-muted-foreground";
+const errorClass = "text-xs text-destructive";
+const inputClass =
+  "h-8 w-full rounded-lg border border-input bg-background px-2.5 text-[13px] outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground hover:border-border-strong focus:border-foreground focus:ring-[3px] focus:ring-ring/10 focus-visible:outline-none aria-[invalid=true]:border-destructive";
 
-        <footer className="drawer-footer">
-          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={submitting} disabled={!canStart} icon={<Play size={16} />}>
-            {liveLabel ? `Start live run · ${liveLabel}` : "Start run"}
-          </Button>
-        </footer>
-      </form>
-    </dialog>
+/** Native <select> (robust with keyboard and form tooling), restyled to match the shadcn controls. */
+function NativeSelect({ className, children, ...rest }: ComponentProps<"select">) {
+  return (
+    <div className="relative">
+      <select
+        className={cn(inputClass, "cursor-pointer appearance-none pr-8 disabled:cursor-not-allowed disabled:opacity-60", className)}
+        {...rest}
+      >
+        {children}
+      </select>
+      <ChevronDown aria-hidden="true" size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+    </div>
   );
 }

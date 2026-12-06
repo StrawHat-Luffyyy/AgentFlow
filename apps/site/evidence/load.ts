@@ -29,7 +29,7 @@ export const SIMULATED_CAMPAIGNS = [
   { dir: "granularity-ablation", title: "Checkpoint granularity model" },
 ] as const;
 
-/** The DEMO run drawn on the landing page's tracking slip. */
+/** The DEMO run drawn in the landing page's framed run preview. */
 export const DEMO_CAMPAIGN = "real-demo-audit-20261004";
 
 export interface LoadedEvidence {

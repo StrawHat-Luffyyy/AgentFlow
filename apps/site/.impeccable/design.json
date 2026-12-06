@@ -1,36 +1,127 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-28T00:00:00Z",
-  "title": "Design System: AgentFlow public site",
+  "generatedAt": "2026-12-06T00:00:00Z",
+  "title": "Design System: AgentFlow public site and console",
   "extensions": {
     "colorMeta": {
-      "kraft": { "role": "neutral", "displayName": "Kraft Envelope", "canonical": "#c7a272", "tonalRamp": ["#2e2416", "#4b3b24", "#6c5534", "#8f7146", "#b18d5b", "#c7a272", "#dcc4a0", "#efe3cf"] },
-      "form-stock": { "role": "neutral", "displayName": "Form Stock", "canonical": "#f4efe2", "tonalRamp": ["#2b2a25", "#4a4740", "#6d695e", "#918c7e", "#b6b09f", "#d6d0c0", "#e9e1cd", "#f4efe2"] },
-      "carbon-stock": { "role": "neutral", "displayName": "Carbon Copy Stock", "canonical": "#e6e2d8" },
-      "ink": { "role": "neutral", "displayName": "Ledger Ink", "canonical": "#15140f", "tonalRamp": ["#15140f", "#2c2a22", "#4a4436", "#5f584a", "#7a7160", "#968e7d", "#b4ad9d", "#d4cec0"] },
-      "registration-blue": { "role": "primary", "displayName": "Registration Blue", "canonical": "#1d3f8f", "tonalRamp": ["#0c1a3d", "#16326f", "#1d3f8f", "#3558ad", "#5b78c3", "#8a9fd6", "#c9d3ea", "#e8edf8"] },
-      "stamp-red": { "role": "primary", "displayName": "Stamp Ink Red", "canonical": "#b8323a", "tonalRamp": ["#3d1013", "#6b1c21", "#94262d", "#b8323a", "#cc5a60", "#de8a8e", "#eec0c2", "#fbf6ea"] }
+      "background": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#ffffff"
+      },
+      "foreground": {
+        "role": "primary",
+        "displayName": "Ink",
+        "canonical": "#0a0a0a",
+        "tonalRamp": [
+          "#0a0a0a",
+          "#262626",
+          "#404040",
+          "#525252",
+          "#737373",
+          "#a3a3a3",
+          "#d4d4d4",
+          "#ececec"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted stock",
+        "canonical": "#f5f5f5"
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#ececec"
+      },
+      "border-strong": {
+        "role": "neutral",
+        "displayName": "Strong hairline (modelled edge)",
+        "canonical": "#d4d4d4"
+      },
+      "destructive": {
+        "role": "semantic",
+        "displayName": "Error ink (only exception)",
+        "canonical": "#b4413c"
+      }
     },
     "typographyMeta": {
-      "display": { "displayName": "Form title", "purpose": "The slip's headline, one per page, statements as block lines." },
-      "headline": { "displayName": "Sheet statement", "purpose": "One plain statement heading each sheet." },
-      "title": { "displayName": "Clause head", "purpose": "Clauses, docs fields, claims." },
-      "body": { "displayName": "Body", "purpose": "Prose at 62–82ch." },
-      "label": { "displayName": "Field label", "purpose": "Table headers and legends, sentence case." },
-      "data": { "displayName": "Clerk's hand", "purpose": "Identifiers, ordinals, epochs, counts, statuses, paths." }
+      "display": {
+        "displayName": "Display",
+        "purpose": "One per page: large, light Inter, -0.03em."
+      },
+      "headline": {
+        "displayName": "Section statement",
+        "purpose": "One plain statement heading each section."
+      },
+      "title": {
+        "displayName": "Card title",
+        "purpose": "Panel and claim titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Running text and descriptions."
+      },
+      "tag": {
+        "displayName": "Tag",
+        "purpose": "Uppercase 10.5px chip for states and kinds."
+      },
+      "data": {
+        "displayName": "Recorded value",
+        "purpose": "JetBrains Mono for IDs, keys, steps, epochs, durations, directories."
+      }
     },
-    "shadows": [],
+    "shadows": [
+      {
+        "name": "frame",
+        "value": "0 30px 60px -20px rgb(0 0 0 / 25%), 0 0 0 1px rgb(0 0 0 / 4%)",
+        "purpose": "The hero run preview and the console login card only."
+      },
+      {
+        "name": "overlay",
+        "value": "0 1px 2px rgb(0 0 0 / 6%), 0 12px 32px -8px rgb(0 0 0 / 18%)",
+        "purpose": "Menus, dialogs, sheets."
+      }
+    ],
     "motion": [
-      { "name": "ease-out", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "The only easing curve." },
-      { "name": "stamp-press", "value": "560ms ease-out, once on load, scale 1.14 to 1", "purpose": "The receipt stamp lands." },
-      { "name": "row-scan", "value": "420ms ease-out, 55ms stagger per row", "purpose": "Replay copies re-read row by row when the fault changes; rows stay visible." },
-      { "name": "control-feedback", "value": "160ms ease-out on background-color and color", "purpose": "Button hover." }
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Page and panel fades."
+      },
+      {
+        "name": "page-fade",
+        "value": "200ms fade + 4px rise",
+        "purpose": "Console route change (CSS, tw-animate-css)."
+      },
+      {
+        "name": "backdrop-fade",
+        "value": "1600ms",
+        "purpose": "Hero WebGL layer fading in over the static gradient."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "all animations off; WebGL backdrop never mounts",
+        "purpose": "Honour prefers-reduced-motion."
+      }
     ],
     "breakpoints": [
-      { "name": "compact-slip", "value": "1100px" },
-      { "name": "stacked-slip", "value": "860px" },
-      { "name": "single-column", "value": "760px" },
-      { "name": "phone", "value": "560px" }
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
     ]
   },
   "components": [
@@ -38,82 +129,87 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "The one primary action on a sheet.",
-      "html": "<a class=\"ds-btn-primary\" href=\"#\">Run it locally</a>",
-      "css": ".ds-btn-primary { display: inline-flex; align-items: center; min-height: 52px; padding: 0 24px; border: 3px solid #15140f; background: #15140f; color: #f4efe2; font-family: 'Archivo Variable', Archivo, sans-serif; font-weight: 800; font-size: 1.0625rem; text-decoration: none; transition: background-color 160ms cubic-bezier(0.16,1,0.3,1), color 160ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-primary:hover { background: #16326f; border-color: #16326f; color: #f4efe2; } .ds-btn-primary:focus-visible { outline: 3px solid #1d3f8f; outline-offset: 3px; }"
+      "description": "Black fill, white text, 8px radius.",
+      "html": "<a class=\"inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground\" href=\"#\">Run it locally</a>"
     },
     {
-      "name": "Secondary Button",
-      "kind": "button",
-      "refersTo": "button-secondary",
-      "description": "The secondary action beside the primary.",
-      "html": "<a class=\"ds-btn-secondary\" href=\"#\">Read the evidence</a>",
-      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; min-height: 52px; padding: 0 24px; border: 3px solid #15140f; background: #f4efe2; color: #15140f; font-family: 'Archivo Variable', Archivo, sans-serif; font-weight: 800; font-size: 1.0625rem; text-decoration: none; transition: background-color 160ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-secondary:hover { background: #e9e1cd; } .ds-btn-secondary:focus-visible { outline: 3px solid #1d3f8f; outline-offset: 3px; }"
+      "name": "Ghost Link",
+      "kind": "link",
+      "refersTo": "link-ghost",
+      "description": "Text with a trailing arrow, like Get Started →.",
+      "html": "<a class=\"inline-flex items-center gap-1.5 text-sm font-medium hover:underline\" href=\"#\">Read the evidence →</a>"
     },
     {
-      "name": "Provenance Tag",
-      "kind": "chip",
-      "description": "The source line every figure carries.",
-      "html": "<span class=\"ds-prov\"><span class=\"ds-prov-kind\">Measured</span><a href=\"#\">real-primary-matrix</a></span> <span class=\"ds-prov ds-prov--sim\"><span class=\"ds-prov-kind\">Modelled</span><a href=\"#\">e5-safety-1000</a></span>",
-      "css": ".ds-prov { display: inline-flex; gap: 8px; align-items: baseline; font-family: 'Archivo Variable', Archivo, sans-serif; font-size: 0.8125rem; color: #15140f; } .ds-prov-kind { padding: 1px 7px; border: 1.5px solid #15140f; font-weight: 800; } .ds-prov a { font-family: 'IBM Plex Mono', monospace; color: inherit; text-underline-offset: 0.2em; } .ds-prov--sim .ds-prov-kind { border-style: dashed; border-color: #4a4436; color: #4a4436; }"
+      "name": "StatusChip",
+      "kind": "badge",
+      "refersTo": "status-chip",
+      "description": "Tone by fill weight and icon: solid (failed), dashed (waiting), check (succeeded), loader (running), gray (neutral).",
+      "html": "<span class=\"pill inline-flex h-6 items-center gap-1.5 rounded-full border border-foreground bg-foreground px-2.5 text-xs text-background\" title=\"FAILED\">Failed</span>"
     },
     {
-      "name": "Tally Slot",
-      "kind": "custom",
-      "description": "A ledger count; zero is drawn as the empty slot.",
-      "html": "<span class=\"ds-tally\">3</span> <span class=\"ds-tally ds-tally--zero\" role=\"img\" aria-label=\"zero\"><span>0</span></span>",
-      "css": ".ds-tally { font-family: 'IBM Plex Mono', monospace; font-weight: 600; color: #15140f; } .ds-tally--zero { display: inline-grid; place-items: center; width: 2.1em; height: 1.25em; border: 1.5px solid currentColor; vertical-align: -0.25em; } .ds-tally--zero span { font-size: 0.7em; font-weight: 500; opacity: 0.55; }"
+      "name": "Tag",
+      "kind": "badge",
+      "refersTo": "tag",
+      "description": "Uppercase chip; solid variant for the one exception row.",
+      "html": "<span class=\"inline-flex h-5 items-center rounded-[4px] border px-1.5 text-[10.5px] font-medium uppercase tracking-[0.04em]\">Committed</span>"
     },
     {
-      "name": "Scan History Row",
-      "kind": "custom",
-      "description": "One attempt on the tracking slip; exception rows are struck in stamp red with a hatch.",
-      "html": "<div class=\"ds-scan\"><span class=\"ds-scan-edge\">05 <i>e1</i></span><code>analyze-pricing</code><b>COMMITTED</b></div><div class=\"ds-scan ds-scan--ex\"><span class=\"ds-scan-edge\">06 <i>e1</i></span><code>analyze-features</code><b>ABANDONED</b></div>",
-      "css": ".ds-scan { display: grid; grid-template-columns: 96px 1fr auto; gap: 12px; padding: 5px 8px; border-bottom: 1px solid #15140f; background: #f4efe2; color: #15140f; font-family: 'IBM Plex Mono', monospace; font-size: 0.9375rem; } .ds-scan-edge { font-weight: 600; } .ds-scan-edge i { font-style: normal; font-weight: 400; color: #7a7160; margin-left: 8px; } .ds-scan b { font-weight: 600; letter-spacing: 0.02em; } .ds-scan--ex { background-color: #b8323a; background-image: repeating-linear-gradient(-45deg, transparent 0 9px, rgb(255 255 255 / 0.09) 9px 11px); color: #fbf6ea; } .ds-scan--ex .ds-scan-edge i { color: #fbf6ea; }"
+      "name": "ListRow",
+      "kind": "list-item",
+      "refersTo": "list-row",
+      "description": "Icon or mono lead, title, description, meta, trailing tag; hairline dividers.",
+      "html": "<div class=\"flex min-h-10 items-center gap-3 border-b py-2\"><span class=\"font-mono text-xs text-muted-foreground\">06 · e2</span><div class=\"flex-1\">analyze-features</div><span class=\"tag\">Committed</span></div>"
     },
     {
-      "name": "Receipt Stamp",
-      "kind": "custom",
-      "description": "The rubber stamp on the return receipt: the receiver's status and the run's date.",
-      "html": "<p class=\"ds-stamp\"><span>Receipt</span><strong>ACCEPTED</strong><span>2026-10-04</span></p>",
-      "css": ".ds-stamp { width: 188px; height: 188px; margin: 0; border: 5px solid #b8323a; border-radius: 50%; outline: 2px solid #b8323a; outline-offset: -16px; color: #b8323a; display: grid; place-content: center; text-align: center; transform: rotate(-12deg); mix-blend-mode: multiply; font-family: 'Archivo Variable', Archivo, sans-serif; } .ds-stamp span { display: block; font-weight: 800; font-size: 1rem; } .ds-stamp strong { display: block; font-stretch: 70%; font-weight: 900; font-size: 2.25rem; line-height: 1.05; }"
+      "name": "ProvenancePanel (measured)",
+      "kind": "card",
+      "refersTo": "provenance-measured",
+      "description": "Solid 1px hairline on white.",
+      "html": "<section data-provenance=\"measured\" class=\"rounded-xl border bg-card p-5\">…</section>"
     },
     {
-      "name": "Site Navigation",
-      "kind": "nav",
-      "description": "The envelope's printed header: wordmark left, three links right, an ink rule below.",
-      "html": "<header class=\"ds-nav\"><a class=\"ds-wordmark\" href=\"#\">AgentFlow</a><nav><a class=\"is-active\" href=\"#\">Evidence</a><a href=\"#\">Docs</a><a href=\"#\">GitHub</a></nav></header>",
-      "css": ".ds-nav { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; background: #c7a272; border-bottom: 3px solid #15140f; color: #15140f; font-family: 'Archivo Variable', Archivo, sans-serif; } .ds-wordmark { font-stretch: 72%; font-weight: 900; font-size: 1.75rem; text-decoration: none; color: inherit; } .ds-nav nav { display: flex; gap: 32px; font-weight: 600; } .ds-nav nav a { color: inherit; text-decoration: none; padding-block: 6px; border-bottom: 2px solid transparent; } .ds-nav nav a:hover, .ds-nav nav a.is-active { border-bottom-color: #15140f; } .ds-nav a:focus-visible { outline: 3px solid #1d3f8f; outline-offset: 3px; }"
+      "name": "ProvenancePanel (modelled)",
+      "kind": "card",
+      "refersTo": "provenance-modelled",
+      "description": "Dashed strong edge on muted stock, with the Model output tag.",
+      "html": "<section data-provenance=\"modelled\" class=\"rounded-xl border border-dashed border-border-strong bg-muted/50 p-5\"><span class=\"tag\">Model output</span>…</section>"
+    },
+    {
+      "name": "Tally slot",
+      "kind": "data",
+      "refersTo": "tally",
+      "description": "Zero drawn as a dashed empty slot holding 0.",
+      "html": "<span role=\"img\" aria-label=\"zero\" class=\"inline-flex h-5 min-w-6 items-center justify-center rounded-[5px] border border-dashed font-mono text-[11px]\">0</span>"
     }
   ],
   "narrative": {
-    "northStar": "The Registered Slip",
-    "overview": "A run is a registered item. Every committed step is a scan entry on a tracking slip, a crash is an exception row struck through in stamp ink, and the receiver signs once. The page is built from the stationery of certified mail: a kraft envelope ground, sheets of form stock laid on it, carbon-copy rules, a blue registration label torn along a perforation, and a rubber stamp. The world carries run state; nothing on the page is postal decoration without a fact behind it.\n\nDensity is that of a filled-in form: tables of mono entries ruled in ink, generous sheet margins, one heavy condensed headline per sheet. Every figure carries its provenance line, and modelled output sits on a different stock than measured output, so the reader can tell evidence from model without reading a word.",
+    "northStar": "The Monochrome Ledger",
+    "overview": "A durable runtime shown as a calm black-and-white product: one light headline, a framed run window on a darkening floor, and evidence framed by its provenance. State is encoded by shape, weight, icon and words, never hue.",
     "keyCharacteristics": [
-      "Kraft ground, form-stock sheets, square corners, ink rules; no radius anywhere.",
-      "Heavy condensed display (Archivo at 64–68% width) for statements, IBM Plex Mono for every identifier, ordinal, epoch and count.",
-      "One blue (registration label, approvals, focus) and one red (exceptions, duplicates, stamps); each means something.",
-      "A zero is drawn as an empty ledger slot, never omitted."
+      "White ground, near-black ink, hairline borders",
+      "Large light Inter display headings; mono for recorded values",
+      "Bordered frames only for evidence; prose on a muted tint",
+      "Lazy, reduced-motion-aware WebGL texture over a static gradient"
     ],
     "rules": [
-      { "name": "The Two Inks Rule", "body": "Blue means held, red means broken. Neither is used as decoration, and neither appears on a surface that carries no state.", "section": "colors" },
-      { "name": "The Stock Tells Provenance Rule", "body": "Measured evidence sits on form stock with solid rules; modelled output sits on carbon stock with dashed edges and says \"Model output\" in words. Never put the two on the same stock.", "section": "colors" },
-      { "name": "The Clerk's Hand Rule", "body": "Mono is for what was recorded (identifiers, counts, statuses, paths), never for prose or decoration.", "section": "typography" },
-      { "name": "The Paper Stack Rule", "body": "Separate surfaces with a different stock and an ink rule, never with a shadow.", "section": "elevation" }
+      "Monochrome Rule: neutrals only; --destructive for errors only",
+      "Status Without Hue Rule",
+      "Provenance-by-Border Rule: measured solid, modelled dashed + Model output",
+      "Zero Is Drawn Rule"
     ],
     "dos": [
-      "Do read every figure from the evidence pipeline and attach a provenance tag naming its campaign directory.",
-      "Do draw zero as the empty tally slot.",
-      "Do distinguish volatile from durable, and measured from modelled, by text and pattern as well as colour.",
-      "Do keep corners square and separate surfaces with stock and rules.",
-      "Do set headlines as plain statements without trailing periods."
+      "Read figures from virtual:evidence",
+      "Use ProvenancePanel for every figure",
+      "Keep e2e marker classes beside utilities",
+      "Pair every chart with a screen-reader table",
+      "Keep three.js in its own lazy chunk"
     ],
     "donts": [
-      "Don't put modelled output on form stock or without the words \"Model output\".",
-      "Don't use registration blue or stamp red on a surface that carries no state.",
-      "Don't add drop shadows, gradients or rounded corners to the stationery.",
-      "Don't use mono for prose.",
-      "Don't place a kicker or eyebrow label above a heading."
+      "Introduce a hue or gradient accent",
+      "Border a card that carries no evidence",
+      "Bold a display heading",
+      "Add eyebrow kickers",
+      "Animate without honouring reduced motion"
     ]
   }
 }

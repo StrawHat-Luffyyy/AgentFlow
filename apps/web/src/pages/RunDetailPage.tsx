@@ -1,3 +1,4 @@
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, cn } from "@agentflow/ui";
 import { History as HistoryIcon, Pause, Play, RotateCcw, ShieldCheck, Square, Wrench } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
@@ -7,7 +8,7 @@ import {
 } from "../api.js";
 import {
   Badge, Button, Card, CodeBlock, Dialog, EmptyState, ErrorState, IdChip, InlineAlert, KeyValue,
-  Skeleton, StatusPill, TabPanel, Tabs, Tag, Timeline, Tooltip, statusTone, terminalStatuses, useToast,
+  Skeleton, StatusPill, TabPanel, Tabs, Tag, Timeline, Tooltip, buttonClass, statusTone, terminalStatuses, useToast,
 } from "../design/index.js";
 import { formatAbsolute, formatClock, formatCost, formatNumber, formatRelative, formatSpan, formatTokens, humanize, shortId } from "../lib/format.js";
 import { deriveRecoveryEvents, historyTone } from "../lib/recovery.js";
@@ -16,7 +17,7 @@ import { ApprovalCard } from "../components/ApprovalCard.js";
 import { ReconcileAction } from "../components/ReconcileAction.js";
 import { ResultPanel } from "../ResultPanel.js";
 import { useBreadcrumbs } from "../shell/AppShell.js";
-import { LiveIndicator, ProviderBadge, stepType } from "./common.js";
+import { LiveIndicator, ProviderBadge, stepType, pageClass } from "./common.js";
 
 interface RunBundle {
   run: RunDetail;
@@ -50,7 +51,7 @@ function stepTokens(summary: StepUsageSummary | undefined): number | null {
 function TokenPanel({ summary, usage }: { summary: ServerUsageSummary | null; usage: UsageRecord[] }) {
   const provenances = [...new Set(usage.map((record) => record.provenance))].sort();
   if (!summary || (summary.billedCalls ?? 0) + summary.replayedCalls + summary.cacheHitCalls === 0) {
-    return <Card title="Tokens" meta="From persisted usage records"><p className="muted-inline">No LLM calls in this run yet.</p></Card>;
+    return <Card title="Tokens" meta="From persisted usage records"><p className="text-[13px] text-muted-foreground">No LLM calls in this run yet.</p></Card>;
   }
   const billed = (summary.billedInputTokens ?? 0) + (summary.billedOutputTokens ?? 0);
   const replayed = summary.savedByReplayInputTokens + summary.savedByReplayOutputTokens;
@@ -58,34 +59,34 @@ function TokenPanel({ summary, usage }: { summary: ServerUsageSummary | null; us
   const budget = summary.budget;
   return (
     <Card title="Tokens" meta={`Provenance: ${provenances.join(", ") || "—"}`}>
-      <div className="token-grid">
-        <div className="metric">
-          <span className="metric-label">Billed</span>
-          <span className="metric-value tabular">{formatNumber(billed)}</span>
-          <span className="metric-detail tabular">{formatNumber(summary.billedInputTokens)} in · {formatNumber(summary.billedOutputTokens)} out · {summary.billedCalls ?? 0} calls</span>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+        <div className="metric flex flex-col gap-1 rounded-xl border border-border bg-background p-4">
+          <span className="metric-label text-xs text-muted-foreground">Billed</span>
+          <span className="metric-value text-display text-2xl tabular-nums">{formatNumber(billed)}</span>
+          <span className="metric-detail text-xs text-muted-foreground tabular-nums">{formatNumber(summary.billedInputTokens)} in · {formatNumber(summary.billedOutputTokens)} out · {summary.billedCalls ?? 0} calls</span>
         </div>
-        <div className="metric">
-          <span className="metric-label">Cached input</span>
-          <span className="metric-value tabular">{formatNumber(summary.billedCachedInputTokens)}</span>
-          <span className="metric-detail">Provider-side cache, part of billed input</span>
+        <div className="metric flex flex-col gap-1 rounded-xl border border-border bg-background p-4">
+          <span className="metric-label text-xs text-muted-foreground">Cached input</span>
+          <span className="metric-value text-display text-2xl tabular-nums">{formatNumber(summary.billedCachedInputTokens)}</span>
+          <span className="metric-detail text-xs text-muted-foreground">Provider-side cache, part of billed input</span>
         </div>
-        <div className={`metric ${replayed > 0 ? "metric--success" : ""}`}>
-          <span className="metric-label">Saved by journal replay</span>
-          <span className="metric-value tabular">{formatNumber(replayed)}</span>
-          <span className="metric-detail tabular">{summary.replayedCalls} calls not repeated after recovery</span>
+        <div className={cn("metric flex flex-col gap-1 rounded-xl border border-border bg-background p-4", replayed > 0 && "border-foreground")}>
+          <span className="metric-label text-xs text-muted-foreground">Saved by journal replay</span>
+          <span className="metric-value text-display text-2xl tabular-nums">{formatNumber(replayed)}</span>
+          <span className="metric-detail text-xs text-muted-foreground tabular-nums">{summary.replayedCalls} calls not repeated after recovery</span>
         </div>
-        <div className={`metric ${cached > 0 ? "metric--success" : ""}`}>
-          <span className="metric-label">Saved by response cache</span>
-          <span className="metric-value tabular">{formatNumber(cached)}</span>
-          <span className="metric-detail tabular">{summary.cacheLookups.hits} hits · {summary.cacheLookups.misses} misses · scope {summary.cacheScope ?? "run"}</span>
+        <div className={cn("metric flex flex-col gap-1 rounded-xl border border-border bg-background p-4", cached > 0 && "border-foreground")}>
+          <span className="metric-label text-xs text-muted-foreground">Saved by response cache</span>
+          <span className="metric-value text-display text-2xl tabular-nums">{formatNumber(cached)}</span>
+          <span className="metric-detail text-xs text-muted-foreground tabular-nums">{summary.cacheLookups.hits} hits · {summary.cacheLookups.misses} misses · scope {summary.cacheScope ?? "run"}</span>
         </div>
       </div>
       {(summary.unreportedCalls ?? 0) > 0 && (
-        <p className="metric-note">{summary.unreportedCalls} call(s) returned no usage from the provider; they are excluded, not estimated.</p>
+        <p className="mt-3 text-xs text-muted-foreground">{summary.unreportedCalls} call(s) returned no usage from the provider; they are excluded, not estimated.</p>
       )}
       {budget && (
-        <div className="budget-bar">
-          <span className="metric-label">Budget</span>
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-border pt-3 text-[13px]">
+          <span className="text-xs text-muted-foreground">Budget</span>
           {budget.maxTokens !== null && (
             <span className="tabular">{formatNumber(budget.tokensUsed)} / {formatNumber(budget.maxTokens)} tokens</span>
           )}
@@ -114,14 +115,14 @@ function StepInspector({
 }) {
   const type = stepType(step.kind);
   return (
-    <aside className="inspector card" aria-label={`Step ${step.nodeKey}`}>
-      <header className="inspector-header">
-        <div className="inspector-title">
-          <span className="inspector-icon" aria-hidden="true">{type.icon}</span>
-          <h2>{step.nodeKey}</h2>
+    <aside className="inspector min-w-0 overflow-auto rounded-xl border border-border bg-card xl:sticky xl:top-20 xl:max-h-[calc(100svh-6rem)]" aria-label={`Step ${step.nodeKey}`}>
+      <header className="flex flex-col gap-2 px-5 pb-3 pt-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex text-muted-foreground" aria-hidden="true">{type.icon}</span>
+          <h2 className="truncate text-base font-medium tracking-tight">{step.nodeKey}</h2>
           <StatusPill value={step.status} size="sm" />
         </div>
-        <div className="inspector-meta">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground [&_code]:font-mono">
           <Tag>{type.label}</Tag>
           <code>{step.handler}</code>
           <span className="tabular">attempt {step.attemptCount}/{step.maxAttempts}</span>
@@ -136,6 +137,7 @@ function StepInspector({
           {step.completedAt && <span title={formatAbsolute(step.completedAt)}>checkpointed {formatRelative(step.completedAt, now)}</span>}
         </div>
       </header>
+      <div className="px-5 pb-5">
       <Tabs
         label="Step data"
         value={tab}
@@ -151,18 +153,18 @@ function StepInspector({
       >
         <TabPanel value="input"><CodeBlock value={step.input} empty="No input recorded." /></TabPanel>
         <TabPanel value="output">
-          {step.failure !== null && <div className="inspector-failure"><InlineAlert>Step failed</InlineAlert><CodeBlock value={step.failure} label="Failure" /></div>}
+          {step.failure !== null && <div className="mb-3 flex flex-col gap-2"><InlineAlert>Step failed</InlineAlert><CodeBlock value={step.failure} label="Failure" /></div>}
           <CodeBlock value={step.acceptedOutput} empty="No output committed yet." />
         </TabPanel>
         <TabPanel value="attempts">
-          {attempts.length === 0 ? <p className="muted-inline">No worker attempts yet.</p> : (
-            <ol className="attempts">
+          {attempts.length === 0 ? <p className="text-[13px] text-muted-foreground">No worker attempts yet.</p> : (
+            <ol className="m-0 flex list-none flex-col gap-3 p-0">
               {attempts.map((attempt) => (
-                <li key={attempt.id} className="attempt">
-                  <div className="attempt-row">
-                    <strong>Attempt {attempt.attemptNo}</strong>
+                <li key={attempt.id} className="flex flex-col gap-3 rounded-xl border border-border p-4">
+                  <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                    <strong className="font-medium">Attempt {attempt.attemptNo}</strong>
                     <StatusPill value={attempt.status} size="sm" />
-                    <span className="attempt-time tabular" title={formatAbsolute(attempt.startedAt)}>{formatClock(attempt.startedAt)} · {formatSpan(attempt.startedAt, attempt.finishedAt, now)}</span>
+                    <span className="ml-auto text-xs text-muted-foreground tabular-nums" title={formatAbsolute(attempt.startedAt)}>{formatClock(attempt.startedAt)} · {formatSpan(attempt.startedAt, attempt.finishedAt, now)}</span>
                   </div>
                   <KeyValue columns={2} items={[
                     { label: "Worker", value: <code>{attempt.workerId}</code> },
@@ -177,7 +179,7 @@ function StepInspector({
           )}
         </TabPanel>
         <TabPanel value="usage">
-          {usage.length === 0 && !stepSummary?.replayedCalls && !stepSummary?.cacheHitCalls ? <p className="muted-inline">This step made no LLM calls.</p> : (
+          {usage.length === 0 && !stepSummary?.replayedCalls && !stepSummary?.cacheHitCalls ? <p className="text-[13px] text-muted-foreground">This step made no LLM calls.</p> : (
             <>
               {stepSummary && (
                 <KeyValue columns={2} items={[
@@ -189,32 +191,38 @@ function StepInspector({
                   { label: "Cache hits", value: `${stepSummary.cacheHitCalls} · ${formatNumber(stepSummary.savedByCacheInputTokens + stepSummary.savedByCacheOutputTokens)} saved` },
                 ]} />
               )}
-              <div className="table-wrap usage-table">
-                <table className="table">
-                  <thead><tr><th>Model</th><th>Provenance</th><th className="num">In</th><th className="num">Out</th><th className="num">Cached</th></tr></thead>
-                  <tbody>{usage.map((record) => (
-                    <tr key={record.id}>
-                      <td><code>{record.model}</code></td>
-                      <td><Badge tone={record.provenance === "reported" ? "success" : record.provenance === "estimated" ? "warning" : "neutral"}>{record.provenance}</Badge></td>
-                      <td className="num">{formatNumber(record.inputTokens)}</td>
-                      <td className="num">{formatNumber(record.outputTokens)}</td>
-                      <td className="num">{formatNumber(record.cachedInputTokens)}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
+              <div className="mt-4 overflow-hidden rounded-xl border border-border">
+                <Table className="text-xs">
+                  <TableHeader><TableRow className="hover:bg-transparent">
+                    <TableHead className="h-8 px-3 text-xs font-normal text-muted-foreground">Model</TableHead>
+                    <TableHead className="h-8 px-3 text-xs font-normal text-muted-foreground">Provenance</TableHead>
+                    <TableHead className="h-8 px-3 text-right text-xs font-normal text-muted-foreground">In</TableHead>
+                    <TableHead className="h-8 px-3 text-right text-xs font-normal text-muted-foreground">Out</TableHead>
+                    <TableHead className="h-8 px-3 text-right text-xs font-normal text-muted-foreground">Cached</TableHead>
+                  </TableRow></TableHeader>
+                  <TableBody>{usage.map((record) => (
+                    <TableRow key={record.id}>
+                      <TableCell className="max-w-36 truncate px-3 font-mono">{record.model}</TableCell>
+                      <TableCell className="px-3"><Badge tone={record.provenance === "reported" ? "success" : "neutral"}>{record.provenance}</Badge></TableCell>
+                      <TableCell className="px-3 text-right tabular-nums">{formatNumber(record.inputTokens)}</TableCell>
+                      <TableCell className="px-3 text-right tabular-nums">{formatNumber(record.outputTokens)}</TableCell>
+                      <TableCell className="px-3 text-right tabular-nums">{formatNumber(record.cachedInputTokens)}</TableCell>
+                    </TableRow>
+                  ))}</TableBody>
+                </Table>
               </div>
             </>
           )}
         </TabPanel>
         <TabPanel value="tools">
-          {tools.length === 0 ? <p className="muted-inline">This step made no side-effecting tool calls.</p> : (
-            <ol className="attempts">
+          {tools.length === 0 ? <p className="text-[13px] text-muted-foreground">This step made no side-effecting tool calls.</p> : (
+            <ol className="m-0 flex list-none flex-col gap-3 p-0">
               {tools.map((tool) => (
-                <li key={tool.id} className="attempt">
-                  <div className="attempt-row">
-                    <strong>{tool.toolName}</strong>
+                <li key={tool.id} className="flex flex-col gap-3 rounded-xl border border-border p-4">
+                  <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                    <strong className="font-medium">{tool.toolName}</strong>
                     <StatusPill value={tool.invocationStatus} size="sm" />
-                    <Badge tone={tool.effectClass === "UNSAFE_WRITE" ? "warning" : "neutral"}>{humanize(tool.effectClass)}</Badge>
+                    <Badge tone={tool.effectClass === "UNSAFE_WRITE" ? "accent" : "neutral"}>{humanize(tool.effectClass)}</Badge>
                   </div>
                   <KeyValue items={[
                     { label: "Receiver id", value: tool.receiverId ? <code>{tool.receiverId}</code> : "—" },
@@ -231,7 +239,20 @@ function StepInspector({
         </TabPanel>
         <TabPanel value="raw"><CodeBlock value={step} /></TabPanel>
       </Tabs>
+      </div>
     </aside>
+  );
+}
+
+function HistoryDot({ tone }: { tone: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "size-1.5 flex-none rounded-full",
+        tone === "danger" || tone === "warning" ? "bg-foreground ring-2 ring-foreground/20" : tone === "success" ? "bg-foreground" : tone === "info" ? "border border-foreground" : "bg-border-strong",
+      )}
+    />
   );
 }
 
@@ -272,19 +293,19 @@ export function RunDetailPage() {
   if (bundle.error && !data) {
     const missing = bundle.error.includes("(404)");
     return (
-      <div className="page">
+      <div className={pageClass}>
         {missing
-          ? <EmptyState title="Run not found" action={<Link to="/runs" className="btn btn--secondary btn--sm">Back to runs</Link>}>It may belong to another owner, or the ID is wrong.</EmptyState>
+          ? <EmptyState title="Run not found" action={<Link to="/runs" className={buttonClass("secondary", "sm")}>Back to runs</Link>}>It may belong to another owner, or the ID is wrong.</EmptyState>
           : <ErrorState title="Run could not be loaded" message={bundle.error} onRetry={() => void bundle.refresh()} />}
       </div>
     );
   }
   if (!data || !run) {
     return (
-      <div className="page" aria-busy="true" aria-label="Loading run">
+      <div className={pageClass} aria-busy="true" aria-label="Loading run">
         <Skeleton width="32%" height={24} />
         <Skeleton width="56%" height={12} />
-        <div className="detail-grid"><Skeleton height={420} /><Skeleton height={420} /></div>
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_420px]"><Skeleton height={420} /><Skeleton height={420} /></div>
       </div>
     );
   }
@@ -308,15 +329,15 @@ export function RunDetailPage() {
   }
 
   return (
-    <div className="page run-detail">
-      <header className="run-header">
-        <div className="run-header-main">
-          <div className="run-title">
-            <h1>{run.workflowName ?? "Workflow run"}</h1>
+    <div className={pageClass}>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="run-title flex flex-wrap items-center gap-3">
+            <h1 className="text-display text-[28px] md:text-[32px]">{run.workflowName ?? "Workflow run"}</h1>
             <StatusPill value={run.publicStatus} />
             <ProviderBadge providers={run.providers} />
           </div>
-          <div className="run-meta">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
             <IdChip value={run.id} display={shortId(run.id)} />
             <span title={formatAbsolute(run.createdAt)}>Started {formatRelative(run.createdAt, now)}</span>
             <span className="tabular">{run.finishedAt ? "Took" : "Running for"} {formatSpan(run.createdAt, run.finishedAt, now)}</span>
@@ -328,9 +349,9 @@ export function RunDetailPage() {
             )}
           </div>
         </div>
-        <div className="run-actions">
+        <div className="flex flex-wrap items-center gap-2">
           <LiveIndicator updatedAt={bundle.updatedAt} refreshing={bundle.refreshing} error={bundle.error} now={now} />
-          {pending.length > 0 && <a className="btn btn--primary btn--md" href={`#approval-${pending[0]!.id}`}><ShieldCheck size={16} aria-hidden="true" /><span>Review approval</span></a>}
+          {pending.length > 0 && <a className={buttonClass("primary")} href={`#approval-${pending[0]!.id}`}><ShieldCheck aria-hidden="true" /><span>Review approval</span></a>}
           {unknownTool && run.lifecycle === "OPEN" && (
             <Button variant="primary" icon={<Wrench size={16} />} onClick={() => setUrl({ step: unknownTool.stepId, tab: "tools" })}>Resolve unknown effect</Button>
           )}
@@ -350,19 +371,20 @@ export function RunDetailPage() {
       )}
 
       {recovery.length > 0 && (
-        <section className="recovery" aria-labelledby="recovery-title">
-          <h2 id="recovery-title" className="recovery-title"><RotateCcw size={16} aria-hidden="true" />Recovery events</h2>
-          <ol className="recovery-list">
+        <section className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3" aria-labelledby="recovery-title">
+          <h2 id="recovery-title" className="inline-flex items-center gap-2 whitespace-nowrap text-[13px] font-normal text-muted-foreground"><RotateCcw size={16} aria-hidden="true" />Recovery events</h2>
+          <ol className="m-0 flex list-none flex-wrap gap-2 p-0">
             {recovery.map((event) => {
               const step = run.steps.find((item) => item.id === event.stepId);
               return (
                 <li key={event.id}>
-                  <button type="button" className={`recovery-chip recovery-chip--${event.tone}`} disabled={!step}
-                    onClick={() => step && setUrl({ step: step.id })} title={event.description}>
-                    <span className="recovery-dot" aria-hidden="true" />
-                    <span className="recovery-label">{event.label}</span>
-                    {step && <code>{step.nodeKey}</code>}
-                    <time className="tabular" dateTime={event.createdAt}>{formatClock(event.createdAt)}</time>
+                  <button type="button" data-tone={event.tone}
+                    className="inline-flex h-7 items-center gap-2 rounded-full border border-border bg-muted/50 px-3 text-xs outline-none transition-colors enabled:hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+                    disabled={!step} onClick={() => step && setUrl({ step: step.id })} title={event.description}>
+                    <span className={cn("size-1.5 rounded-full", event.tone === "danger" || event.tone === "warning" ? "bg-foreground ring-2 ring-foreground/20" : event.tone === "success" ? "bg-foreground" : "border border-foreground")} aria-hidden="true" />
+                    <span className="font-medium">{event.label}</span>
+                    {step && <code className="font-mono text-[11px] text-muted-foreground">{step.nodeKey}</code>}
+                    <time className="text-muted-foreground tabular-nums" dateTime={event.createdAt}>{formatClock(event.createdAt)}</time>
                   </button>
                 </li>
               );
@@ -373,9 +395,10 @@ export function RunDetailPage() {
 
       {pending.map((approval) => <ApprovalCard key={approval.id} approval={approval} onDecided={() => void bundle.refresh()} />)}
 
-      <div className="detail-grid">
-        <div className="detail-main">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
+        <div className="flex min-w-0 flex-col gap-4">
           <Card title="Steps" meta="Materialized as the run advances" padded={false}>
+            <div className="p-2">
             <Timeline
               label="Workflow steps"
               items={run.steps.map((step) => {
@@ -389,7 +412,7 @@ export function RunDetailPage() {
                   onSelect: () => setUrl({ step: step.id }),
                   title: (
                     <>
-                      <span className="step-name">{step.nodeKey}</span>
+                      <span className="font-medium">{step.nodeKey}</span>
                       <Tag>{type.label}</Tag>
                       <StatusPill value={step.status} size="sm" />
                     </>
@@ -399,29 +422,30 @@ export function RunDetailPage() {
                       <span>attempt {step.attemptCount}/{step.maxAttempts}</span>
                       <span>{formatSpan(step.createdAt, step.completedAt ?? run.finishedAt, now)}</span>
                       {tokens !== null && <span>{formatTokens(tokens)} tokens</span>}
-                      {models && <code>{models}</code>}
+                      {models && <code className="font-mono text-[11px]">{models}</code>}
                     </>
                   ),
                 };
               })}
             />
+            </div>
           </Card>
 
           <TokenPanel summary={data.summary} usage={data.usage} />
           <ResultPanel run={run} usage={data.usage} usageSummary={data.summary} />
 
           <Card title="History" meta={`${data.history.length} durable events`} actions={<HistoryIcon size={16} aria-hidden="true" />} padded={false}>
-            {data.history.length === 0 ? <p className="muted-inline card-pad">No events recorded.</p> : (
-              <ol className="history">
+            {data.history.length === 0 ? <p className="p-5 text-[13px] text-muted-foreground">No events recorded.</p> : (
+              <ol className="m-0 max-h-[420px] list-none overflow-y-auto p-0 py-2">
                 {[...data.history].reverse().map((event) => {
                   const step = run.steps.find((item) => item.id === event.stepId);
                   return (
-                    <li key={event.id} className={`history-row history-row--${historyTone(event.type)}`}>
-                      <span className="history-seq tabular">#{event.sequence}</span>
-                      <time className="tabular" dateTime={event.createdAt} title={formatAbsolute(event.createdAt)}>{formatClock(event.createdAt)}</time>
-                      <span className="history-type"><span className="history-dot" aria-hidden="true" />{humanize(event.type)}</span>
-                      <span className="history-context">
-                        {step && <button type="button" className="link-button" onClick={() => setUrl({ step: step.id })}>{step.nodeKey}</button>}
+                    <li key={event.id} className="grid min-h-8 grid-cols-[44px_76px_minmax(0,1fr)_auto] items-center gap-3 px-5 text-xs hover:bg-accent/60">
+                      <span className="text-muted-foreground tabular-nums">#{event.sequence}</span>
+                      <time className="text-muted-foreground tabular-nums" dateTime={event.createdAt} title={formatAbsolute(event.createdAt)}>{formatClock(event.createdAt)}</time>
+                      <span className="flex min-w-0 items-center gap-2 truncate font-medium"><HistoryDot tone={historyTone(event.type)} />{humanize(event.type)}</span>
+                      <span className="flex items-center gap-2 text-muted-foreground [&_code]:font-mono">
+                        {step && <button type="button" className="text-foreground underline-offset-4 hover:underline" onClick={() => setUrl({ step: step.id })}>{step.nodeKey}</button>}
                         {event.attemptId && <code>attempt {shortId(event.attemptId)}</code>}
                       </span>
                     </li>

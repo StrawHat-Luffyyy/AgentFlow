@@ -21,9 +21,9 @@ export function App() {
   }, [pathname, hash]);
 
   return (
-    <>
+    <div className="flex min-h-svh flex-col bg-background">
       <SiteBar />
-      <main id="main">
+      <main id="main" className="flex-1">
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/evidence" element={<Evidence />} />
@@ -32,6 +32,6 @@ export function App() {
         </Routes>
       </main>
       <SiteFooter />
-    </>
+    </div>
   );
 }

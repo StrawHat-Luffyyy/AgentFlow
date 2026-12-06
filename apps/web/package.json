@@ -10,22 +10,21 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@agentflow/ui": "workspace:*",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
-    "@radix-ui/react-dialog": "^1.3.1",
-    "@radix-ui/react-dropdown-menu": "^2.2.1",
-    "@radix-ui/react-select": "^2.4.1",
-    "@radix-ui/react-tabs": "^1.2.1",
-    "@radix-ui/react-tooltip": "^1.4.1",
     "lucide-react": "^0.544.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "react-router": "^7.18.5"
+    "react-router": "^7.18.5",
+    "recharts": "^3.8.0"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.1.16",
     "@types/react-dom": "^19.1.9",
     "@vitejs/plugin-react": "^5.0.4",
+    "tailwindcss": "^4.3.5",
     "vite": "^7.1.7"
   }
 }

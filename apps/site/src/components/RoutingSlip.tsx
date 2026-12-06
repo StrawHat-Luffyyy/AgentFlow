@@ -1,3 +1,7 @@
+import { cn } from "@agentflow/ui";
+import { ArrowRight } from "lucide-react";
+import { container, foot, section, sectionTitle } from "../lib/ui.js";
+
 // The execution pipeline (README §1 and §3), drawn as the routing slip an item travels on.
 // The order is the information here, so the stages keep their numbers.
 const STAGES = [
@@ -29,23 +33,30 @@ const STAGES = [
 
 export function RoutingSlip() {
   return (
-    <section className="sheet" aria-labelledby="routing-title">
-      <h2 id="routing-title" className="sheet-title">
-        PostgreSQL decides what runs. The queue only carries the note
-      </h2>
-      <ol className="routing">
-        {STAGES.map((stage, index) => (
-          <li key={stage.office} className="routing-stage">
-            <span className="routing-no">{String(index + 1).padStart(2, "0")}</span>
-            <span className="routing-office">{stage.office}</span>
-            <span className="routing-note">{stage.note}</span>
-          </li>
-        ))}
-      </ol>
-      <p className="sheet-foot">
-        Queue delivery never authorizes execution: a worker must win the lease in PostgreSQL first, so a lost or repeated
-        delivery cannot run a step twice.
-      </p>
+    <section className={section} aria-labelledby="routing-title">
+      <div className={container}>
+        <h2 id="routing-title" className={sectionTitle}>
+          PostgreSQL decides what runs. The queue only carries the note
+        </h2>
+        <ol className="m-0 mt-10 grid list-none gap-3 p-0 sm:grid-cols-2 lg:grid-cols-3">
+          {STAGES.map((stage, index) => (
+            <li key={stage.office} className="relative flex flex-col gap-2 rounded-xl bg-muted/50 p-5">
+              <span className="flex items-center justify-between">
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">{String(index + 1).padStart(2, "0")}</span>
+                {index < STAGES.length - 1 ? <ArrowRight className="size-3.5 text-border-strong" aria-hidden="true" /> : null}
+              </span>
+              <span className={cn("text-[15px] font-medium tracking-tight", stage.office === "PostgreSQL" && "underline decoration-foreground decoration-2 underline-offset-[6px]")}>
+                {stage.office}
+              </span>
+              <span className="text-[13px] leading-relaxed text-muted-foreground">{stage.note}</span>
+            </li>
+          ))}
+        </ol>
+        <p className={cn(foot, "mt-8")}>
+          Queue delivery never authorizes execution: a worker must win the lease in PostgreSQL first, so a lost or repeated
+          delivery cannot run a step twice.
+        </p>
+      </div>
     </section>
   );
 }
