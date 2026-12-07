@@ -1,0 +1,111 @@
+{
+  "title": "Choose the visual world for the AgentFlow site",
+  "question": "The roll assigned Registered Post. Keep it, take an alternate, or re-roll.",
+  "options": [
+    {
+      "id": "assigned",
+      "label": "Registered Post",
+      "kicker": "THE ROLL",
+      "lineage": "registered and certified mail: scan histories, registration labels, return-receipt cards, cancellation stamps",
+      "thesis": "A run is a registered item: every step is a scan, and the receiver signs once.",
+      "palette": ["#c7a272", "#f4efe2", "#1d3f8f", "#b8323a", "#15140f"],
+      "materials": ["kraft envelope stock", "carbon-copy form rules", "rubber-stamp ink", "registration label"],
+      "viewport": "One full-width tracking slip: wordmark bar, a large form-title headline, the nine-step run as a live scan history with a SIGKILL exception row, and a blue registration label stamped RECEIPT RETURNED.",
+      "risk": "Reads as costume if postal marks decorate instead of carrying run state.",
+      "raised": [
+        { "from": "challenger-seven-segment", "raise": "Absence is drawn: zero duplicates is a printed empty ledger slot, not a missing number." },
+        { "from": "challenger-film", "raise": "Every step row carries an edge code: ordinal plus fencing epoch in the margin." },
+        { "from": "challenger-silk", "raise": "B0 and A1 copies differ by stamp text and pattern, never by colour alone." },
+        { "from": "challenger-wpa", "raise": "One plain statement heads each section; no stacked eyebrow labels." }
+      ],
+      "html": ".impeccable/mocks/decision/assigned.html"
+    },
+    {
+      "id": "model-pick",
+      "label": "Token Block",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "single-line railway token working and signal-box track diagrams",
+      "thesis": "A lease is the single-line token: only its holder may enter the section.",
+      "palette": ["#1e3a2c", "#efe9d6", "#d8483a", "#e2b23a", "#4fbf6a"],
+      "materials": ["enamelled track diagram", "signal lamps", "brass token"],
+      "viewport": "A signal-box diagram spans the viewport: nine block sections, lamps per step, a brass token labelled with the fencing epoch moving along the line.",
+      "risk": "Strongest metaphor for fencing, weaker for approvals and the receiver ledger; can read as an infographic."
+    },
+    {
+      "id": "challenger-dense",
+      "label": "High-density modules",
+      "verdict": "competitive",
+      "lineage": "Japanese contemporary high-density web",
+      "thesis": "Every measured figure gets its own ruled module, packed edge to edge.",
+      "palette": ["#ffffff", "#111111", "#d22222", "#cccccc"],
+      "materials": ["hairline module borders", "red header tabs"],
+      "viewport": "A mosaic of small ruled modules: thesis block, headline figures, a scenario grid.",
+      "case": "Strong product clarity for the evidence page; weaker audience identification for the landing story.",
+      "risk": "Density buries the mechanism a first-time engineer needs to see working.",
+      "html": ".impeccable/mocks/decision/challenger-dense.html"
+    },
+    {
+      "id": "challenger-seven-segment",
+      "label": "Seven-segment",
+      "verdict": "declined",
+      "lineage": "LED clocks and scoreboards",
+      "thesis": "Counts as lit segments on a dark panel.",
+      "palette": ["#0d0d0d", "#e2331f", "#2a1612"],
+      "materials": ["LED segments", "ghost cells"],
+      "viewport": "Headline figures as segment digits.",
+      "case": "Numbers glow, but the mechanism stays invisible.",
+      "risk": "Pure display; no story of recovery.",
+      "kept": "Designed absence: a zero is drawn, not omitted."
+    },
+    {
+      "id": "challenger-film",
+      "label": "Hand-processed film",
+      "verdict": "declined",
+      "lineage": "16mm strips with edge codes",
+      "thesis": "The run as frames on a strip.",
+      "palette": ["#111111", "#9a9a94", "#e0782c"],
+      "materials": ["emulsion", "sprocket margin"],
+      "viewport": "Steps as frames; the crash as a burnt frame.",
+      "case": "Atmospheric, but hides the numbers reviewers need.",
+      "risk": "Effects over evidence.",
+      "kept": "Edge codes: every unit numbered in the margin."
+    },
+    {
+      "id": "challenger-silk",
+      "label": "Colour-chord canopy",
+      "verdict": "declined",
+      "lineage": "overlapping translucent banners",
+      "thesis": "Systems as banners that overlap into joint states.",
+      "palette": ["#2c3b8f", "#9b2b2b", "#e2a92a", "#ffffff"],
+      "materials": ["translucent silk"],
+      "viewport": "Lanes per system crossing a white field.",
+      "case": "Beautiful, unrelated to crashes or ledgers.",
+      "risk": "Abstract.",
+      "kept": "Comparisons labelled beyond colour."
+    },
+    {
+      "id": "challenger-wpa",
+      "label": "Park poster",
+      "verdict": "declined",
+      "lineage": "WPA silkscreen posters",
+      "thesis": "One imperative per sheet.",
+      "palette": ["#2f7f7a", "#2d4a2b", "#c98a3a", "#efe3c8"],
+      "materials": ["flat silkscreen inks"],
+      "viewport": "A flattened landscape over a caption bar.",
+      "case": "A picture of a world, no working parts.",
+      "risk": "Poster, not page.",
+      "kept": "One plain statement per section."
+    }
+  ],
+  "reroll": { "registers": ["safer", "bolder"] },
+  "canon": true,
+  "canonCard": {
+    "label": "Dev-infra standard",
+    "thesis": "The durable-execution landing page the category ships, at full craft.",
+    "palette": ["#0b0d12", "#e8eaf0", "#4f7cff"],
+    "materials": ["dark ground", "code panel", "architecture diagram"],
+    "viewport": "Headline and two buttons beside a code sample, a feature grid and a benchmark table below.",
+    "risk": "Indistinguishable from Temporal, DBOS and Inngest pages by design."
+  },
+  "steer": true
+}
