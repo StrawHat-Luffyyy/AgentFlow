@@ -146,7 +146,9 @@ Atomic result + attempt + operation + checkpoint + successor + outbox
   - Session-cookie web auth (`POST /auth/login`, `POST /auth/logout`, `GET /me`, HTTP-only `agentflow_session`, `scrypt` password hashing)
   - Bearer token auth (`Authorization: Bearer <token>`, constant-time SHA-256 verification)
 - **Reference Durable System:** DBOS TypeScript SDK 5.2.11 (`@dbos-inc/dbos-sdk`)
-- **Operations Console:** React 19, Vite 7, Radix UI primitives, Lucide Icons; Playwright smoke tests
+- **Operations Console:** React 19, Vite 7, React Router 7, Recharts (usage chart); Playwright smoke tests
+- **Public Site:** React 19, Vite 7, build-time evidence plugin; three.js with `@react-three/fiber` for an optional, lazy-loaded hero backdrop
+- **Design System (`packages/ui`, shared by console and site):** Tailwind CSS v4, shadcn/ui on Radix primitives, Lucide icons, Sonner toasts, cmdk command palette. Monochrome tokens with light, dark and system themes; three font tokens: Newsreader (display), DM Sans (UI and body), Geist Mono (data)
 - **Validation & Schemas:** Zod 3.23
 - **Telemetry:** OpenTelemetry SDK (`@opentelemetry/sdk-node`, `@opentelemetry/api`)
 - **Testing & Verification:** Vitest 3.2, Docker Compose
@@ -171,7 +173,8 @@ AgentFlow/
 │   ├── research/            # Fixed evaluation corpus, cloud-comparison workflow, scripted provider
 │   ├── runtime/             # Core durable domain transactions, state machine, leases
 │   ├── shared/              # Canonical JSON, queue contracts, shared schemas
-│   └── telemetry/           # OpenTelemetry span exporters and attribute schemas
+│   ├── telemetry/           # OpenTelemetry span exporters and attribute schemas
+│   └── ui/                  # Shared design system: Tailwind v4 theme, shadcn/ui components, AgentFlow mark
 ├── evaluation-results/      # Evaluation evidence (real campaigns and labelled simulator output)
 ├── tests/
 │   ├── unit/                # Unit tests: Gemini adapter (mocked), auth, research, harness, evaluation
@@ -537,6 +540,8 @@ Sign in at `http://localhost:4173`. Every screenshot below was captured by `pnpm
 - **Workflows** lists your workflows; a workflow's page shows its immutable versions and each version's step definitions, with **Start run** preselecting it.
 - **Settings** holds the theme (system, light or dark, saved in this browser) and your session's roles.
 
+Statuses are shown by shape, icon and label rather than colour: a failed run is a solid chip, a waiting one a dashed chip, a succeeded one carries a check. The console's one colour is the muted red of error messages.
+
 | Usage | Approvals | Workflow |
 | --- | --- | --- |
 | ![Usage page](docs/screenshots/usage.png) | ![Approvals page](docs/screenshots/approvals.png) | ![Workflow detail](docs/screenshots/workflow.png) |
@@ -610,9 +615,10 @@ pnpm build:site      # typecheck, static build to apps/site/dist, plus dist/404.
 ```
 
 - **Evidence is read at build time.** A Vite plugin (`apps/site/evidence/`) loads `manifest.json` and `summary.json` for exactly the campaigns cited in §15, and `evidence.jsonl` of the audit DEMO. It validates them with zod and exposes them as `virtual:evidence`. A missing campaign or a schema mismatch fails the build, and no evaluation figure is written into the page source. `tests/unit/site-evidence.test.ts` checks the derived figures against the results stated in §9.
-- **Measured and simulated stay apart.** Simulator campaigns are rendered on their own stock and labelled as model output.
+- **Measured and simulated stay apart.** Every figure sits in a provenance panel: measured campaigns have a solid border and a "Measured" label, simulator campaigns a dashed border, muted background and a "Model output" label.
+- **Hero backdrop.** The landing hero's three.js backdrop is a separate chunk loaded after the page is idle, only with WebGL and never under `prefers-reduced-motion`; a static CSS gradient renders otherwise, and the page entry bundle does not include three.js.
 - **Hosting.** Set `SITE_BASE` for a sub-path, for example `$env:SITE_BASE = '/AgentFlow/'` for a GitHub Pages project site. `apps/site/vercel.json` holds the SPA rewrite for Vercel. No deployment is configured.
-- **Design system.** `apps/site/DESIGN.md` records the site's visual system.
+- **Design system.** `apps/site/DESIGN.md` records the visual system the site shares with the console through `packages/ui` (`@agentflow/ui`): tokens, type scale, components and their rules.
 
 ### 9. HTTP API Reference
 

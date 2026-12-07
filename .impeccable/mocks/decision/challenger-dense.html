@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Dense modules sketch</title>
+<style>
+body{margin:0;width:1440px;height:900px;background:#fff;color:#111;font-family:Arial,sans-serif;font-size:12px;overflow:hidden}
+.bar{display:flex;gap:24px;padding:10px 24px;border-bottom:1px solid #ccc}.bar b{font-size:20px}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:0;padding:12px 24px}
+.m{border:1px solid #ccc;padding:10px;min-height:120px}.m h3{margin:0 0 6px;font-size:12px;border-left:4px solid #d22;padding-left:6px}
+.big{grid-column:span 3;grid-row:span 2}.big h2{font-size:44px;line-height:1;margin:12px 0}
+.n{font-size:30px;font-weight:800;color:#d22}
+</style></head><body>
+<div class="bar"><b>AgentFlow</b><span>Runtime</span><span>Evidence</span><span>Docs</span><span>GitHub</span></div>
+<div class="grid">
+<div class="m big"><h3>Thesis</h3><h2>Agent runs that survive SIGKILL.</h2><p>PostgreSQL is the source of truth. Redis is transport.</p></div>
+<div class="m"><h3>A1 duplicates</h3><div class="n">0</div>40 trials</div><div class="m"><h3>A0 E5</h3><div class="n">5/5</div>duplicated</div><div class="m"><h3>p95 commit</h3><div class="n">24–32ms</div></div>
+<div class="m"><h3>Recovery</h3><div class="n">1.2s</div></div><div class="m"><h3>DBOS</h3>0 dup on subset</div><div class="m"><h3>Simulated</h3>4,000 trials</div>
+<div class="m"><h3>E0</h3></div><div class="m"><h3>E1</h3></div><div class="m"><h3>E2</h3></div><div class="m"><h3>E2B</h3></div><div class="m"><h3>E5</h3></div><div class="m"><h3>E6</h3></div>
+</div></body></html>
