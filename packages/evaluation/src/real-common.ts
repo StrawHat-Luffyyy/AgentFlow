@@ -86,6 +86,8 @@ export function referenceDefinition(config: Pick<RealConfig, "context" | "provid
 
 export const digest = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
 export const publicationTarget = (id: string) => `controlled://publications/${id.toLowerCase()}`;
+/** DBOS application version for one trial: DBOS recovers only PENDING workflows of its own version. */
+export const dbosApplicationVersion = (trialId: string) => `acceptance-v1:${trialId}`;
 
 export async function installEvidenceSchema(db: Database): Promise<void> {
   await db.query(`CREATE TABLE IF NOT EXISTS evaluation_trials (

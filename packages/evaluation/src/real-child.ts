@@ -15,7 +15,7 @@ import { createRecoveryScheduler } from "../../../apps/api/src/scheduler.js";
 import { redisConnection } from "../../../apps/api/src/redis.js";
 import { processOperationJob } from "../../../apps/worker/src/worker.js";
 import { referenceDefinition, Evidence, evidenceDatabase, executeCommonOperation, measuredHarness,
-  publicationTarget, digest, type LlmRecorder, type RealConfig } from "./real-common.js";
+  publicationTarget, digest, dbosApplicationVersion, type LlmRecorder, type RealConfig } from "./real-common.js";
 import { listenWithRetry } from "./runner-config.js";
 
 const config = JSON.parse(process.env.AGENTFLOW_EVALUATION_CONFIG!) as RealConfig;
@@ -168,7 +168,10 @@ if (role === "api") {
         }
         return state;
       }, { name: "matchedCloudComparison" });
-      DBOS.setConfig({ name: "agentflow-matched-reference", applicationVersion: "acceptance-v1", systemDatabaseUrl: config.dbosUrl, enableOTLP: false });
+      // DBOS.launch() recovers every PENDING workflow of the same application version. A
+      // per-trial version keeps a restarted process to its own trial's workflow, so a workflow
+      // left unfinished by an earlier censored or failed trial is never resumed here.
+      DBOS.setConfig({ name: "agentflow-matched-reference", applicationVersion: dbosApplicationVersion(config.trialId), systemDatabaseUrl: config.dbosUrl, enableOTLP: false });
       await DBOS.launch();
       const handle = await DBOS.startWorkflow(workflow, { workflowID: config.trialId, workflowIDReusePolicy: "return-existing" })();
       await handle.getResult();
