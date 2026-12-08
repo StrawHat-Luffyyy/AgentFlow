@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { cpus, totalmem } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
+import { DBOSClient } from "@dbos-inc/dbos-sdk";
 import { migrate } from "@agentflow/db";
 import { TOOL_RESEARCH_STEP, cloudComparisonCorpusHash, toolResearchAnswer, toolResearchCallsPerRun } from "@agentflow/research";
 import { modelPriceTableSchema } from "@agentflow/shared";
@@ -133,6 +134,10 @@ async function launch(role: string, config: RealConfig): Promise<{ child: ChildP
 async function stop(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   await new Promise<void>((resolveExit) => { child.once("exit", () => resolveExit()); child.kill("SIGKILL"); });
+}
+async function cancelDbosWorkflow(workflowId: string): Promise<void> {
+  const client = await DBOSClient.create({ systemDatabaseUrl: base.dbosUrl });
+  try { await client.cancelWorkflow(workflowId); } finally { await client.destroy(); }
 }
 let api = await launch("api", base);
 if (isDemo) {
@@ -310,6 +315,9 @@ async function trial(system: RealSystem, scenario: RealScenario, index: number):
   finally { await stop(process); }
   const elapsedMs = Date.now() - started;
   if (outcome === "CENSORED" && durable) await request(`/runs/${config.runId}/cancel`, {});
+  // A DBOS workflow the trial did not finish stays PENDING in the shared system database.
+  // Cancel it (DBOS leaves SUCCESS/ERROR untouched) so nothing can resume it later.
+  if (outcome !== "SUCCEEDED" && system === "DBOS") await cancelDbosWorkflow(config.trialId);
   await db.query("UPDATE evaluation_trials SET outcome=$2,error=$3,finished_at=clock_timestamp() WHERE id=$1", [config.trialId, outcome, error]);
   const events = (await db.query<Event>("SELECT * FROM evaluation_events WHERE trial_id=$1 ORDER BY sequence", [config.trialId])).rows;
   const effects = (await db.query("SELECT * FROM controlled_publication_effects WHERE payload_json->'publication'->>'target'=$1 ORDER BY created_at", [publicationTarget(config.trialId)])).rows;
