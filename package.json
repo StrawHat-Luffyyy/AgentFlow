@@ -28,7 +28,9 @@
     "validate:gemini": "node --import tsx packages/harness/src/live-validate.ts",
     "validate:groq": "node --import tsx packages/harness/src/live-validate-groq.ts",
     "test:groq-live": "vitest run --mode live tests/integration/groq-live.test.ts",
-    "agentflow": "node apps/cli/bin/agentflow.js"
+    "agentflow": "node apps/cli/bin/agentflow.js",
+    "demo": "node --import tsx apps/demo/src/main.ts",
+    "demo:check": "node --import tsx apps/demo/src/main.ts --auto"
   },
   "devDependencies": {
     "@agentflow/db": "workspace:*",

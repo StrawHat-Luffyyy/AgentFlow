@@ -332,6 +332,19 @@ Use `--non-interactive` to skip the dashboard wait and `--no-keep-alive` to exit
 - [`evaluation-results/real-1791004304094-c27bb567/`](evaluation-results/real-1791004304094-c27bb567/) — original acceptance run (revision `a2fdfed`, supervisor approval).
 - [`evaluation-results/real-demo-audit-20261004/`](evaluation-results/real-demo-audit-20261004/) — re-run during the final audit (revision `06cbe43` plus the audit diff, approval submitted through the dashboard): `SUCCEEDED`, 0 committed re-executions, 0 repeated LLM calls, 1 receiver effect, crash-to-resume 14.7–15.2 s with the 15 s lease.
 
+### Demo mode (`pnpm demo`)
+
+`pnpm demo` is the presentation version: one command starts an isolated stack (database `agentflow_demo`, Redis DB 2, API on `127.0.0.1:3200`, console on `http://localhost:4200`, one supervised worker) with the scripted provider, fully offline, and walks through four acts. Each act waits for Enter, injects its faults, checks the outcome against the API and database (✓ / ✗), and says where to point in the dashboard. Sign in as `admin` / `agentflow-demo`; the credentials are publicly known, which is why the demo API listens on localhost only.
+
+| Act | Shows | Faults |
+|---|---|---|
+| 1 | Journal replay, fencing epoch, committed steps not re-executed, tokens saved | worker `SIGKILL` after `analyze-features`' LLM response is journalled |
+| 2 | Approval survives a full restart with the same payload hash; role-gated review | API and worker killed while the run waits for approval |
+| 3 | Same idempotency key on retry, stored receipt returned, exactly one receiver effect; Result panel and PDF | worker `SIGKILL` after the receiver commits `publish-report` |
+| 4 | `TIMEOUT` and `TRANSIENT` classification with backoff retries; approval from the CLI (`runs watch`, `approvals approve`) | injected timeout on `search-azure`, two 503s on `analyze-pricing` |
+
+Flags: `--acts 1,3` runs a subset; `--keep-data` keeps earlier demo runs (e.g. a rehearsal) instead of resetting; `--live` lets the worker use `GEMINI_API_KEY` / `GROQ_API_KEY` (they are blanked otherwise, even if `.env` sets them). `pnpm demo:check` runs every act unattended and exits non-zero if any check fails (about 30 s); use it as a rehearsal. Process logs go to `test-results/demo/`. Leases are 3 s here, so the recovery times it shows are not the 15 s-lease measurements above; `pnpm eval:demo` remains the evidence-producing acceptance run.
+
 ---
 
 ## 11. Limitations
@@ -681,6 +694,7 @@ The runtime variables are in `.env.example`. These are read by the tools around 
 | `AGENTFLOW_DEMO_TOKEN` | evaluation runner | a fixed, publicly known demo token (DEMO) |
 | `AGENTFLOW_WEB_PORT`, `AGENTFLOW_API_PROXY_TARGET` | console dev server | `4173`, `http://127.0.0.1:3000` |
 | `VITE_API_BASE_URL` | console (browser) | `/api` |
+| `API_HOST` | API | all interfaces; `pnpm demo` sets `127.0.0.1` |
 | `AGENTFLOW_WEB_URL` | API: report PDFs (`GET /runs/:id/report.pdf` renders the console's `/runs/:id/report` page in headless Chromium) | `http://localhost:4173` outside production; unset in production, so the console falls back to the browser's print dialog |
 | `SITE_BASE` | public site build | `/` |
 | `AGENTFLOW_URL`, `AGENTFLOW_TOKEN`, `AGENTFLOW_PROFILE`, `AGENTFLOW_CONFIG` | CLI | stored profile; `http://localhost:3000` |

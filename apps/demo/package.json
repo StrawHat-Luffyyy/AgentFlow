@@ -1,0 +1,17 @@
+{
+  "name": "@agentflow/demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@agentflow/db": "workspace:*",
+    "@agentflow/shared": "workspace:*",
+    "bullmq": "^5.61.2",
+    "tsx": "^4.20.6"
+  }
+}

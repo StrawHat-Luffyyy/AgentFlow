@@ -20,6 +20,7 @@ pnpm dev:web                           # Vite dashboard :4173, proxies /api -> :
 pnpm dev:site                          # public project site :4190 (static; no API needed)
 pnpm build:site                        # site typecheck + vite build + dist/404.html; SITE_BASE sets a sub-path
 pnpm agentflow <command>               # terminal CLI (apps/cli) against a running API; see README §13.7
+pnpm demo                              # presenter-paced live demo on an isolated offline stack (apps/demo); --auto / pnpm demo:check = unattended rehearsal
 pnpm typecheck                         # per-package tsc --noEmit
 pnpm build                             # same as typecheck for most packages; web and site also run vite build
 ```

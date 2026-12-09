@@ -29,6 +29,8 @@ const environmentSchema = z.object({
   TEST_DATABASE_URL: optionalUrl,
   REDIS_URL: z.string().url().default("redis://localhost:6379"),
   API_PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+  // Interface the API binds to; unset = all interfaces (Node's default). The demo uses 127.0.0.1.
+  API_HOST: z.preprocess((value) => (value === "" ? undefined : value), z.string().min(1).optional()),
   WORKER_ID: z.string().min(1).default(`worker-${runtimeProcess?.pid ?? "unknown"}`),
   WORKER_CONCURRENCY: z.coerce.number().int().positive().max(32).default(2),
   OPERATION_LEASE_MS: z.coerce.number().int().min(1_000).default(15_000),
