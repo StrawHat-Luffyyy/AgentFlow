@@ -24,6 +24,18 @@ function TokensCell({ run }: { run: RunSummary }) {
   );
 }
 
+function SavedCell({ run }: { run: RunSummary }) {
+  if (!run.providers?.length) return <span className="text-muted-foreground">—</span>;
+  const replay = run.savedByReplayTokens ?? 0;
+  const cache = run.savedByCacheTokens ?? 0;
+  if (replay + cache === 0) return <span className="text-muted-foreground">0</span>;
+  return (
+    <Tooltip content={`${replay.toLocaleString("en-US")} journal replay · ${cache.toLocaleString("en-US")} response cache (tokens not re-billed)`}>
+      <span tabIndex={0}>{formatTokens(replay + cache)}</span>
+    </Tooltip>
+  );
+}
+
 function BudgetCell({ run }: { run: RunSummary }) {
   const parts = [
     run.maxTokens ? `${formatTokens(run.maxTokens)} tok` : null,
@@ -43,6 +55,7 @@ function SkeletonRows() {
           <TableCell className={tableCell}><Skeleton width={72} /></TableCell>
           <TableCell className={tableCell}><Skeleton width={48} /></TableCell>
           <TableCell className={tableCell}><Skeleton width={96} height={4} /></TableCell>
+          <TableCell className={tableCell}><Skeleton width={40} /></TableCell>
           <TableCell className={tableCell}><Skeleton width={40} /></TableCell>
           <TableCell className={tableCell}><Skeleton width={56} /></TableCell>
         </TableRow>
@@ -132,6 +145,7 @@ export function RunsPage() {
                   <TableHead scope="col" className={cn(tableHead, "text-right")}>Duration</TableHead>
                   <TableHead scope="col" className={tableHead}>Progress</TableHead>
                   <TableHead scope="col" className={cn(tableHead, "text-right")}>Tokens</TableHead>
+                  <TableHead scope="col" className={cn(tableHead, "text-right")}>Saved</TableHead>
                   <TableHead scope="col" className={tableHead}>Budget</TableHead>
                 </TableRow>
               </TableHeader>
@@ -162,6 +176,7 @@ export function RunsPage() {
                       </span>
                     </TableCell>
                     <TableCell className={cn(tableCell, numCell)}><TokensCell run={run} /></TableCell>
+                    <TableCell className={cn(tableCell, numCell, "runs-saved")}><SavedCell run={run} /></TableCell>
                     <TableCell className={cn(tableCell, "text-muted-foreground")}><BudgetCell run={run} /></TableCell>
                   </TableRow>
                 ))}

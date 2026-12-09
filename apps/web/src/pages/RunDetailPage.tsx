@@ -1,5 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, cn } from "@agentflow/ui";
-import { History as HistoryIcon, Pause, Play, RotateCcw, ShieldCheck, Square, Wrench } from "lucide-react";
+import { History as HistoryIcon, Maximize2, Minimize2, Pause, Play, RotateCcw, ShieldCheck, Square, Wrench } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import {
@@ -7,13 +7,14 @@ import {
   type Step, type StepUsageSummary, type ToolExecution, type UsageRecord,
 } from "../api.js";
 import {
-  Badge, Button, Card, CodeBlock, Dialog, EmptyState, ErrorState, IdChip, InlineAlert, KeyValue,
+  Badge, Button, Card, CodeBlock, Dialog, EmptyState, ErrorState, IconButton, IdChip, InlineAlert, KeyValue,
   Skeleton, StatusPill, TabPanel, Tabs, Tag, Timeline, Tooltip, buttonClass, statusTone, terminalStatuses, useToast,
 } from "../design/index.js";
 import { formatAbsolute, formatClock, formatCost, formatNumber, formatRelative, formatSpan, formatTokens, humanize, shortId } from "../lib/format.js";
 import { deriveRecoveryEvents, historyTone } from "../lib/recovery.js";
 import { errorMessage, useNow, usePolling, useSession } from "../lib/session.js";
 import { ApprovalCard } from "../components/ApprovalCard.js";
+import { DataView } from "../components/StructuredData.js";
 import { ReconcileAction } from "../components/ReconcileAction.js";
 import { ResultPanel } from "../ResultPanel.js";
 import { useBreadcrumbs } from "../shell/AppShell.js";
@@ -101,7 +102,7 @@ function TokenPanel({ summary, usage }: { summary: ServerUsageSummary | null; us
 
 /* --------------------------------------------------------------- Inspector */
 function StepInspector({
-  step, tab, onTab, attempts, usage, stepSummary, tools, now, onChanged,
+  step, tab, onTab, attempts, usage, stepSummary, tools, now, onChanged, wide, onToggleWide,
 }: {
   step: Step;
   tab: InspectorTab;
@@ -112,15 +113,22 @@ function StepInspector({
   tools: ToolExecution[];
   now: number;
   onChanged: () => void;
+  wide: boolean;
+  onToggleWide: () => void;
 }) {
   const type = stepType(step.kind);
   return (
-    <aside className="inspector min-w-0 overflow-auto rounded-xl border border-border bg-card xl:sticky xl:top-20 xl:max-h-[calc(100svh-6rem)]" aria-label={`Step ${step.nodeKey}`}>
+    <aside className="inspector min-w-0 overflow-y-auto overflow-x-hidden rounded-xl border border-border bg-card xl:sticky xl:top-20 xl:max-h-[calc(100svh-6rem)]" aria-label={`Step ${step.nodeKey}`}>
       <header className="flex flex-col gap-2 px-5 pb-3 pt-4">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex text-muted-foreground" aria-hidden="true">{type.icon}</span>
           <h2 className="truncate text-base font-medium tracking-tight">{step.nodeKey}</h2>
           <StatusPill value={step.status} size="sm" />
+          <span className="ml-auto hidden xl:inline-flex">
+            <IconButton label={wide ? "Narrow step panel" : "Widen step panel"} size="sm" onClick={onToggleWide} aria-pressed={wide}>
+              {wide ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
+            </IconButton>
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground [&_code]:font-mono">
           <Tag>{type.label}</Tag>
@@ -151,10 +159,10 @@ function StepInspector({
           { value: "raw", label: "Raw" },
         ]}
       >
-        <TabPanel value="input"><CodeBlock value={step.input} empty="No input recorded." /></TabPanel>
+        <TabPanel value="input"><DataView value={step.input} empty="No input recorded." /></TabPanel>
         <TabPanel value="output">
           {step.failure !== null && <div className="mb-3 flex flex-col gap-2"><InlineAlert>Step failed</InlineAlert><CodeBlock value={step.failure} label="Failure" /></div>}
-          <CodeBlock value={step.acceptedOutput} empty="No output committed yet." />
+          <DataView value={step.acceptedOutput} empty="No output committed yet." receipt />
         </TabPanel>
         <TabPanel value="attempts">
           {attempts.length === 0 ? <p className="text-[13px] text-muted-foreground">No worker attempts yet.</p> : (
@@ -265,6 +273,11 @@ export function RunDetailPage() {
   const bundle = usePolling(() => loadRun(id), [id], 1_500);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [mutating, setMutating] = useState(false);
+  const [wideInspector, setWideInspector] = useState(() => window.localStorage.getItem("agentflow.inspector") === "wide");
+  const toggleWide = () => setWideInspector((current) => {
+    window.localStorage.setItem("agentflow.inspector", current ? "narrow" : "wide");
+    return !current;
+  });
 
   const data = bundle.data;
   const run = data?.run;
@@ -395,7 +408,7 @@ export function RunDetailPage() {
 
       {pending.map((approval) => <ApprovalCard key={approval.id} approval={approval} onDecided={() => void bundle.refresh()} />)}
 
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
+      <div className={cn("grid items-start gap-4", wideInspector ? "xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_460px]")}>
         <div className="flex min-w-0 flex-col gap-4">
           <Card title="Steps" meta="Materialized as the run advances" padded={false}>
             <div className="p-2">
@@ -467,6 +480,8 @@ export function RunDetailPage() {
             tools={data.tools.filter((tool) => tool.stepId === selectedStep.id)}
             now={now}
             onChanged={() => void bundle.refresh()}
+            wide={wideInspector}
+            onToggleWide={toggleWide}
           />
         )}
       </div>

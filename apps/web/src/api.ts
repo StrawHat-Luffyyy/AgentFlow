@@ -21,6 +21,9 @@ export interface RunSummary {
   attemptCount: number;
   inputTokens: number;
   outputTokens: number;
+  /** Tokens not re-billed (harness_replays): journal replays and response-cache hits. Absent from older APIs. */
+  savedByReplayTokens?: number;
+  savedByCacheTokens?: number;
   /** Distinct LLM providers of the run's AGENT steps. */
   providers?: string[];
   workflowId?: string;
@@ -342,6 +345,16 @@ export const api = {
     request<{ lifecycle: string }>(`/tool-executions/${id}/reconcile`, { method: "POST", body: JSON.stringify(decision) }),
   getToolExecutions: (id: string) => request<{ executions: ToolExecution[] }>(`/runs/${id}/tool-executions`),
   getRun: (id: string) => request<RunDetail>(`/runs/${id}`),
+  /** Server-rendered report PDF; null when the API has no PDF renderer (503), so the caller falls back to window.print(). */
+  getReportPdf: async (id: string): Promise<Blob | null> => {
+    const response = await fetch(`${apiBase}/runs/${id}/report.pdf`, {
+      credentials: "include",
+      headers: bearerToken ? { authorization: `Bearer ${bearerToken}` } : {},
+    }).catch(() => { throw new ApiError("AgentFlow API is unreachable", 0); });
+    if (response.status === 503) return null;
+    if (!response.ok) throw new ApiError(`Report PDF failed (${response.status})`, response.status);
+    return response.blob();
+  },
   getAttempts: (id: string) => request<{ attempts: Attempt[] }>(`/runs/${id}/attempts`),
   getApprovals: (id: string) => request<{ approvals: Approval[] }>(`/runs/${id}/approvals`),
   getHistory: (id: string) => request<{ events: HistoryEvent[] }>(`/runs/${id}/history`),

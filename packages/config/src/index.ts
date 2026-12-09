@@ -60,6 +60,8 @@ const environmentSchema = z.object({
       return value;
     }
   }, z.record(z.string(), z.unknown()).optional()),
+  // Web console origin the API's headless browser opens to render report PDFs.
+  AGENTFLOW_WEB_URL: optionalUrl,
   AGENTFLOW_ADMIN_USERNAME: z.string().min(1).max(100).default("admin"),
   AGENTFLOW_ADMIN_PASSWORD: z.preprocess(
     (value) => (value === "" ? undefined : value),

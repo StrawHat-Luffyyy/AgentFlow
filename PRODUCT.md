@@ -69,7 +69,7 @@ Capabilities:
 
 Constraints:
 - **No universal exactly-once claim.** Side-effect safety is a contract with cooperating receivers.
-- **Not yet done:** live-provider end-to-end campaigns are deferred, the console's Reconcile action is not covered by the browser smoke tests, and no adapter streams (E9 is not implemented).
+- **Not yet done:** live-provider end-to-end campaigns are deferred, the console's Reconcile action is not covered by the browser smoke tests, and no adapter streams (a mid-stream crash is not a scenario).
 - **Closed step and tool set:** workflows use built-in handlers and tools only; there is no SDK.
 
 ## Brand Commitments

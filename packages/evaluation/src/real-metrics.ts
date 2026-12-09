@@ -21,6 +21,13 @@ export interface LlmEventMetrics {
   /** Provenance values actually reported by the provider, sorted (e.g. ["reported"]). */
   usageProvenance: string[];
   resolvedModels: string[];
+  /**
+   * Provider results without provider-reported usage (provenance other than "reported", or a
+   * null input/output count). They count as 0 above, so a token proof must exclude the trial.
+   */
+  unreportedCalls: number;
+  /** Time spent waiting for the campaign token pacer: not part of the system's latency. */
+  pacingWaitMs: number;
 }
 
 export function llmEventMetrics(events: readonly EvaluationEventLike[]): LlmEventMetrics {
@@ -52,5 +59,13 @@ export function llmEventMetrics(events: readonly EvaluationEventLike[]): LlmEven
     rateLimitedCalls: errors.filter((e) => e.detail.status === 429).length,
     usageProvenance: [...new Set(results.map((e) => String(e.detail.usage?.provenance ?? "unknown")))].sort(),
     resolvedModels: [...new Set(results.map((e) => e.detail.resolvedModel).filter((m): m is string => typeof m === "string"))].sort(),
+    unreportedCalls: results.filter((e) => !hasReportedUsage(e)).length,
+    pacingWaitMs: events.filter((e) => e.event === "pacing-wait").reduce((sum, e) => sum + Number(e.detail.waitedMs ?? 0), 0),
   };
+}
+
+/** True when a provider-result carries usage the provider itself reported, with both counts. */
+export function hasReportedUsage(result: EvaluationEventLike): boolean {
+  const usage = result.detail.usage;
+  return usage?.provenance === "reported" && Number.isInteger(usage.inputTokens) && Number.isInteger(usage.outputTokens);
 }
