@@ -408,6 +408,8 @@ export async function listRuns(database: Queryable, options: ListRunsOptions = {
          COALESCE(step_stats.has_running, false) AS "hasRunning",
          COALESCE(usage_stats.input_tokens, 0)::integer AS "inputTokens",
          COALESCE(usage_stats.output_tokens, 0)::integer AS "outputTokens",
+         COALESCE(saved_stats.replay_tokens, 0)::integer AS "savedByReplayTokens",
+         COALESCE(saved_stats.cache_tokens, 0)::integer AS "savedByCacheTokens",
          ${agentProvidersSql("wv")} AS providers,
          ${publicStatusSql} AS public_status
        FROM workflow_runs wr
@@ -425,6 +427,14 @@ export async function listRuns(database: Queryable, options: ListRunsOptions = {
            COALESCE(sum(output_tokens), 0) AS output_tokens
          FROM usage_records WHERE run_id = wr.id
        ) usage_stats ON true
+       -- Tokens not re-billed, split like totalsOf: journal replays vs response-cache hits.
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(sum(COALESCE(saved_input_tokens, 0) + COALESCE(saved_output_tokens, 0))
+             FILTER (WHERE source = 'JOURNAL'), 0) AS replay_tokens,
+           COALESCE(sum(COALESCE(saved_input_tokens, 0) + COALESCE(saved_output_tokens, 0))
+             FILTER (WHERE source <> 'JOURNAL'), 0) AS cache_tokens
+         FROM harness_replays WHERE run_id = wr.id
+       ) saved_stats ON true
        WHERE ($1::text IS NULL OR w.owner_id = $1)
          AND ($2::uuid IS NULL OR w.id = $2)
          AND ($3::timestamptz IS NULL OR wr.created_at >= $3)

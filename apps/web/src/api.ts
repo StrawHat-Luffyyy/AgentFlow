@@ -21,6 +21,9 @@ export interface RunSummary {
   attemptCount: number;
   inputTokens: number;
   outputTokens: number;
+  /** Tokens not re-billed (harness_replays): journal replays and response-cache hits. Absent from older APIs. */
+  savedByReplayTokens?: number;
+  savedByCacheTokens?: number;
   /** Distinct LLM providers of the run's AGENT steps. */
   providers?: string[];
   workflowId?: string;

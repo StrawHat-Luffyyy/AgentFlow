@@ -2842,13 +2842,20 @@ describe("durable API → outbox → BullMQ → worker path", () => {
     for (const authorization of [testAuthorization, "Bearer other-test-token"]) {
       const headers = { authorization };
       const expected = Object.fromEntries(fields.map((field) => [field, 0])) as Totals;
+      let savedInList = 0;
       for (let offset = 0; ; offset += 100) {
-        const page = await request<{ runs: Array<{ id: string }>; total: number }>(
+        const page = await request<{
+          runs: Array<{ id: string; savedByReplayTokens: number; savedByCacheTokens: number }>; total: number;
+        }>(
           `/runs?limit=100&offset=${offset}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { headers },
         );
         for (const run of page.runs) {
           const { summary } = await request<{ summary: Totals }>(`/runs/${run.id}/usage`, { headers });
           for (const field of fields) expected[field] += summary[field];
+          // The runs list's "tokens saved" agrees with the run's own usage summary.
+          expect(run.savedByReplayTokens).toBe(summary.savedByReplayInputTokens + summary.savedByReplayOutputTokens);
+          expect(run.savedByCacheTokens).toBe(summary.savedByCacheInputTokens + summary.savedByCacheOutputTokens);
+          savedInList += run.savedByReplayTokens + run.savedByCacheTokens;
         }
         if (offset + 100 >= page.total) break;
       }
@@ -2864,6 +2871,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
         expect(expected.billedCalls).toBeGreaterThan(0);
         expect(expected.replayedCalls).toBeGreaterThan(0);
         expect(expected.cacheHitCalls).toBeGreaterThan(0);
+        expect(savedInList).toBeGreaterThan(0);
       }
     }
     expect((await rawRequest("/usage?from=2026-01-01&to=2025-01-01")).status).toBe(400);

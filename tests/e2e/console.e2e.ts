@@ -100,6 +100,14 @@ test("shows the publish step's output as a summary with an effect receipt", asyn
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
+test("shows tokens saved per run on the Runs page", async () => {
+  await page.goto("/runs");
+  await expect(page.getByRole("columnheader", { name: "Saved" })).toBeVisible();
+  // The scripted run neither replayed nor hit the cache, so it saved nothing.
+  const row = page.getByRole("row", { name: new RegExp(runPath.split("/").at(-1)!.slice(0, 8)) });
+  await expect(row.locator(".runs-saved")).toHaveText("0");
+});
+
 test("shows billed, estimated usage on the Usage page", async () => {
   await page.goto("/usage");
   const billed = page.locator(".metric", { hasText: "Billed tokens" }).locator(".metric-value");

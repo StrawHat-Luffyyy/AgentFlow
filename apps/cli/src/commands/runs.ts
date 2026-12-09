@@ -225,6 +225,7 @@ export function registerRunCommands(program: Command, getContext: ContextFactory
             { header: "STATUS", get: (r) => paintStatus(r.publicStatus, ctx.out.opts.color) },
             { header: "STEPS", get: (r) => `${r.completedStepCount}/${r.stepCount}` },
             { header: "TOKENS", get: (r) => `${r.inputTokens}/${r.outputTokens}` },
+            { header: "SAVED", get: (r) => String((r.savedByReplayTokens ?? 0) + (r.savedByCacheTokens ?? 0)) },
             { header: "CREATED", get: (r) => formatRelative(r.createdAt, now) },
           ], rows, ctx.out.width);
           const shown = offset + body.runs.length;

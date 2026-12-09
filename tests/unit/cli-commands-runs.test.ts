@@ -158,6 +158,17 @@ describe("runs list", () => {
     expect(fake.stdout()).toContain("release-flow@v1");
   });
 
+  it("shows tokens saved by replay and cache, and 0 when the API omits them", async () => {
+    const saved = { ...summary(runId(1)), savedByReplayTokens: 120, savedByCacheTokens: 30 };
+    await serve(() => ({ status: 200, body: { ...body, runs: [saved, summary(runId(2))] } }));
+    const fake = await authedIO(api!.url);
+    expect(await run(["runs", "list"], fake.io)).toBe(0);
+    const lines = fake.stdout().split("\n");
+    expect(lines[0]).toMatch(/TOKENS\s+SAVED/);
+    expect(lines.find((line) => line.includes(runId(1).slice(0, 8)))).toMatch(/10\/20\s+150\s/);
+    expect(lines.find((line) => line.includes(runId(2).slice(0, 8)))).toMatch(/10\/20\s+0\s/);
+  });
+
   it("prints ids with -q", async () => {
     await serve(() => ({ status: 200, body }));
     const fake = await authedIO(api!.url);

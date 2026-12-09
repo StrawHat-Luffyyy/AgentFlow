@@ -31,6 +31,8 @@ export const runSummarySchema = z.object({
   completedStepCount: z.number(),
   inputTokens: z.number(),
   outputTokens: z.number(),
+  savedByReplayTokens: z.number().optional(),
+  savedByCacheTokens: z.number().optional(),
 }).passthrough();
 
 export const runListSchema = z.object({

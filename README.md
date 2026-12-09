@@ -647,7 +647,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `GET /workflows/:id` | A workflow with its versions. |
 | `POST /workflows/:id/versions` | Register an immutable version `{version, definition}`. A duplicate version answers `409`. |
 | `POST /runs` | Start a run: `{workflowVersionId, input, creationKey?, deadlineMs?, retryPolicy?, maxTokens?, maxCostUsd?}`. Repeating a `creationKey` with the same body returns the same run; a different body answers `409`. |
-| `GET /runs` | List runs: `limit` (1–100, default 50), `offset`, `status` (comma-separated public statuses), `workflowId`, `from`, `to`. |
+| `GET /runs` | List runs: `limit` (1–100, default 50), `offset`, `status` (comma-separated public statuses), `workflowId`, `from`, `to`. Each run carries billed `inputTokens`/`outputTokens` and the tokens it saved, `savedByReplayTokens` (journal replays) and `savedByCacheTokens` (response-cache hits), summed from `harness_replays`, never estimated. |
 | `GET /runs/:id` | Run state, including its public status and steps. |
 | `GET /runs/:id/history` · `/attempts` · `/approvals` · `/tool-executions` · `/harness-operations` · `/sources` | Audit events, attempts with epochs, approvals, side-effect records, journalled LLM and tool operations, and the corpus sources used. |
 | `GET /runs/:id/usage` | Usage records, replays and a summary: billed tokens, journal and cache savings, budget. |
