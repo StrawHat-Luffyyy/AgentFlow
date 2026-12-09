@@ -59,6 +59,47 @@ test("approves it from the Approvals page and the run succeeds", async () => {
   await expect(runStatus("SUCCEEDED")).toBeVisible({ timeout: 60_000 });
 });
 
+test("renders the report as markdown and exports it as a PDF", async () => {
+  const result = page.locator("section.card", { has: page.getByRole("heading", { name: "Result" }) });
+  const report = result.getByRole("article", { name: "Report" });
+  await expect(report.getByRole("heading", { name: "Assumptions" })).toBeVisible();
+  await expect(report.getByRole("note")).toContainText("Evaluation artifact only");
+  await expect(report.getByRole("heading", { name: /^Cited sources/ })).toBeVisible();
+  await expect(report.locator(".report-code").first()).toBeVisible();
+  await expect(report.getByText("##")).toHaveCount(0);
+
+  await result.getByRole("button", { name: "Expand" }).click();
+  const reader = page.getByRole("dialog");
+  await expect(reader.getByRole("heading", { name: "Assumptions" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Server-side PDF: headless Chromium renders the print route with this session's cookie.
+  const runId = runPath.split("/").at(-1)!;
+  const pdf = await page.request.get(`/api/runs/${runId}/report.pdf`);
+  expect(pdf.status()).toBe(200);
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  expect(pdf.headers()["content-disposition"]).toContain(`agentflow-report-${runId}.pdf`);
+  expect((await pdf.body()).subarray(0, 4).toString()).toBe("%PDF");
+  // Owner-scoped like every run route: an id the caller does not own is not found.
+  expect((await page.request.get(`/api/runs/${crypto.randomUUID()}/report.pdf`)).status()).toBe(404);
+
+  const [download] = await Promise.all([page.waitForEvent("download"), result.getByRole("button", { name: "Download PDF" }).click()]);
+  expect(download.suggestedFilename()).toBe(`agentflow-report-${runId}.pdf`);
+});
+
+test("shows the publish step's output as a summary with an effect receipt", async () => {
+  await page.locator(".timeline-item button", { hasText: "publish" }).first().click();
+  await page.getByRole("tab", { name: "Output" }).click();
+  const inspector = page.locator("aside.inspector");
+  const receipt = inspector.getByRole("region", { name: "Effect receipt" });
+  await expect(receipt).toContainText("ACCEPTED");
+  await expect(receipt.getByRole("button", { name: /^Copy [0-9a-f-]{36}$/ })).toBeVisible();
+  await inspector.getByRole("radio", { name: "JSON" }).click();
+  await expect(inspector.locator("pre .tok-key").first()).toBeVisible();
+  const overflow = await inspector.evaluate((element) => element.scrollWidth - element.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
 test("shows billed, estimated usage on the Usage page", async () => {
   await page.goto("/usage");
   const billed = page.locator(".metric", { hasText: "Billed tokens" }).locator(".metric-value");

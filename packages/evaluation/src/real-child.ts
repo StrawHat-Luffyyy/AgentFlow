@@ -15,7 +15,8 @@ import { createRecoveryScheduler } from "../../../apps/api/src/scheduler.js";
 import { redisConnection } from "../../../apps/api/src/redis.js";
 import { processOperationJob } from "../../../apps/worker/src/worker.js";
 import { referenceDefinition, Evidence, evidenceDatabase, executeCommonOperation, measuredHarness,
-  publicationTarget, digest, dbosApplicationVersion, type LlmRecorder, type RealConfig } from "./real-common.js";
+  publicationTarget, digest, dbosApplicationVersion, isNaiveSystem, type LlmRecorder, type RealConfig } from "./real-common.js";
+import { runNaiveAgent, type NaiveMode } from "./naive-agent.js";
 import { listenWithRetry } from "./runner-config.js";
 
 const config = JSON.parse(process.env.AGENTFLOW_EVALUATION_CONFIG!) as RealConfig;
@@ -181,6 +182,8 @@ if (role === "api") {
       await runTemporalStyle(config.system === "C1");
     } else if (config.system === "C2") {
       await runCheckpointerStyle();
+    } else if (isNaiveSystem(config.system)) {
+      await runNaiveAgent({ mode: config.system as NaiveMode, steps: definition.steps, initialInput, evidence, retryMs: config.retryMs });
     } else {
       // The supervisor preserves identity, but this process always starts with an empty cursor/state.
       let state: Record<string, unknown> = initialInput;
@@ -189,9 +192,12 @@ if (role === "api") {
         await evidence.event("volatile-return", step.key, { outputHash: digest(state) });
       }
     }
+    // One event per finished invocation: duplicate triggers (D1) wait for two of them.
+    await evidence.event("invocation-done", null, { outcome: "SUCCEEDED" });
     await db.query("UPDATE evaluation_trials SET outcome='SUCCEEDED', finished_at=clock_timestamp() WHERE id=$1", [config.trialId]);
     notify({ done: true });
   } catch (error) {
+    await evidence.event("invocation-done", null, { outcome: "FAILED", error: String(error) });
     await db.query("UPDATE evaluation_trials SET outcome='FAILED',error=$2,finished_at=clock_timestamp() WHERE id=$1", [config.trialId, String(error)]);
     notify({ done: true, error: String(error) });
   }

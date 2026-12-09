@@ -20,6 +20,7 @@ export function e2eEnvironment(): Record<string, string> {
     DATABASE_URL: process.env.E2E_DATABASE_URL ?? "postgresql://agentflow:agentflow@localhost:5432/agentflow_e2e_test",
     REDIS_URL: process.env.E2E_REDIS_URL ?? "redis://localhost:6379/1",
     API_PORT: String(E2E_API_PORT),
+    AGENTFLOW_WEB_URL: E2E_BASE_URL,
     AGENTFLOW_ADMIN_USERNAME: E2E_ADMIN_USERNAME,
     AGENTFLOW_ADMIN_PASSWORD: adminPassword(),
     // Short leases so a crashed worker's step is re-dispatched within seconds.

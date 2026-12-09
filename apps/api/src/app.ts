@@ -57,6 +57,7 @@ import {
   ensureCloudComparisonWorkflow,
 } from "@agentflow/research";
 import type { Queue } from "bullmq";
+import { PdfRendererUnavailableError, hasReport, playwrightReportRenderer, type ReportPdfRenderer } from "./report-pdf.js";
 import express from "express";
 import { z } from "zod";
 
@@ -65,6 +66,8 @@ export interface AppOptions {
   modelPrices?: ModelPriceTable;
   /** Failed-login limits for POST /auth/login (defaults: 5 failures per IP and username per 15 minutes). */
   loginThrottle?: LoginThrottleOptions;
+  /** Renders GET /runs/:id/report.pdf; defaults to headless Chromium, which answers 503 without AGENTFLOW_WEB_URL. */
+  reportPdf?: ReportPdfRenderer;
 }
 
 export function createApp(
@@ -268,6 +271,29 @@ export function createApp(
   app.get("/runs/:id", async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
     response.json(await getRun(database, runId));
+  });
+
+  // Owner-scoped by the middleware above, like every /runs/:id path.
+  app.get("/runs/:id/report.pdf", async (request: express.Request, response: express.Response) => {
+    const runId = z.string().uuid().parse(request.params.id);
+    const run = await getRun(database, runId);
+    if (!hasReport(run.steps)) {
+      response.status(404).json({ error: "REPORT_NOT_FOUND" });
+      return;
+    }
+    const render = options.reportPdf ?? playwrightReportRenderer(undefined);
+    let pdf: Buffer;
+    try {
+      pdf = await render({ runId, cookie: request.header("cookie"), authorization: request.header("authorization") });
+    } catch (error) {
+      if (!(error instanceof PdfRendererUnavailableError)) throw error;
+      response.status(503).json({ error: "PDF_RENDERER_UNAVAILABLE", message: error.message });
+      return;
+    }
+    response.setHeader("Content-Type", "application/pdf");
+    response.setHeader("Content-Disposition", `attachment; filename="agentflow-report-${runId}.pdf"`);
+    response.setHeader("Cache-Control", "no-store");
+    response.send(pdf);
   });
 
   app.get("/runs/:id/history", async (request: express.Request, response: express.Response) => {

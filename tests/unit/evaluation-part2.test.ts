@@ -49,7 +49,7 @@ describe("llmEventMetrics", () => {
     expect(metrics).toEqual({
       llmCalls: 4, repeatedLlmCalls: 2, inputTokens: 280, outputTokens: 81, billedTokens: 361,
       repeatedTokens: 121, providerErrors: 1, rateLimitedCalls: 1,
-      usageProvenance: ["reported"], resolvedModels: ["m-1"],
+      usageProvenance: ["reported"], resolvedModels: ["m-1"], unreportedCalls: 0, pacingWaitMs: 0,
     });
   });
 });

@@ -140,6 +140,35 @@ function mapMessagesToContents(messages: readonly LLMMessage[]): Content[] {
   return contents;
 }
 
+/**
+ * Normalizes a Gemini `usageMetadata` object (the `raw` kept on every usage record), so
+ * evaluation can re-derive the normalized counts from the provider payload alone.
+ *
+ * Gemini UsageMetadata semantics (checked 2026-11-18 against the Gemini API
+ * reference for GenerateContentResponse.UsageMetadata and the thinking guide):
+ * - promptTokenCount includes cached content; cachedContentTokenCount is the
+ *   cached part of the prompt (a subset).
+ * - toolUsePromptTokenCount, thoughtsTokenCount, and candidatesTokenCount are
+ *   reported separately: totalTokenCount = prompt + tool-use prompt + thoughts
+ *   + response candidates.
+ * - Thinking tokens are billed with the response ("output tokens and thinking
+ *   tokens"), so normalized outputTokens = candidates + thoughts.
+ */
+export function normalizeGeminiUsage(usageMeta: Record<string, unknown> | null | undefined): LLMResponse["usage"] {
+  const prompt = nullableCount(usageMeta?.promptTokenCount);
+  const candidates = nullableCount(usageMeta?.candidatesTokenCount);
+  const thoughts = nullableCount(usageMeta?.thoughtsTokenCount);
+  return {
+    provenance: usageMeta ? "reported" : "unknown",
+    inputTokens: prompt === null ? null : prompt + (nullableCount(usageMeta?.toolUsePromptTokenCount) ?? 0),
+    outputTokens: candidates === null && thoughts === null ? null : (candidates ?? 0) + (thoughts ?? 0),
+    cachedInputTokens: nullableCount(usageMeta?.cachedContentTokenCount),
+    reasoningTokens: thoughts,
+    totalTokens: nullableCount(usageMeta?.totalTokenCount),
+    raw: asJsonObject(usageMeta ?? {}, "Gemini usage metadata"),
+  };
+}
+
 export class GeminiProvider implements LLMProvider {
   readonly name = "gemini";
   readonly adapterVersion = "1.0.0";
@@ -291,28 +320,7 @@ export class GeminiProvider implements LLMProvider {
       finishReason = text.length > 0 ? "stop" : "unknown";
     }
 
-    const usageMeta = response.usageMetadata;
-    // Gemini UsageMetadata semantics (checked 2026-11-18 against the Gemini API
-    // reference for GenerateContentResponse.UsageMetadata and the thinking guide):
-    // - promptTokenCount includes cached content; cachedContentTokenCount is the
-    //   cached part of the prompt (a subset).
-    // - toolUsePromptTokenCount, thoughtsTokenCount, and candidatesTokenCount are
-    //   reported separately: totalTokenCount = prompt + tool-use prompt + thoughts
-    //   + response candidates.
-    // - Thinking tokens are billed with the response ("output tokens and thinking
-    //   tokens"), so normalized outputTokens = candidates + thoughts.
-    const prompt = nullableCount(usageMeta?.promptTokenCount);
-    const candidates = nullableCount(usageMeta?.candidatesTokenCount);
-    const thoughts = nullableCount(usageMeta?.thoughtsTokenCount);
-    const usage = {
-      provenance: usageMeta ? ("reported" as const) : ("unknown" as const),
-      inputTokens: prompt === null ? null : prompt + (nullableCount(usageMeta?.toolUsePromptTokenCount) ?? 0),
-      outputTokens: candidates === null && thoughts === null ? null : (candidates ?? 0) + (thoughts ?? 0),
-      cachedInputTokens: nullableCount(usageMeta?.cachedContentTokenCount),
-      reasoningTokens: thoughts,
-      totalTokens: nullableCount(usageMeta?.totalTokenCount),
-      raw: asJsonObject(usageMeta ?? {}, "Gemini usage metadata"),
-    };
+    const usage = normalizeGeminiUsage(response.usageMetadata as Record<string, unknown> | undefined);
 
     const responseId = response.responseId ?? null;
 

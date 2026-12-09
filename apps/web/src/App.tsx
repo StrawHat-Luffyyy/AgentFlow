@@ -10,6 +10,7 @@ import { AppShell } from "./shell/AppShell.js";
 const RunDetailPage = lazy(() => import("./pages/RunDetailPage.js").then((m) => ({ default: m.RunDetailPage })));
 const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage.js").then((m) => ({ default: m.ApprovalsPage })));
 const SettingsPage = lazy(() => import("./pages/SettingsPage.js").then((m) => ({ default: m.SettingsPage })));
+const ReportPrintPage = lazy(() => import("./pages/ReportPrintPage.js").then((m) => ({ default: m.ReportPrintPage })));
 const UsagePage = lazy(() => import("./pages/UsagePage.js").then((m) => ({ default: m.UsagePage })));
 const WorkflowsPage = lazy(() => import("./pages/WorkflowsPage.js").then((m) => ({ default: m.WorkflowsPage })));
 const WorkflowDetailPage = lazy(() => import("./pages/WorkflowsPage.js").then((m) => ({ default: m.WorkflowDetailPage })));
@@ -48,6 +49,8 @@ export function App() {
             <BrowserRouter>
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
+                {/* Print-only report: signed in, but outside the app shell (also what the API renders to PDF). */}
+                <Route path="/runs/:id/report" element={<RequireSession><Lazy><ReportPrintPage /></Lazy></RequireSession>} />
                 <Route element={<RequireSession><AppShell /></RequireSession>}>
                   <Route index element={<Navigate to="/runs" replace />} />
                   <Route path="/runs" element={<RunsPage />} />

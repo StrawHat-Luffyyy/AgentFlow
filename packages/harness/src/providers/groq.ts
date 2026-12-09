@@ -156,6 +156,28 @@ function parseToolCalls(raw: unknown): NormalizedToolCall[] {
   });
 }
 
+/**
+ * Normalizes a Groq (OpenAI-compatible) `usage` object, the `raw` kept on every usage
+ * record, so evaluation can re-derive the normalized counts from the provider payload alone.
+ */
+export function normalizeGroqUsage(usageRaw: Record<string, unknown> | null | undefined): LLMResponse["usage"] {
+  const promptDetails = usageRaw?.prompt_tokens_details;
+  const completionDetails = usageRaw?.completion_tokens_details;
+  return {
+    provenance: usageRaw ? "reported" : "unknown",
+    inputTokens: nullableCount(usageRaw?.prompt_tokens),
+    outputTokens: nullableCount(usageRaw?.completion_tokens),
+    cachedInputTokens: promptDetails && typeof promptDetails === "object"
+      ? nullableCount((promptDetails as Record<string, unknown>).cached_tokens)
+      : null,
+    reasoningTokens: completionDetails && typeof completionDetails === "object"
+      ? nullableCount((completionDetails as Record<string, unknown>).reasoning_tokens)
+      : null,
+    totalTokens: nullableCount(usageRaw?.total_tokens),
+    raw: usageRaw ? asJsonObject(usageRaw, "Groq usage") : ({} as JsonObject),
+  };
+}
+
 export class GroqProvider implements LLMProvider {
   readonly name = "groq";
   readonly adapterVersion = "1.0.0";
@@ -235,21 +257,7 @@ export class GroqProvider implements LLMProvider {
     const toolCalls = parseToolCalls(message.tool_calls);
 
     const usageRaw = payload.usage === undefined || payload.usage === null ? null : asObject(payload.usage, "Groq usage");
-    const promptDetails = usageRaw?.prompt_tokens_details;
-    const completionDetails = usageRaw?.completion_tokens_details;
-    const usage = {
-      provenance: usageRaw ? ("reported" as const) : ("unknown" as const),
-      inputTokens: nullableCount(usageRaw?.prompt_tokens),
-      outputTokens: nullableCount(usageRaw?.completion_tokens),
-      cachedInputTokens: promptDetails && typeof promptDetails === "object"
-        ? nullableCount((promptDetails as Record<string, unknown>).cached_tokens)
-        : null,
-      reasoningTokens: completionDetails && typeof completionDetails === "object"
-        ? nullableCount((completionDetails as Record<string, unknown>).reasoning_tokens)
-        : null,
-      totalTokens: nullableCount(usageRaw?.total_tokens),
-      raw: usageRaw ? asJsonObject(usageRaw, "Groq usage") : ({} as JsonObject),
-    };
+    const usage = normalizeGroqUsage(usageRaw);
 
     const xGroq = payload.x_groq && typeof payload.x_groq === "object" ? payload.x_groq as Record<string, unknown> : null;
     const requestId = typeof xGroq?.id === "string" ? xGroq.id : typeof payload.id === "string" ? payload.id : null;

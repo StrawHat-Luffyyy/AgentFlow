@@ -7,6 +7,7 @@ import { Queue } from "bullmq";
 import { createApp } from "./app.js";
 import { createOutboxDispatcher } from "./outbox.js";
 import { redisConnection } from "./redis.js";
+import { playwrightReportRenderer } from "./report-pdf.js";
 import { createRecoveryScheduler } from "./scheduler.js";
 
 const config = loadConfig();
@@ -30,7 +31,9 @@ const scheduler = createRecoveryScheduler(
   config.DISPATCH_RECOVERY_MS,
 );
 const modelPrices = modelPriceTableSchema.parse(config.AGENTFLOW_MODEL_PRICES ?? {});
-const app = createApp(database, queue, credentials, { modelPrices });
+// Report PDFs render the console's print route; outside production it defaults to the Vite dev server.
+const webUrl = config.AGENTFLOW_WEB_URL ?? (config.NODE_ENV === "production" ? undefined : "http://localhost:4173");
+const app = createApp(database, queue, credentials, { modelPrices, reportPdf: playwrightReportRenderer(webUrl) });
 const server = app.listen(config.API_PORT, () => {
   console.log(`AgentFlow API listening on port ${config.API_PORT}`);
 });

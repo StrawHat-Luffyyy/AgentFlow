@@ -249,13 +249,16 @@ The evidence comes from two different kinds of campaign, and they must not be co
 - **C2 (LangGraph-style baseline, in-repo):** A full-state checkpoint after each node; a restart resumes from the last checkpoint. The LLM call inside a node is not journaled separately.
 - **A1-nojournal (ablation):** A1 with LLM journal replay disabled through an evaluation-only worker option (each attempt gets fresh harness ordinals), and with the response cache off. It isolates what the journal contributes.
 - **A1-cache (ablation, R1 only):** A1 on a workflow version with `cacheScope: "version"`, so identical requests are answered across runs.
+- **N0 (naive agent script, token proof):** `naive-agent.ts`, the way agents are commonly written without a runtime: steps run top to bottom in memory, the provider is called directly, a failed step is retried whole (3 attempts), a crash restarts the script from step 1, and duplicate triggers are not detected. Its prompts are identical to A1's (`--context minimal`), so any extra tokens are re-executed work.
+- **N0-history (naive script, token proof):** N0 keeping one chat transcript for the whole run and resending it on every call: isolates context bloat.
+- **N1 (naive script + file checkpoint, token proof):** N0 plus a JSON checkpoint file after each completed step, resumed on restart (no per-call journal, no lock).
 
 ### Workloads
 
 - **cloud-comparison (default):** the nine-step reference workflow above. Every AGENT step makes exactly one LLM call, so C1 records responses at the same granularity as AgentFlow's journal and is **expected to tie A1** under crash faults. DBOS and C2 checkpoint per step/node, so they repeat a response that arrived but was not yet checkpointed (E2B).
 - **tool-research (`--workload tool-research`, scripted only):** four deterministic corpus steps, then one AGENT step, `investigate`, that reads four corpus sources through the PURE `read-source` tool, one per turn, and then answers: **five LLM calls in one step**. The `ScriptedToolResearchProvider` uses the same word-count estimate as the reference provider (provenance `estimated`), and the workflow sets `cacheScope: "off"` so every first-time call reaches the provider. Every system runs the same agent loop and sends identical prompts. Only scenarios E0, E1, E2 and E2B are defined; E2 and E2B crash after call `--crash-turn` (default 3) of the loop. This workload separates per-call journaling (A1, C1) from per-step checkpointing (C1-step, DBOS, C2) *within* a step.
 
-### Injected Fault Scenarios (E0–E8 + E2B, R1; real runner)
+### Injected Fault Scenarios (E0–E9 + E2B, D1, R1; real runner)
 - **E0:** No fault (baseline overhead, checkpoint latency).
 - **E1:** Crash before executing step 6 (`analyze-features`), after five committed steps.
 - **E2 (E2a, journal-write window):** Crash after the `analyze-features` provider response, before its local checkpoint commit. In AgentFlow the crash fires *before* the response reaches the LLM journal (hook `after-provider-response`), so the call is necessarily repeated. This is the unavoidable window between receiving a response and persisting it. The definition is unchanged from earlier campaigns, so their E2 results stay comparable.
@@ -267,7 +270,9 @@ The evidence comes from two different kinds of campaign, and they must not be co
 - **E7:** API and worker processes killed and restarted while an approval is pending.
 - **E8:** Provider HTTP 429 on the first two `analyze-pricing` calls (injected at the provider boundary, so every system sees the same rejections), followed by retries. Rejected calls are counted as calls but not as billed tokens. With a live provider, genuine 429s are counted the same way. Real runner only: the simulator would wrongly bill rejected calls.
 - **R1:** Repeated identical fault-free runs (requires `--context minimal`). It measures the version-scoped response cache (A1-cache vs A1) and is the only scenario where A1-cache is allowed, so cache savings never mix with fault results.
-- **E9 (crash mid-stream) is not implemented:** no provider adapter streams responses.
+- **E9 (retry after an accepted response):** a transient error fails `analyze-features` right after its response was accepted (hook `after-llm-journal-commit`, fired at the same logical point by AgentFlow, the shared baseline loop and the naive scripts). No crash. AgentFlow's retry replays the journalled response; systems without a per-call record call the provider again.
+- **D1 / D1-concurrent (duplicate trigger):** the same run is submitted twice, one after the other or at the same instant (AgentFlow: two `POST /runs` with one creation key; baselines: a second invocation of the same script). For AgentFlow, D1-concurrent also checks that exactly one run row exists for the key.
+- A crash in the middle of a streamed response is not a scenario: no provider adapter streams responses.
 
 On the tool-research workload, E1 crashes before `investigate` starts, E2 crashes after the provider returns call 3 (before AgentFlow journals it), and E2B crashes after call 3 is journalled. Token metrics count one logical call per step and turn, so the calls of one loop are never counted as repeats of each other.
 
@@ -676,6 +681,7 @@ The runtime variables are in `.env.example`. These are read by the tools around 
 | `AGENTFLOW_DEMO_TOKEN` | evaluation runner | a fixed, publicly known demo token (DEMO) |
 | `AGENTFLOW_WEB_PORT`, `AGENTFLOW_API_PROXY_TARGET` | console dev server | `4173`, `http://127.0.0.1:3000` |
 | `VITE_API_BASE_URL` | console (browser) | `/api` |
+| `AGENTFLOW_WEB_URL` | API: report PDFs (`GET /runs/:id/report.pdf` renders the console's `/runs/:id/report` page in headless Chromium) | `http://localhost:4173` outside production; unset in production, so the console falls back to the browser's print dialog |
 | `SITE_BASE` | public site build | `/` |
 | `AGENTFLOW_URL`, `AGENTFLOW_TOKEN`, `AGENTFLOW_PROFILE`, `AGENTFLOW_CONFIG` | CLI | stored profile; `http://localhost:3000` |
 
@@ -722,6 +728,28 @@ pnpm eval:token-report evaluation-results/scratch-token-matrix
 ```
 
 Every campaign writes `token-report.md`: per system and scenario, it gives billed tokens per successful run, repeated tokens per run (95% bootstrap CI), repeated calls, duplicates, committed re-executions, recovery p50/p95, and journal/cache savings kept separate. It also writes a generated headline sentence per scenario that states ties and losses plainly. Scripted campaigns are labelled as estimated token counts, never as billed usage.
+
+### Token proof: AgentFlow vs naive agent scripts
+
+`pnpm eval:token-proof` tests one claim with provider-reported usage only: **AgentFlow does not make an individual LLM call cheaper; it eliminates tokens spent re-executing work that already completed** (crash restarts, retries after a call already succeeded, duplicate triggers) and context bloat.
+
+```powershell
+# 1. Project tokens, wall-clock at the TPM limit and N0-history's largest request (fails if it cannot fit)
+pnpm eval:token-proof --dry-run
+# 2. Free rehearsal on the scripted provider: every output is stamped NOT PROOF
+pnpm eval:token-proof --smoke --provider scripted
+# 3. The live proof (Groq by default; --provider gemini works too) under a hard ceiling
+pnpm eval:token-proof --max-campaign-tokens 900000
+# 4. Re-derive every figure offline from the evidence, without spending tokens
+pnpm eval:token-proof:verify evaluation-results/scratch-token-proof-<date>-<id>
+```
+
+- **Matrix:** E0 (negative control) for A1, N0, N0-history, N1, DBOS, C1 and C2; E1, E2B, E9, D1 and D1-concurrent for A1, N0, N1, DBOS, C1 and C2. Trials: `--trials` (default 3), `--trials-e0` and `--trials-e9` (default 5); `--systems`/`--scenarios` take a subset.
+- **Real usage only:** every `provider-result` keeps the provider's raw usage payload and request id. A trial with any call lacking provider-reported usage is `INVALID_USAGE`: it is listed in the report and rerun until each cell has n valid trials. Genuine failures are outcomes and are never rerun.
+- **Pacing:** a campaign-wide tokens-per-minute pacer (`--tpm-limit`, default 7,000 for Groq) reserves each call's tokens under a PostgreSQL advisory lock, so concurrent processes can never jointly exceed it. Pacing waits are excluded from latency.
+- **Outcome equivalence:** one validator (schema, citations, non-empty analyses, untruncated calls) is applied to every system's published report; savings are not compared for cells that fail it.
+- **Report (`token-proof.md`/`.json`):** E0 first as the negative control, with A1-vs-N0 per-call parity (identical input tokens; output difference with a bootstrap interval, the only interval in the report); context bloat (N0-history minus N0 input on the same call); waste per failure as deterministic counts with min/max, A1 against each baseline with ties stated; expected savings per run = P(failure) × work completed before that failure, with P(failure) shown as an input, never as a measurement. Rate limits (429) are reported as not a token-waste category, since they are unbilled.
+- **Reproducibility:** the manifest pins SHA-256 hashes of `evidence.jsonl` and `results.jsonl`, the naive script's hash and the source revision. `eval:token-proof:verify` checks the hashes, re-derives every usage figure from the provider's raw payload, and recomputes the report exactly.
 
 ---
 

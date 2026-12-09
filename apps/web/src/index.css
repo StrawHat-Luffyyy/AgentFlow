@@ -1,2 +1,80 @@
 @import "@agentflow/ui/theme.css";
+@plugin "@tailwindcss/typography";
 @source "./";
+
+/* Report markdown: typography plugin mapped onto the theme tokens, so light/dark follow them. */
+.report-prose {
+  --tw-prose-body: var(--foreground);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-lead: var(--subtle-foreground);
+  --tw-prose-links: var(--foreground);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-counters: var(--muted-foreground);
+  --tw-prose-bullets: var(--border-strong);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quotes: var(--subtle-foreground);
+  --tw-prose-quote-borders: var(--border);
+  --tw-prose-captions: var(--muted-foreground);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-pre-code: var(--foreground);
+  --tw-prose-pre-bg: var(--muted);
+  --tw-prose-th-borders: var(--border-strong);
+  --tw-prose-td-borders: var(--border);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.report-prose :where(h1, h2, h3, h4) { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.01em; }
+.report-prose :where(h1) { font-size: 1.6rem; margin-top: 0; }
+.report-prose :where(h2) { font-size: 1.25rem; margin-top: 2em; }
+.report-prose :where(h3) { font-size: 1.05rem; }
+.report-prose :where(:not(pre) > code) {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  font-weight: 400;
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+  padding: 0.1em 0.3em;
+  overflow-wrap: anywhere;
+}
+.report-prose :where(:not(pre) > code)::before,
+.report-prose :where(:not(pre) > code)::after { content: none; }
+.report-prose :where(th) { font-weight: 500; }
+.report-prose :where(td, th) { overflow-wrap: anywhere; }
+
+/* Quiet, mostly monochrome syntax colours shared by report code blocks and JSON views. */
+.hljs-attr, .hljs-attribute, .hljs-property, .tok-key { color: var(--foreground); font-weight: 500; }
+.hljs-string, .tok-string { color: #2f6b4f; }
+.hljs-number, .hljs-literal, .tok-number, .tok-literal { color: #7a4fa0; }
+.hljs-keyword, .hljs-built_in, .hljs-type { color: var(--foreground); font-weight: 600; }
+.hljs-comment, .hljs-meta { color: var(--muted-foreground); font-style: italic; }
+.hljs-punctuation, .tok-punct { color: var(--muted-foreground); }
+:where([data-theme=dark]) .hljs-string, :where([data-theme=dark]) .tok-string { color: #8fcfae; }
+:where([data-theme=dark]) .hljs-number, :where([data-theme=dark]) .hljs-literal,
+:where([data-theme=dark]) .tok-number, :where([data-theme=dark]) .tok-literal { color: #c9a8ea; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .hljs-string, :root:not([data-theme]) .tok-string { color: #8fcfae; }
+  :root:not([data-theme]) .hljs-number, :root:not([data-theme]) .tok-number,
+  :root:not([data-theme]) .hljs-literal, :root:not([data-theme]) .tok-literal { color: #c9a8ea; }
+}
+
+/* Print route (/runs/:id/report): black on white, no chrome, no awkward breaks. */
+.report-print {
+  --background: #ffffff; --foreground: #000000; --card: #ffffff; --muted: #f6f6f6;
+  --muted-foreground: #444444; --subtle-foreground: #222222; --border: #d8d8d8; --border-strong: #bbbbbb;
+  background: #fff;
+  color: #000;
+}
+@media print {
+  @page { size: A4; margin: 20mm; }
+  html, body { background: #fff !important; }
+  body * { visibility: hidden; }
+  .report-print, .report-print * { visibility: visible; }
+  .report-print { position: absolute; inset: 0 auto auto 0; width: 100%; }
+  .report-print .print\:hidden { display: none !important; }
+  .report-print .report-code, .report-print .report-table, .report-print .report-callout, .report-print tr { break-inside: avoid; }
+  .report-print :where(h1, h2, h3, h4) { break-after: avoid; break-inside: avoid; }
+  .report-print pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+  .report-print .report-table { overflow: visible; }
+  .hljs-string, .hljs-number, .hljs-literal { color: #000 !important; }
+}
