@@ -98,7 +98,7 @@ Rules for using it:
 - Measured and simulated results are always labelled separately and never conflated.
 - Five trials per condition bound failure rates only loosely (Wilson 95% upper bound ≈ 43% for 0/5).
 - Token counts from the scripted provider are estimates.
-- There are no customers, testimonials, pricing, licence statements or deployment claims. None may be invented.
+- There are no customers, testimonials, pricing or deployment claims. None may be invented. The licence is Apache-2.0.
 
 ## Product Principles
 

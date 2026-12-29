@@ -29,4 +29,4 @@ Do not open a public issue. Follow [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-The project has no licence yet. Ask in an issue before contributing code, so the terms are clear first.
+AgentFlow is licensed under the [Apache License 2.0](LICENSE). As section 5 of the licence says, a contribution you submit is under the same terms unless you state otherwise. If you add files from another project, record them in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
