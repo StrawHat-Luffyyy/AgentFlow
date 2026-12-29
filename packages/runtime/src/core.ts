@@ -18,14 +18,6 @@ export interface ExecutionFaultHooks {
   hit(boundary: ExecutionFaultBoundary, operation: ClaimedOperation, detail?: { turn?: number }): void | Promise<void>;
 }
 
-/**
- * A pause takes effect when the running step finishes, so work a worker has already claimed keeps
- * going under PAUSE_REQUESTED. Cancellation is different: its results are always discarded.
- */
-export function allowsClaimedWork(control: string): boolean {
-  return control === "RUN" || control === "PAUSE_REQUESTED";
-}
-
 export function hash(value: unknown): string {
   return createHash("sha256").update(canonicalJson(value)).digest("hex");
 }

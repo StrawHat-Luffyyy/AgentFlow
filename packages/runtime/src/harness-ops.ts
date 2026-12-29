@@ -3,7 +3,6 @@ import { type Database, type Transaction, withTransaction } from "@agentflow/db"
 import { setExecutionSpanAttributes, tracer } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
 import {
-  allowsClaimedWork,
   assertRunOwned,
   hash,
   nextEventSequence,
@@ -11,6 +10,7 @@ import {
   type TenantScope,
 } from "./core.js";
 import { ConflictError } from "./errors.js";
+import { assertFence, claimedWork, fenceColumnsSql, lockClaim, type FenceRow } from "./fence.js";
 
 export interface BeginHarnessLlmInput {
   ordinal: number;
@@ -129,35 +129,7 @@ async function beginHarnessLlmOperationInTransaction(
     throw new ConflictError("Harness operation exceeds its bounded turn policy");
   }
   return withTransaction(database, async (transaction) => {
-    const fence = await transaction.query<{
-      lifecycle: string;
-      control: string;
-      deadline_valid: boolean;
-      step_status: string;
-      lease_owner: string | null;
-      lease_epoch: number;
-      lease_valid: boolean;
-      attempt_status: string;
-    }>(
-      `SELECT wr.lifecycle, wr.control, (wr.deadline_at > now()) AS deadline_valid,
-         ws.status AS step_status, ws.lease_owner, ws.lease_epoch,
-         (ws.lease_expires_at > now()) AS lease_valid, sa.status AS attempt_status
-       FROM workflow_runs wr
-       JOIN workflow_steps ws ON ws.run_id = wr.id
-       JOIN step_attempts sa ON sa.step_id = ws.id
-       WHERE wr.id = $1 AND ws.id = $2 AND sa.id = $3
-       FOR UPDATE OF wr, ws, sa`,
-      [operation.runId, operation.operationId, operation.attemptId],
-    );
-    const fenced = fence.rows[0];
-    if (
-      !fenced || fenced.lifecycle !== "OPEN" || !allowsClaimedWork(fenced.control) ||
-      !fenced.deadline_valid || fenced.step_status !== "RUNNING" ||
-      fenced.lease_owner !== operation.workerId || fenced.lease_epoch !== operation.leaseEpoch ||
-      !fenced.lease_valid || fenced.attempt_status !== "RUNNING"
-    ) {
-      throw new ConflictError("Harness operation rejected by lease fencing");
-    }
+    await lockClaim(transaction, operation, claimedWork, "Harness operation");
 
     const hashVersion: 1 | 2 = input.journalKey === undefined ? 1 : 2;
     const requestHash = harnessLlmRequestHash(input, hashVersion)!;
@@ -515,26 +487,16 @@ export async function completeHarnessLlmOperation(
   input: CompleteHarnessLlmInput,
 ) {
   return withTransaction(database, async (transaction) => {
-    const locked = await transaction.query<{
+    const locked = await transaction.query<FenceRow & {
       harness_operation_id: string;
       provider: string;
       requested_model: string;
       call_status: string;
       operation_status: string;
-      lifecycle: string;
-      control: string;
-      deadline_valid: boolean;
-      step_status: string;
-      lease_owner: string | null;
-      lease_epoch: number;
-      lease_valid: boolean;
-      attempt_status: string;
     }>(
       `SELECT pc.harness_operation_id, pc.provider, pc.requested_model,
          pc.status AS call_status, ho.status AS operation_status,
-         wr.lifecycle, wr.control, (wr.deadline_at > now()) AS deadline_valid,
-         ws.status AS step_status, ws.lease_owner, ws.lease_epoch,
-         (ws.lease_expires_at > now()) AS lease_valid, sa.status AS attempt_status
+         ${fenceColumnsSql}, sa.status AS attempt_status
        FROM provider_calls pc
        JOIN harness_operations ho ON ho.id = pc.harness_operation_id
        JOIN workflow_steps ws ON ws.id = pc.step_id
@@ -545,14 +507,9 @@ export async function completeHarnessLlmOperation(
       [providerCallId, operation.attemptId, operation.operationId],
     );
     const row = locked.rows[0];
-    if (
-      !row || row.call_status !== "IN_FLIGHT" || row.operation_status !== "RUNNING" ||
-      row.lifecycle !== "OPEN" || !allowsClaimedWork(row.control) || !row.deadline_valid ||
-      row.step_status !== "RUNNING" || row.lease_owner !== operation.workerId ||
-      row.lease_epoch !== operation.leaseEpoch || !row.lease_valid ||
-      row.attempt_status !== "RUNNING"
-    ) {
-      throw new ConflictError("Provider response rejected by lease fencing");
+    assertFence(row, operation, claimedWork, "Provider response");
+    if (row.call_status !== "IN_FLIGHT" || row.operation_status !== "RUNNING") {
+      throw new ConflictError("Provider response rejected: the call is already settled");
     }
     await transaction.query(
       `UPDATE provider_calls SET status = 'SUCCEEDED', provider_request_id = $1,
@@ -718,34 +675,7 @@ export async function beginHarnessToolOperation(
     throw new ConflictError("Invalid bounded harness tool operation identity");
   }
   return withTransaction(database, async (transaction) => {
-    const fence = await transaction.query<{
-      lifecycle: string;
-      control: string;
-      deadline_valid: boolean;
-      step_status: string;
-      lease_owner: string | null;
-      lease_epoch: number;
-      lease_valid: boolean;
-      attempt_status: string;
-    }>(
-      `SELECT wr.lifecycle, wr.control, (wr.deadline_at > now()) AS deadline_valid,
-         ws.status AS step_status, ws.lease_owner, ws.lease_epoch,
-         (ws.lease_expires_at > now()) AS lease_valid, sa.status AS attempt_status
-       FROM workflow_runs wr
-       JOIN workflow_steps ws ON ws.run_id = wr.id
-       JOIN step_attempts sa ON sa.step_id = ws.id
-       WHERE wr.id = $1 AND ws.id = $2 AND sa.id = $3
-       FOR UPDATE OF wr, ws, sa`,
-      [operation.runId, operation.operationId, operation.attemptId],
-    );
-    const row = fence.rows[0];
-    if (
-      !row || row.lifecycle !== "OPEN" || !allowsClaimedWork(row.control) || !row.deadline_valid ||
-      row.step_status !== "RUNNING" || row.lease_owner !== operation.workerId ||
-      row.lease_epoch !== operation.leaseEpoch || !row.lease_valid || row.attempt_status !== "RUNNING"
-    ) {
-      throw new ConflictError("Harness tool operation rejected by lease fencing");
-    }
+    await lockClaim(transaction, operation, claimedWork, "Harness tool operation");
     const requestHash = hash(input.request);
     const proposedId = randomUUID();
     await transaction.query(
@@ -794,21 +724,13 @@ export async function completeHarnessToolOperation(
   output: Record<string, unknown>,
 ) {
   return withTransaction(database, async (transaction) => {
+    await lockClaim(transaction, operation, claimedWork, "Harness tool result");
     const updated = await transaction.query(
-      `UPDATE harness_operations ho SET status = 'SUCCEEDED', output_json = $1::jsonb,
-         completed_at = now()
-       FROM workflow_steps ws, workflow_runs wr, step_attempts sa
-       WHERE ho.id = $2 AND ho.step_id = $3 AND ho.kind = 'TOOL' AND ho.status = 'RUNNING'
-         AND ws.id = ho.step_id AND wr.id = ws.run_id AND sa.id = $4 AND sa.step_id = ws.id
-         AND wr.lifecycle = 'OPEN' AND wr.control IN ('RUN', 'PAUSE_REQUESTED') AND wr.deadline_at > now()
-         AND ws.status = 'RUNNING' AND ws.lease_owner = $5 AND ws.lease_epoch = $6
-         AND ws.lease_expires_at > now() AND sa.status = 'RUNNING'`,
-      [
-        JSON.stringify(output), harnessOperationId, operation.operationId, operation.attemptId,
-        operation.workerId, operation.leaseEpoch,
-      ],
+      `UPDATE harness_operations SET status = 'SUCCEEDED', output_json = $1::jsonb, completed_at = now()
+       WHERE id = $2 AND step_id = $3 AND kind = 'TOOL' AND status = 'RUNNING'`,
+      [JSON.stringify(output), harnessOperationId, operation.operationId],
     );
-    if (updated.rowCount !== 1) throw new ConflictError("Harness tool result rejected by lease fencing");
+    if (updated.rowCount !== 1) throw new ConflictError("Harness tool operation is already settled");
     return { harnessOperationId };
   });
 }

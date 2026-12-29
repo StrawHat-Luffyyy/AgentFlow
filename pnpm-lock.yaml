@@ -351,6 +351,9 @@ importers:
       '@agentflow/harness':
         specifier: workspace:*
         version: link:../harness
+      '@agentflow/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       '@agentflow/shared':
         specifier: workspace:*
         version: link:../shared

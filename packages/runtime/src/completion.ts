@@ -7,8 +7,9 @@ import {
   workflowDefinitionSchema,
 } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
-import { allowsClaimedWork, type ExecutionFaultHooks, materializeStep, nextEventSequence } from "./core.js";
+import { type ExecutionFaultHooks, materializeStep, nextEventSequence } from "./core.js";
 import { ConflictError, NotFoundError } from "./errors.js";
+import { assertFence, claimedWork, fenceColumnsSql, type FenceRow } from "./fence.js";
 import { cancelLockedOperation } from "./failure.js";
 
 export function executeDeterministicOperation(
@@ -46,29 +47,20 @@ export async function completeOperation(
       });
       await faultHooks?.hit("completion-start", operation);
       const completion = await withTransaction(database, async (transaction) => {
-        const locked = await transaction.query<{
-          lifecycle: string;
-          control: string;
-          deadline_valid: boolean;
+        const locked = await transaction.query<FenceRow & {
           state_revision: number;
           current_checkpoint_id: string;
           workflow_version_id: string;
           definition_json: WorkflowDefinition;
-          status: string;
-          lease_owner: string | null;
-          lease_epoch: number;
-          lease_valid: boolean;
           position: number;
           max_attempts: number;
           retry_initial_ms: number;
           retry_multiplier: number;
           retry_cap_ms: number;
         }>(
-          `SELECT wr.lifecycle, wr.control, (wr.deadline_at > now()) AS deadline_valid,
+          `SELECT ${fenceColumnsSql},
              wr.state_revision, wr.current_checkpoint_id,
-             wr.workflow_version_id, wv.definition_json, ws.status,
-             ws.lease_owner, ws.lease_epoch,
-             (ws.lease_expires_at > now()) AS lease_valid, ws.position,
+             wr.workflow_version_id, wv.definition_json, ws.position,
              ws.max_attempts, ws.retry_initial_ms, ws.retry_multiplier, ws.retry_cap_ms
            FROM workflow_runs wr
            JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
@@ -82,17 +74,7 @@ export async function completeOperation(
         if (row.control === "CANCEL_REQUESTED" && row.lifecycle === "OPEN") {
           return cancelLockedOperation(transaction, operation);
         }
-        if (
-          row.lifecycle !== "OPEN" ||
-          !allowsClaimedWork(row.control) ||
-          !row.deadline_valid ||
-          row.status !== "RUNNING" ||
-          row.lease_owner !== operation.workerId ||
-          row.lease_epoch !== operation.leaseEpoch ||
-          !row.lease_valid
-        ) {
-          throw new ConflictError("Operation completion rejected by lease fencing");
-        }
+        assertFence(row, operation, claimedWork, "Operation completion");
 
         const attemptUpdate = await transaction.query(
           `UPDATE step_attempts SET status = 'SUCCEEDED', finished_at = now()

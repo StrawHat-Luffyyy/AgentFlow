@@ -4,11 +4,11 @@ import type { ClaimedOperation } from "./claims.js";
 import { nextEventSequence } from "./core.js";
 import {
   AttemptTimeoutError,
-  ConflictError,
   NotFoundError,
   PermanentOperationError,
   RetryableOperationError,
 } from "./errors.js";
+import { assertFence, claimedSettlement, fenceColumnsSql, type FenceRow } from "./fence.js";
 
 export type OperationErrorClass = "TRANSIENT" | "PERMANENT" | "TIMEOUT";
 
@@ -90,22 +90,14 @@ export function classifyOperationError(error: unknown): OperationFailure {
   };
 }
 
-interface LockedFailureState {
-  lifecycle: string;
-  control: string;
-  deadline_valid: boolean;
-  status: string;
-  lease_owner: string | null;
-  lease_epoch: number;
-  lease_valid: boolean;
+interface RetryPolicyState {
   attempt_count: number;
-  max_attempts: number;
   retry_initial_ms: number;
   retry_multiplier: number;
   retry_cap_ms: number;
 }
 
-export function retryDelayMs(row: LockedFailureState, retryAfterMs?: number): number {
+export function retryDelayMs(row: RetryPolicyState, retryAfterMs?: number): number {
   const exponentialCap = Math.min(
     row.retry_cap_ms,
     row.retry_initial_ms * row.retry_multiplier ** Math.max(0, row.attempt_count - 1),
@@ -177,10 +169,8 @@ export async function settleOperationFailure(
   | { retryScheduled: false; cancelled: true }
 > {
   return withTransaction(database, async (transaction) => {
-    const locked = await transaction.query<LockedFailureState>(
-      `SELECT wr.lifecycle, wr.control, (wr.deadline_at > now()) AS deadline_valid,
-         ws.status, ws.lease_owner, ws.lease_epoch,
-         (ws.lease_expires_at > now()) AS lease_valid,
+    const locked = await transaction.query<FenceRow & RetryPolicyState & { max_attempts: number }>(
+      `SELECT ${fenceColumnsSql},
          ws.attempt_count, ws.max_attempts, ws.retry_initial_ms,
          ws.retry_multiplier, ws.retry_cap_ms
        FROM workflow_runs wr
@@ -191,15 +181,7 @@ export async function settleOperationFailure(
     );
     const row = locked.rows[0];
     if (!row) throw new NotFoundError("Operation not found");
-    if (
-      row.lifecycle !== "OPEN" ||
-      row.status !== "RUNNING" ||
-      row.lease_owner !== operation.workerId ||
-      row.lease_epoch !== operation.leaseEpoch ||
-      !row.lease_valid
-    ) {
-      throw new ConflictError("Operation failure rejected by lease fencing");
-    }
+    assertFence(row, operation, claimedSettlement, "Operation failure");
     if (row.control === "CANCEL_REQUESTED") {
       const cancelled = await cancelLockedOperation(transaction, operation);
       return { retryScheduled: false, ...cancelled };

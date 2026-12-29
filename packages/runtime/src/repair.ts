@@ -259,20 +259,7 @@ export async function repairScheduling(
       const canRetry = row.attempt_count < row.max_attempts;
       let delayMs: number | null = null;
       if (canRetry) {
-        delayMs = retryDelayMs({
-          lifecycle: "OPEN",
-          control: row.control,
-          deadline_valid: true,
-          status: "RUNNING",
-          lease_owner: null,
-          lease_epoch: row.lease_epoch,
-          lease_valid: false,
-          attempt_count: row.attempt_count,
-          max_attempts: row.max_attempts,
-          retry_initial_ms: row.retry_initial_ms,
-          retry_multiplier: row.retry_multiplier,
-          retry_cap_ms: row.retry_cap_ms,
-        });
+        delayMs = retryDelayMs(row);
         await transaction.query(
           `UPDATE workflow_steps
            SET status = 'RETRY_WAIT', lease_owner = NULL, lease_expires_at = NULL,

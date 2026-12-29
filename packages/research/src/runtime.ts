@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Database } from "@agentflow/db";
 import { withTransaction } from "@agentflow/db";
+import { claimedWork, lockClaim } from "@agentflow/runtime";
 import { canonicalJson } from "@agentflow/shared";
 import {
   cloudComparisonCorpusHash,
@@ -72,34 +73,7 @@ async function persistSourceEvidence(
   sources: readonly FixedSourceDocument[],
 ): Promise<void> {
   await withTransaction(database, async (transaction) => {
-    const fence = await transaction.query<{
-      lifecycle: string;
-      control: string;
-      step_status: string;
-      lease_owner: string | null;
-      lease_epoch: number;
-      lease_valid: boolean;
-      attempt_status: string;
-    }>(
-      `SELECT wr.lifecycle, wr.control, ws.status AS step_status, ws.lease_owner,
-         ws.lease_epoch, (ws.lease_expires_at > now()) AS lease_valid,
-         sa.status AS attempt_status
-       FROM workflow_runs wr
-       JOIN workflow_steps ws ON ws.run_id = wr.id
-       JOIN step_attempts sa ON sa.step_id = ws.id
-       WHERE wr.id = $1 AND ws.id = $2 AND sa.id = $3
-       FOR UPDATE OF wr, ws, sa`,
-      [operation.runId, operation.operationId, operation.attemptId],
-    );
-    const row = fence.rows[0];
-    if (
-      !row || row.lifecycle !== "OPEN" || row.control !== "RUN" ||
-      row.step_status !== "RUNNING" || row.lease_owner !== operation.workerId ||
-      row.lease_epoch !== operation.leaseEpoch || !row.lease_valid ||
-      row.attempt_status !== "RUNNING"
-    ) {
-      throw new Error("Source evidence persistence rejected by lease fencing");
-    }
+    await lockClaim(transaction, operation, claimedWork, "Source evidence");
     for (const source of sources) {
       await transaction.query(
         `INSERT INTO research_sources

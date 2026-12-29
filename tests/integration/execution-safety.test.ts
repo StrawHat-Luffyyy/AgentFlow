@@ -112,6 +112,15 @@ describe("pausing work in flight", () => {
     expect(calls).toBe(1);
   });
 
+  it("keeps the evidence of a reference source step that was claimed before the pause", async () => {
+    const runId = await start([{ key: "search-aws", handler: "select-aws-sources" }, { key: "finalize", handler: "finalize" }]);
+    await work(runId, async () => response(), {
+      async hit(boundary) { if (boundary === "before-operation") await call("POST", `/runs/${runId}/pause`); },
+    });
+    expect((await call("GET", `/runs/${runId}`)).body).toMatchObject({ lifecycle: "OPEN", control: "PAUSED", failure: null });
+    expect((await call("GET", `/runs/${runId}/sources`)).body.sources.length).toBeGreaterThan(0);
+  });
+
   it("completes an external write that was claimed before the pause", async () => {
     const runId = await start([publishStep]);
     await work(runId, async () => response(), {

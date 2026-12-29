@@ -3,7 +3,6 @@ import { type Database, withTransaction } from "@agentflow/db";
 import { type ReconciliationDecision, type WorkflowDefinition, workflowDefinitionSchema } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
 import {
-  allowsClaimedWork,
   assertRunOwned,
   type ExecutionFaultHooks,
   hash,
@@ -19,6 +18,7 @@ import {
   RetryableOperationError,
   UnknownEffectError,
 } from "./errors.js";
+import { assertFence, claimedSettlement, claimedWork, fenceColumnsSql, lockClaim, type FenceRow } from "./fence.js";
 import { cancelLockedOperation } from "./failure.js";
 import { loadRun } from "./runs.js";
 
@@ -232,35 +232,7 @@ export async function prepareToolExecution(
 ): Promise<PreparedToolExecution> {
   if (operation.kind !== "TOOL") throw new ConflictError("Operation is not a tool step");
   return withTransaction(database, async (transaction) => {
-    const locked = await transaction.query<{
-      lifecycle: string;
-      control: string;
-      deadline_valid: boolean;
-      status: string;
-      lease_owner: string | null;
-      lease_epoch: number;
-      lease_valid: boolean;
-      attempt_status: string;
-    }>(
-      `SELECT wr.lifecycle, wr.control, (wr.deadline_at > now()) AS deadline_valid,
-         ws.status, ws.lease_owner, ws.lease_epoch,
-         (ws.lease_expires_at > now()) AS lease_valid, sa.status AS attempt_status
-       FROM workflow_runs wr
-       JOIN workflow_steps ws ON ws.run_id = wr.id
-       JOIN step_attempts sa ON sa.step_id = ws.id
-       WHERE wr.id = $1 AND ws.id = $2 AND sa.id = $3
-       FOR UPDATE OF wr, ws, sa`,
-      [operation.runId, operation.operationId, operation.attemptId],
-    );
-    const row = locked.rows[0];
-    if (
-      !row || row.lifecycle !== "OPEN" || !allowsClaimedWork(row.control) || !row.deadline_valid ||
-      row.status !== "RUNNING" || row.lease_owner !== operation.workerId ||
-      row.lease_epoch !== operation.leaseEpoch || !row.lease_valid ||
-      row.attempt_status !== "RUNNING"
-    ) {
-      throw new ConflictError("Tool invocation rejected by lease fencing");
-    }
+    await lockClaim(transaction, operation, claimedWork, "Tool invocation");
 
     const requestHash = hash(operation.input);
     const key = `agentflow:${operation.runId}:${operation.operationId}:0`;
@@ -493,30 +465,14 @@ export async function settleUnknownToolOutcome(
   error: UnknownEffectError,
 ) {
   return withTransaction(database, async (transaction) => {
-    const locked = await transaction.query<{
-      lifecycle: string;
-      control: string;
-      deadline_valid: boolean;
-      status: string;
-      lease_owner: string | null;
-      lease_epoch: number;
-      lease_valid: boolean;
-    }>(
-      `SELECT wr.lifecycle, wr.control, (wr.deadline_at > now()) AS deadline_valid,
-         ws.status, ws.lease_owner, ws.lease_epoch,
-         (ws.lease_expires_at > now()) AS lease_valid
+    const locked = await transaction.query<FenceRow>(
+      `SELECT ${fenceColumnsSql}
        FROM workflow_runs wr JOIN workflow_steps ws ON ws.run_id = wr.id
        WHERE wr.id = $1 AND ws.id = $2 FOR UPDATE OF wr, ws`,
       [operation.runId, operation.operationId],
     );
     const row = locked.rows[0];
-    if (
-      !row || row.lifecycle !== "OPEN" || row.status !== "RUNNING" ||
-      row.lease_owner !== operation.workerId || row.lease_epoch !== operation.leaseEpoch ||
-      !row.lease_valid
-    ) {
-      throw new ConflictError("Unknown tool outcome rejected by lease fencing");
-    }
+    assertFence(row, operation, claimedSettlement, "Unknown tool outcome");
     if (row.control === "CANCEL_REQUESTED") {
       return cancelLockedOperation(transaction, operation);
     }

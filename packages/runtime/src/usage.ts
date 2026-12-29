@@ -1,9 +1,10 @@
-import { type Database, withTransaction } from "@agentflow/db";
+import { type Database, one, withTransaction } from "@agentflow/db";
 import { type ModelPrice, usageCostUsd } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
 import { assertRunOwned, type Queryable, type TenantScope } from "./core.js";
-import { ConflictError, NotFoundError } from "./errors.js";
+import { NotFoundError } from "./errors.js";
 import { terminateRun } from "./failure.js";
+import { claimedSettlement, lockClaim } from "./fence.js";
 import type { HarnessCacheLookup } from "./harness-ops.js";
 
 export interface RunBudgetCheck {
@@ -101,34 +102,10 @@ export async function enforceRunBudget(
   const budget = operation.budget;
   if (!budget || (budget.maxTokens === null && budget.maxCostUsd === null)) return null;
   return withTransaction(database, async (transaction) => {
-    const fence = await transaction.query<{
-      lifecycle: string;
-      step_status: string;
-      lease_owner: string | null;
-      lease_epoch: number;
-      lease_valid: boolean;
-      attempt_status: string;
-      price_table_json: Record<string, ModelPrice> | null;
-    }>(
-      `SELECT wr.lifecycle, ws.status AS step_status, ws.lease_owner, ws.lease_epoch,
-         (ws.lease_expires_at > now()) AS lease_valid, sa.status AS attempt_status,
-         wr.price_table_json
-       FROM workflow_runs wr
-       JOIN workflow_steps ws ON ws.run_id = wr.id
-       JOIN step_attempts sa ON sa.step_id = ws.id
-       WHERE wr.id = $1 AND ws.id = $2 AND sa.id = $3
-       FOR UPDATE OF wr, ws, sa`,
-      [operation.runId, operation.operationId, operation.attemptId],
-    );
-    const row = fence.rows[0];
-    if (
-      !row || row.lifecycle !== "OPEN" || row.step_status !== "RUNNING" ||
-      row.lease_owner !== operation.workerId || row.lease_epoch !== operation.leaseEpoch ||
-      !row.lease_valid || row.attempt_status !== "RUNNING"
-    ) {
-      throw new ConflictError("Budget enforcement rejected by lease fencing");
-    }
-    const check = evaluateRunBudget(phase, budget, await loadBudgetUsage(transaction, operation.runId), row.price_table_json);
+    await lockClaim(transaction, operation, claimedSettlement, "Budget enforcement");
+    const run = await one<{ price_table_json: Record<string, ModelPrice> | null }>(
+      transaction, "SELECT price_table_json FROM workflow_runs WHERE id = $1", [operation.runId]);
+    const check = evaluateRunBudget(phase, budget, await loadBudgetUsage(transaction, operation.runId), run.price_table_json);
     if (check.exceeded && unsentProviderCallId) {
       // The request was never sent, so nothing was billed: no usage record is written.
       await transaction.query(

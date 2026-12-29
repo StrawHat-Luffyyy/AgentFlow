@@ -102,3 +102,4 @@ export {
   completeHarnessToolOperation,
   getRunHarnessOperations,
 } from "./harness-ops.js";
+export { claimedWork, lockClaim, type ClaimIdentity } from "./fence.js";
