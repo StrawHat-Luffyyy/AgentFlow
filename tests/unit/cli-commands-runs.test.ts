@@ -57,8 +57,9 @@ function pagedRuns(total: number, extraIds: string[] = []) {
   const ids = [...Array.from({ length: total - extraIds.length }, (_, i) => runId(i + 1)), ...extraIds];
   return (request: RecordedRequest): FakeResponse => {
     const limit = Number(request.query.limit);
-    const offset = Number(request.query.offset);
-    return { status: 200, body: { runs: ids.slice(offset, offset + limit).map((id) => summary(id)), total, limit, offset } };
+    const start = request.query.cursor === undefined ? 0 : Number(request.query.cursor);
+    const nextCursor = start + limit < ids.length ? String(start + limit) : null;
+    return { status: 200, body: { runs: ids.slice(start, start + limit).map((id) => summary(id)), total, limit, offset: 0, nextCursor } };
   };
 }
 
@@ -146,7 +147,7 @@ describe("runs start", () => {
 describe("runs list", () => {
   const body = {
     runs: [summary(runId(1), "RUNNING"), summary(runId(2), "WAITING_APPROVAL")],
-    total: 2, limit: 50, offset: 0,
+    total: 2, limit: 50, offset: 0, nextCursor: null,
   };
 
   it("filters by public status case-insensitively", async () => {

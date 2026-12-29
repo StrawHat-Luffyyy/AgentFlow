@@ -25,6 +25,8 @@ import {
   createRun,
   createWorkflow,
   createWorkflowVersion,
+  isTransientInfrastructureError,
+  runCursorPattern,
   decideApproval,
   controlRun,
   getApprovalReviewerRole,
@@ -286,6 +288,8 @@ export function createApp(
     const query = z.object({
       limit: z.coerce.number().int().min(1).max(100).default(50),
       offset: z.coerce.number().int().min(0).default(0),
+      // `nextCursor` of the previous page.
+      cursor: z.string().regex(runCursorPattern).optional(),
       // Comma-separated public statuses, e.g. status=RUNNING,WAITING_APPROVAL.
       status: z.string().regex(/^[A-Z_]+(,[A-Z_]+)*$/).optional(),
       workflowId: z.string().uuid().optional(),
@@ -295,6 +299,7 @@ export function createApp(
     response.json(await listRuns(database, {
       limit: query.limit,
       offset: query.offset,
+      ...(query.cursor ? { cursor: query.cursor } : {}),
       ownerId: response.locals.principal.id,
       ...(query.status ? { statuses: query.status.split(",") } : {}),
       ...(query.workflowId ? { workflowId: query.workflowId } : {}),
@@ -455,6 +460,12 @@ export function createApp(
           error: clientError.status === 413 ? "PAYLOAD_TOO_LARGE" : "INVALID_REQUEST_BODY",
           ...(typeof clientError.type === "string" ? { message: clientError.type } : {}),
         });
+        return;
+      }
+      if (isTransientInfrastructureError(error)) {
+        console.error("Request failed: PostgreSQL unavailable", { requestId: response.locals.requestId, error });
+        response.setHeader("Retry-After", "5");
+        response.status(503).json({ error: "UNAVAILABLE", requestId: response.locals.requestId });
         return;
       }
       const databaseError = error as { code?: string; constraint?: string };

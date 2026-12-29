@@ -335,7 +335,7 @@ export const api = {
     if (filters.workflowId) query.set("workflowId", filters.workflowId);
     if (filters.from) query.set("from", filters.from);
     if (filters.to) query.set("to", filters.to);
-    return request<{ runs: RunSummary[]; total: number }>(`/runs?${query.toString()}`);
+    return request<{ runs: RunSummary[]; total: number; totalCapped: boolean }>(`/runs?${query.toString()}`);
   },
   ready: () => request<Readiness>("/ready"),
   listApprovals: () => request<{ approvals: Array<Approval & { runId: string }> }>("/approvals"),

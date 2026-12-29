@@ -120,7 +120,7 @@ export function RunsPage() {
         <Select label="Created" size="sm" value={query.range} onChange={(value) => update({ range: value as RangePreset })}
           options={Object.entries(rangePresets).map(([value, preset]) => ({ value, label: preset.label }))} />
         {isFiltered(query) && <Button variant="ghost" size="sm" onClick={() => setParams(new URLSearchParams(), { replace: true })}>Clear filters</Button>}
-        <span className="ml-auto text-xs text-muted-foreground tabular">{runs.data ? `${list.length}${total > list.length ? ` of ${total}` : ""} runs` : ""}</span>
+        <span className="ml-auto text-xs text-muted-foreground tabular">{runs.data ? `${list.length}${total > list.length ? ` of ${total.toLocaleString("en-US")}${runs.data.totalCapped ? "+" : ""}` : ""} runs` : ""}</span>
       </div>
 
       <div className="overflow-hidden rounded-xl border border-border bg-card">

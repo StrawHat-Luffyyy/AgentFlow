@@ -2,16 +2,47 @@ import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import pg, { type PoolClient, type QueryResultRow } from "pg";
 
-const { Pool } = pg;
+const { Client, Pool } = pg;
 
 export type Database = pg.Pool;
 export type Transaction = PoolClient;
 
-export function createDatabase(connectionString: string): Database {
-  const pool = new Pool({ connectionString, max: 10 });
-  // An idle client can fail when PostgreSQL restarts; without a listener the process crashes.
+export interface DatabaseOptions {
+  /** Most connections this process opens. */
+  poolMax?: number;
+  /** Longest wait for a free connection or a new one. */
+  connectTimeoutMs?: number;
+  /** Longest a single statement may run, on the server. 0 = no limit, for this and the next two. */
+  statementTimeoutMs?: number;
+  /** Longest a statement may wait for a lock. */
+  lockTimeoutMs?: number;
+  /** Longest a transaction may sit idle before PostgreSQL ends the session and frees its locks. */
+  idleTransactionTimeoutMs?: number;
+}
+
+export function createDatabase(connectionString: string, options: DatabaseOptions = {}): Database {
+  const statementTimeoutMs = options.statementTimeoutMs ?? 30_000;
+  const pool = new Pool({
+    connectionString,
+    max: options.poolMax ?? 10,
+    connectionTimeoutMillis: options.connectTimeoutMs ?? 10_000,
+    statement_timeout: statementTimeoutMs,
+    lock_timeout: options.lockTimeoutMs ?? 10_000,
+    idle_in_transaction_session_timeout: options.idleTransactionTimeoutMs ?? 60_000,
+    // The server cannot report its own timeout across a network partition, so the client gives up
+    // as well, a little later.
+    ...(statementTimeoutMs > 0 ? { query_timeout: statementTimeoutMs + 5_000 } : {}),
+    keepAlive: true,
+  });
+  // Without a listener, a connection that PostgreSQL drops ends the process. The pool reports the
+  // idle ones. One that a transaction has checked out reports for itself, between two queries.
   pool.on("error", (error) => {
-    console.error("PostgreSQL idle client error", error);
+    console.error("PostgreSQL idle client error", error.message);
+  });
+  pool.on("connect", (client) => {
+    client.on("error", (error) => {
+      console.error("PostgreSQL connection lost", error.message);
+    });
   });
   return pool;
 }
@@ -53,7 +84,10 @@ export async function one<T extends QueryResultRow>(
 }
 
 export async function migrate(database: Database): Promise<void> {
-  const client = await database.connect();
+  // A connection of its own, without the pool's limits: building an index on a large table, or
+  // waiting for another process to finish migrating, may take longer than any request should.
+  const client = new Client({ connectionString: database.options.connectionString });
+  await client.connect();
   try {
     await client.query("SELECT pg_advisory_lock($1)", [1_017_041]);
     await client.query(`
@@ -87,7 +121,7 @@ export async function migrate(database: Database): Promise<void> {
       }
     }
   } finally {
-    await client.query("SELECT pg_advisory_unlock($1)", [1_017_041]).catch(() => undefined);
-    client.release();
+    // Ending the session also releases the advisory lock.
+    await client.end().catch(() => undefined);
   }
 }

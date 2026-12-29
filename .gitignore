@@ -14,6 +14,9 @@ evaluation-results/*
 !evaluation-results/real-tool-research/
 !evaluation-results/e5-safety-1000/
 !evaluation-results/granularity-ablation/
+!evaluation-results/load-m1-host/
+!evaluation-results/load-m1-containers/
+!evaluation-results/load-m1-crashes/
 !evaluation-results/*/process.log
 .DS_Store
 # Playwright console tests

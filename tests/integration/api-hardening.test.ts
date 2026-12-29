@@ -6,7 +6,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createDatabase, migrate, type Database } from "@agentflow/db";
 import { Queue } from "bullmq";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../apps/api/src/app.ts";
 import { ensureAdminUser } from "../../apps/api/src/auth.ts";
 import { redisConnection } from "../../apps/api/src/redis.ts";
@@ -125,6 +125,24 @@ describe("responses", () => {
     expect(health.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
     const anonymous = await fetch(`${api.base}/workflows`, { method: "POST", headers: { "content-type": "application/json" }, body: "{not json" });
     expect(anonymous.status).toBe(401);
+  });
+
+  it("answers 503 with Retry-After, not 500, when PostgreSQL ends a statement", async () => {
+    const api = await serve();
+    const realQuery = database.query;
+    const query = vi.spyOn(database, "query").mockImplementation(((...args: Parameters<Database["query"]>) => String(args[0]).includes("AS MATERIALIZED")
+      ? Promise.reject(Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }))
+      : Reflect.apply(realQuery, database, args)) as never);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const answer = await api.send("GET", "/runs");
+      expect(answer.status).toBe(503);
+      expect(answer.headers.get("retry-after")).toBe("5");
+      expect(await answer.json()).toMatchObject({ error: "UNAVAILABLE" });
+    } finally {
+      query.mockRestore();
+      quiet.mockRestore();
+    }
   });
 
   it("reports not ready in bounded time when Redis is unreachable", async () => {

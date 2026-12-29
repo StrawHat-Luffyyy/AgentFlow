@@ -309,6 +309,11 @@ export const operationJobSchema = z.object({
 
 export type OperationJob = z.infer<typeof operationJobSchema>;
 
+/** The queue's id for a delivery. Publishing the same generation twice therefore queues it once. */
+export function operationDeliveryId(job: Pick<OperationJob, "operationId" | "dispatchGeneration">): string {
+  return `operation-${job.operationId}-${job.dispatchGeneration}`;
+}
+
 export const createWorkflowSchema = z.object({
   name: z.string().trim().min(1).max(100),
   description: z.string().trim().max(1_000).default(""),

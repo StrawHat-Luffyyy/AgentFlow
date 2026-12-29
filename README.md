@@ -61,7 +61,7 @@ Atomic result + attempt + operation + checkpoint + successor + outbox
 - **Atomic Operation Checkpoints:** Every operation commit atomically updates step status, stores input/output snapshots, records execution attempts, and queues successor dispatches in an outbox transaction.
 - **Worker Leases & Fencing Epochs:** Workers claim execution through time-bounded database leases (`claim_expires_at`) renewed via heartbeats. Fencing epochs ensure that completions from stale or partition-delayed workers are rejected.
 - **Recovery Scheduler:** A background API scheduler continuously scans for expired worker leases, due retries, and timed-out runs, reclaiming abandoned steps and rebuilding missing queue deliveries.
-- **Retries, Backoff & Deadlines:** Structured error classification distinguishes `TRANSIENT`, `PERMANENT`, and `TIMEOUT` failures; ambiguous external writes are handled separately as `UNKNOWN`. Transient errors follow exponential backoff with jitter; whole-run deadlines enforce hard bounds.
+- **Retries, Backoff & Deadlines:** Structured error classification distinguishes `TRANSIENT`, `PERMANENT`, and `TIMEOUT` failures; ambiguous external writes are handled separately as `UNKNOWN`. Transient errors follow exponential backoff with jitter; whole-run deadlines enforce hard bounds. The deadline does not run while an approval is pending; it does while a run waits for reconciliation. Agent tool calls are stopped after 30 s unless the tool sets its own `timeoutMs`, and a worker that loses its lease stops the work in progress.
 - **Durable Approvals:** First-class human-in-the-loop gates persist suspended workflow runs in `WAITING` state without consuming worker processes. Pending approvals survive full API and worker restarts and enforce role-gated reviewer permissions (`research-reviewer`).
 - **Idempotent Side Effects:** Dedicated `RECEIVER_IDEMPOTENT_WRITE` contracts derive deterministic idempotency keys from the workflow envelope, enabling cooperating external receivers to deduplicate retried side effects upon crash recovery.
 - **UNKNOWN & Reconciliation:** For unsupported receivers (`UNSAFE_WRITE`), ambiguous post-crash outcomes are safely transitioned to `UNKNOWN` with a `RECONCILIATION` wait reason, preventing dangerous automated duplicate dispatches.
@@ -128,7 +128,7 @@ Atomic result + attempt + operation + checkpoint + successor + outbox
 ```
 
 1. **Express API:** Validates incoming requests, authenticates callers via session cookies (web dashboard) or bearer tokens (CLI and API clients), applies pending database migrations on start, manages immutable workflow ownership, and writes run creation keys atomically.
-2. **Outbox Dispatcher:** Reads pending dispatches from PostgreSQL and pushes operation job references to BullMQ. If Redis is restarted or flushed, deliveries are rebuilt from PostgreSQL: the scheduler re-dispatches any step still `READY` more than `DISPATCH_RECOVERY_MS` (default 10 s) after its job was published, under a new dispatch generation. A queue backlog longer than that therefore also causes re-dispatches; the older generations are ignored when a worker tries to claim them.
+2. **Outbox Dispatcher:** Reads pending dispatches from PostgreSQL in batches of 100 until none is left, and pushes operation job references to BullMQ. A row that cannot be a valid job is set aside, and scheduling repair dispatches its step again. If Redis is restarted or flushed, deliveries are rebuilt from PostgreSQL: once a job has been published for longer than `DISPATCH_RECOVERY_MS` (default 10 s) and its step is still `READY`, the scheduler asks the queue whether it still holds the job, and re-dispatches the step under a new dispatch generation only if it does not. A long backlog causes no re-dispatches.
 3. **Worker:** Receives a job reference, verifies eligibility against PostgreSQL, claims a time-bounded lease, and invokes the operation through the harness.
 4. **Harness & Tool Boundary:** Maps model inputs/outputs, invokes Google Gemini (`gemini-3.5-flash`), Groq (`openai/gpt-oss-120b`) or the scripted provider, enforces tool allowlists, checks capability contracts, and executes deterministic or side-effecting operations.
 5. **Atomic Result Commit:** Worker commits operation outputs, creates successor steps, advances run status, and commits the checkpoint in a single PostgreSQL transaction.
@@ -660,7 +660,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `GET /workflows/:id` | A workflow with its versions. |
 | `POST /workflows/:id/versions` | Register an immutable version `{version, definition}`. A duplicate version answers `409`. |
 | `POST /runs` | Start a run: `{workflowVersionId, input, creationKey?, deadlineMs?, retryPolicy?, maxTokens?, maxCostUsd?}`. Repeating a `creationKey` with the same body returns the same run; a different body answers `409`. |
-| `GET /runs` | List runs: `limit` (1–100, default 50), `offset`, `status` (comma-separated public statuses), `workflowId`, `from`, `to`. Each run carries billed `inputTokens`/`outputTokens` and the tokens it saved, `savedByReplayTokens` (journal replays) and `savedByCacheTokens` (response-cache hits), summed from `harness_replays`, never estimated. |
+| `GET /runs` | List runs: `limit` (1–100, default 50), `cursor` or `offset`, `status` (comma-separated public statuses), `workflowId`, `from`, `to`. The answer's `nextCursor` (null on the last page) continues the listing at the same cost however long the history is. `total` stops counting at 10,000, and `totalCapped` says when it did. Each run carries billed `inputTokens`/`outputTokens` and the tokens it saved, `savedByReplayTokens` (journal replays) and `savedByCacheTokens` (response-cache hits), summed from `harness_replays`, never estimated. |
 | `GET /runs/:id` | Run state, including its public status and steps. |
 | `GET /runs/:id/history` · `/attempts` · `/approvals` · `/tool-executions` · `/harness-operations` · `/sources` | Audit events, attempts with epochs, approvals, side-effect records, journalled LLM and tool operations, and the corpus sources used. |
 | `GET /runs/:id/usage` | Usage records, replays and a summary: billed tokens, journal and cache savings, budget. |
@@ -679,6 +679,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `429 RATE_LIMITED` | More than `AGENTFLOW_MAX_REQUESTS_PER_MINUTE` requests from one caller; see `Retry-After`. |
 | `429 QUOTA_EXCEEDED` | The caller already has `AGENTFLOW_MAX_OPEN_RUNS` open runs, or `maxTokens` is above `AGENTFLOW_MAX_RUN_TOKENS`. |
 | `503 OVERLOADED` | Too many password checks or PDF renders are waiting. |
+| `503 UNAVAILABLE` | PostgreSQL did not answer in time or is restarting; retry after `Retry-After` seconds. Repeat a `POST /runs` under the same `creationKey`. |
 | `403 FORBIDDEN` | Missing the role a decision or reconciliation needs. |
 | `404 NOT_FOUND` | Not found, or owned by someone else. |
 | `409 CONFLICT` | State conflicts: a terminal run, a resolved approval, hash mismatch, a reused creation key or decision id, a duplicate immutable identity. |
@@ -686,7 +687,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 
 ### 10. Other Environment Variables
 
-The runtime variables are in `.env.example`, including the per-caller limits (`AGENTFLOW_MAX_*`), the model allowlist (`AGENTFLOW_ALLOWED_MODELS`) and `AGENTFLOW_TRUST_PROXY`, which must be set when the API runs behind a reverse proxy. These are read by the tools around the runtime, and are listed there as comments:
+The runtime variables are in `.env.example`, including the per-caller limits (`AGENTFLOW_MAX_*`), the model allowlist (`AGENTFLOW_ALLOWED_MODELS`), `AGENTFLOW_TRUST_PROXY`, which must be set when the API runs behind a reverse proxy, and the database limits (`DATABASE_*`). Give a worker a `DATABASE_POOL_MAX` above its `WORKER_CONCURRENCY`, because lease renewals need connections too. `WORKER_ID` is a prefix: each process adds a random suffix, so two workers with the same setting stay distinct. These are read by the tools around the runtime, and are listed there as comments:
 
 | Variable | Used by | Default |
 |---|---|---|
@@ -742,7 +743,13 @@ node --import tsx packages/evaluation/src/real-runner.ts --provider groq --syste
 
 # 11. Regenerate token-report.md and summary.json tokenSummary for any campaign directory
 pnpm eval:token-report evaluation-results/scratch-token-matrix
+
+# 12. Load and fault harness: measures the service targets in ARCHITECTURE.md section 8 (needs Docker only)
+pnpm eval:load --output evaluation-results/scratch-load
+pnpm eval:load --only crashes --crashes 10000 --output evaluation-results/scratch-crashes
 ```
+
+The load harness starts its own PostgreSQL and Redis containers, runs the real API and worker as separate processes, and removes the containers afterwards. `--help` lists the options. It writes `report.md` (each target, met or missed) and `report.json` (every sample). The recorded results are in [ARCHITECTURE.md](ARCHITECTURE.md#8-service-targets). `--node-image <image>` runs the API and workers as containers beside the database instead of on the host.
 
 Every campaign writes `token-report.md`: per system and scenario, it gives billed tokens per successful run, repeated tokens per run (95% bootstrap CI), repeated calls, duplicates, committed re-executions, recovery p50/p95, and journal/cache savings kept separate. It also writes a generated headline sentence per scenario that states ties and losses plainly. Scripted campaigns are labelled as estimated token counts, never as billed usage.
 

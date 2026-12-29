@@ -1,0 +1,166 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { Database, Transaction } from "@agentflow/db";
+import { canonicalJson, type OperationJob, type WorkflowStepDefinition } from "@agentflow/shared";
+import type { ClaimedOperation } from "./claims.js";
+import { NotFoundError } from "./errors.js";
+
+export type ExecutionFaultBoundary =
+  | "before-operation"
+  | "after-provider-response"
+  | "after-llm-journal-commit"
+  | "after-receiver-commit"
+  | "completion-start"
+  | "before-checkpoint-commit"
+  | "after-checkpoint-commit";
+
+export interface ExecutionFaultHooks {
+  /** `detail.turn` is set at the per-LLM-call boundaries of an agent loop (1-based). */
+  hit(boundary: ExecutionFaultBoundary, operation: ClaimedOperation, detail?: { turn?: number }): void | Promise<void>;
+}
+
+export function hash(value: unknown): string {
+  return createHash("sha256").update(canonicalJson(value)).digest("hex");
+}
+
+/** Distinct LLM providers used by AGENT steps of a workflow version (sorted; empty when none). */
+export function agentProvidersSql(versionAlias: string): string {
+  return `COALESCE((SELECT array_agg(DISTINCT step->>'provider' ORDER BY step->>'provider')
+    FROM jsonb_array_elements(${versionAlias}.definition_json->'steps') step
+    WHERE step->>'kind' = 'AGENT'), '{}'::text[])`;
+}
+
+interface StepPolicy {
+  maxAttempts: number;
+  initialBackoffMs: number;
+  multiplier: number;
+  maxBackoffMs: number;
+}
+
+export async function materializeStep(
+  transaction: Transaction,
+  input: {
+    runId: string;
+    workflowVersionId: string;
+    position: number;
+    definition: WorkflowStepDefinition;
+    stepInput: Record<string, unknown>;
+    policy: StepPolicy;
+    control: string;
+  },
+): Promise<{ stepId: string; approvalId: string | null }> {
+  const stepId = randomUUID();
+  const waitingForApproval = input.definition.kind === "APPROVAL";
+  await transaction.query(
+      `INSERT INTO workflow_steps
+       (id, run_id, node_key, position, kind, handler, effect_class, tool_version,
+        status, input_json, max_attempts, retry_initial_ms, retry_multiplier, retry_cap_ms,
+        agent_config_json)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15::jsonb)`,
+    [
+      stepId,
+      input.runId,
+      input.definition.key,
+      input.position,
+      input.definition.kind,
+      input.definition.handler,
+      input.definition.kind === "TOOL" ? input.definition.effectClass : "PURE",
+      input.definition.kind === "TOOL" ? input.definition.toolVersion : "1",
+      waitingForApproval ? "WAITING_APPROVAL" : "READY",
+      JSON.stringify(input.stepInput),
+      input.policy.maxAttempts,
+      input.policy.initialBackoffMs,
+      input.policy.multiplier,
+      input.policy.maxBackoffMs,
+      input.definition.kind === "AGENT" ? JSON.stringify({
+        provider: input.definition.provider,
+        model: input.definition.model,
+        instructions: input.definition.instructions,
+        allowedTools: input.definition.allowedTools,
+        maxTurns: input.definition.maxTurns,
+        ...(input.definition.maxOutputTokens === undefined
+          ? {} : { maxOutputTokens: input.definition.maxOutputTokens }),
+        ...(input.definition.outputKey === undefined
+          ? {} : { outputKey: input.definition.outputKey }),
+        ...(input.definition.inputs === undefined
+          ? {} : { inputs: input.definition.inputs }),
+        ...(input.definition.temperature === undefined
+          ? {} : { temperature: input.definition.temperature }),
+        ...(input.definition.seed === undefined ? {} : { seed: input.definition.seed }),
+      }) : null,
+    ],
+  );
+
+  if (input.definition.kind === "APPROVAL") {
+    const approvalId = randomUUID();
+    const payload = input.stepInput;
+    const proposal = { stepKey: input.definition.key, payload };
+    await transaction.query(
+      `INSERT INTO approvals
+       (id, run_id, step_id, generation, status, proposal_json, proposal_hash,
+          payload_json, payload_hash, reviewer_role, expires_at)
+       VALUES ($1, $2, $3, 1, 'PENDING', $4::jsonb, $5, $6::jsonb, $7, $8,
+         now() + ($9 * interval '1 millisecond'))`,
+      [
+        approvalId,
+        input.runId,
+        stepId,
+        JSON.stringify(proposal),
+        hash(proposal),
+        JSON.stringify(payload),
+        hash(payload),
+        input.definition.reviewerRole,
+        input.definition.expiresAfterMs,
+      ],
+    );
+    await transaction.query(
+      "UPDATE workflow_runs SET wait_reason = 'APPROVAL' WHERE id = $1",
+      [input.runId],
+    );
+    return { stepId, approvalId };
+  }
+
+  if (input.control === "RUN") {
+    const job: OperationJob = {
+      runId: input.runId,
+      operationId: stepId,
+      workflowVersionId: input.workflowVersionId,
+      dispatchGeneration: 1,
+    };
+    await transaction.query(
+      `INSERT INTO outbox (id, run_id, step_id, generation, kind, payload_json)
+       VALUES ($1, $2, $3, 1, 'DISPATCH_OPERATION', $4::jsonb)`,
+      [randomUUID(), input.runId, stepId, JSON.stringify(job)],
+    );
+  }
+  return { stepId, approvalId: null };
+}
+
+export async function nextEventSequence(transaction: Transaction, runId: string): Promise<number> {
+  const result = await transaction.query<{ next_sequence: number }>(
+    "SELECT COALESCE(MAX(sequence), 0)::integer + 1 AS next_sequence FROM audit_events WHERE run_id = $1",
+    [runId],
+  );
+  return result.rows[0]?.next_sequence ?? 1;
+}
+
+export type Queryable = Pick<Database, "query"> | Pick<Transaction, "query">;
+
+/**
+ * Who a request acts for. Every exported function that takes a resource id from a caller also
+ * takes this and applies it in SQL, so a route cannot reach another tenant's data by omission.
+ */
+export interface TenantScope {
+  ownerId: string;
+}
+
+/** 404s unless the run belongs to the tenant. Workflow owners are immutable, so the answer cannot go stale. */
+export async function assertRunOwned(database: Queryable, tenant: TenantScope, runId: string): Promise<void> {
+  const owned = await database.query(
+    `SELECT 1 FROM workflow_runs wr
+     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
+     JOIN workflows w ON w.id = wv.workflow_id
+     WHERE wr.id = $1 AND w.owner_id = $2`,
+    [runId, tenant.ownerId],
+  );
+  if (owned.rowCount === 0) throw new NotFoundError("Run not found");
+}

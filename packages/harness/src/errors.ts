@@ -32,6 +32,14 @@ export class UnusableResponseError extends HarnessValidationError {
   }
 }
 
+/** A tool did not answer in its time limit. Agent tools have no side effects, so the attempt can be repeated. */
+export class ToolTimeoutError extends Error {
+  constructor(tool: string, timeoutMs: number) {
+    super(`Tool ${tool} did not finish within ${timeoutMs} ms`);
+    this.name = "ToolTimeoutError";
+  }
+}
+
 export class TurnLimitError extends HarnessValidationError {
   constructor(turn: number, maxTurns: number) {
     super(`Agent turn ${turn} exceeds the configured maximum of ${maxTurns}`, "TURN_LIMIT_EXCEEDED");

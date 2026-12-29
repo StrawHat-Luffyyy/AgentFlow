@@ -6,7 +6,6 @@ import {
   completeOperation,
   executeDeterministicOperation,
   executeToolOperation,
-  renewOperationLease,
   settleOperationFailure,
   settleUnknownToolOutcome,
   UnknownEffectError,
@@ -25,6 +24,7 @@ import {
 } from "@agentflow/research";
 import { Worker, type ConnectionOptions, type Job } from "bullmq";
 import { executeBoundedAgentOperation, type AgentExecutionOptions } from "./agent.js";
+import { holdLease } from "./lease.js";
 
 export async function processOperationJob(
   database: Database,
@@ -44,6 +44,7 @@ export async function processOperationJob(
       workflowVersionId: message.workflowVersionId,
       stepId: message.operationId,
     });
+    const claimedAt = performance.now();
     const operation = await claimOperation(database, message, workerId, leaseMs, attemptTimeoutMs);
     if (!operation) {
       span.setAttribute("agentflow.operation.skipped", true);
@@ -61,31 +62,13 @@ export async function processOperationJob(
       leaseEpoch: operation.leaseEpoch,
     });
 
-    let stopped = false;
-    let timer: NodeJS.Timeout | undefined;
-    const heartbeat = async (): Promise<void> => {
-      if (stopped) return;
-      try {
-        const renewed = await renewOperationLease(database, operation, leaseMs);
-        if (!renewed) {
-          stopped = true;
-          return;
-        }
-      } catch (error) {
-        console.error("Operation lease heartbeat failed", {
-          operationId: operation.operationId,
-          attemptId: operation.attemptId,
-          error,
-        });
-      }
-      if (!stopped) {
-        timer = setTimeout(() => void heartbeat(), heartbeatMs);
-        timer.unref();
-      }
+    const lease = holdLease({ database, operation, leaseMs, heartbeatMs, claimedAt });
+    // Another worker may hold the step by now, so neither its result nor its failure is this worker's
+    // to record; the lease fence would refuse both. Scheduling repair settles the abandoned attempt.
+    const leaseLost = () => {
+      span.setAttribute("agentflow.failure.class", "LEASE_LOST");
+      return { skipped: false, leaseLost: true };
     };
-    timer = setTimeout(() => void heartbeat(), heartbeatMs);
-    timer.unref();
-
     try {
       let output: Record<string, unknown>;
       try {
@@ -94,7 +77,10 @@ export async function processOperationJob(
           output = await executeToolOperation(database, operation, faultHooks);
         } else if (operation.kind === "AGENT") {
           if (!harness) throw new Error("Worker has no agent harness configured");
-          output = await executeBoundedAgentOperation(database, operation, harness, faultHooks, agentOptions);
+          output = await executeBoundedAgentOperation(database, operation, harness, faultHooks, {
+            ...agentOptions,
+            signal: lease.signal,
+          });
         } else {
           output = isReferenceDeterministicHandler(operation.handler)
             ? await executeReferenceDeterministicOperation(database, operation)
@@ -107,6 +93,7 @@ export async function processOperationJob(
           span.setAttribute("agentflow.failure.class", "BUDGET_EXCEEDED");
           return { skipped: false, budgetExceeded: true, budget: error.check };
         }
+        if (lease.signal.aborted) return leaseLost();
         if (error instanceof UnknownEffectError) {
           const settlement = await settleUnknownToolOutcome(database, operation, error);
           return { skipped: false, unknown: true, settlement };
@@ -116,11 +103,11 @@ export async function processOperationJob(
         const settlement = await settleOperationFailure(database, operation, failure);
         return { skipped: false, failed: true, failure, settlement };
       }
+      if (lease.signal.aborted) return leaseLost();
       const completion = await completeOperation(database, operation, output, faultHooks);
       return { skipped: false, ...completion };
     } finally {
-      stopped = true;
-      if (timer) clearTimeout(timer);
+      lease.release();
       span.end();
     }
   });

@@ -1,4 +1,5 @@
 import type { ApiClient } from "./api-client.js";
+import type { RunList } from "./schemas.js";
 import { CliError, ExitCode, UsageError } from "./errors.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -14,11 +15,12 @@ export async function resolveRunId(client: ApiClient, raw: string): Promise<stri
   }
   const prefix = raw.toLowerCase();
   const matches: string[] = [];
-  for (let offset = 0; ; offset += PAGE) {
-    const page = await client.listRuns({ limit: PAGE, offset });
+  let cursor: string | null = null;
+  do {
+    const page: RunList = await client.listRuns({ limit: PAGE, ...(cursor === null ? {} : { cursor }) });
     for (const run of page.runs) if (run.id.startsWith(prefix)) matches.push(run.id);
-    if (page.runs.length === 0 || offset + page.runs.length >= page.total) break;
-  }
+    cursor = page.nextCursor;
+  } while (cursor !== null);
   if (matches.length === 1) return matches[0]!;
   if (matches.length === 0) {
     throw new CliError(`Run ${raw} not found (or not owned by you)`, ExitCode.NOT_FOUND, "NOT_FOUND");

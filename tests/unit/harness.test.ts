@@ -3,6 +3,7 @@ import {
   DeterministicFakeProvider,
   HarnessValidationError,
   ProviderRegistry,
+  ToolTimeoutError,
   ToolRegistry,
   TurnLimitError,
   createHttpTargetValidator,
@@ -139,3 +140,37 @@ describe("AgentHarness", () => {
 });
 
 
+
+describe("tool time limits", () => {
+  const call = { id: "call-1", name: "slow", arguments: {} };
+  function slowTool(timeoutMs?: number) {
+    let signal: AbortSignal | undefined;
+    const registry = new ToolRegistry().register({
+      name: "slow", version: "1", description: "Never answers and ignores its signal", effectClass: "PURE",
+      providerSchema: { type: "object" }, inputSchema: z.object({}), outputSchema: z.object({}),
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      execute: (_input, context) => { signal = context.signal; return new Promise<never>(() => undefined); },
+    });
+    return { registry, signal: () => signal };
+  }
+
+  it("ends a call at the tool's own limit and tells the tool", async () => {
+    const { registry, signal } = slowTool(30);
+    await expect(registry.execute(call, ["slow"], { ...context, toolCallId: "call-1" })).rejects.toBeInstanceOf(ToolTimeoutError);
+    expect(signal()?.aborted).toBe(true);
+  });
+
+  it("ends a call at the attempt deadline when that comes first", async () => {
+    const { registry } = slowTool();
+    await expect(registry.execute(call, ["slow"], { ...context, deadlineAt: new Date(Date.now() + 30), toolCallId: "call-1" }))
+      .rejects.toBeInstanceOf(ToolTimeoutError);
+  });
+
+  it("ends a call when the caller gives up, with the caller's reason", async () => {
+    const { registry } = slowTool();
+    const caller = new AbortController();
+    const result = registry.execute(call, ["slow"], { ...context, signal: caller.signal, toolCallId: "call-1" });
+    caller.abort(new Error("lease lost"));
+    await expect(result).rejects.toThrow("lease lost");
+  });
+});

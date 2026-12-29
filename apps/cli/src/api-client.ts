@@ -177,8 +177,9 @@ export class ApiClient {
     return this.request("POST", "/reference-workflows/cloud-comparison", { schema: referenceSetupSchema, body });
   }
 
-  listRuns(query: { limit: number; offset: number }) {
-    return this.request("GET", `/runs?limit=${query.limit}&offset=${query.offset}`, { schema: runListSchema });
+  listRuns(query: { limit: number; offset?: number; cursor?: string }) {
+    const after = query.cursor === undefined ? `offset=${query.offset ?? 0}` : `cursor=${query.cursor}`;
+    return this.request("GET", `/runs?limit=${query.limit}&${after}`, { schema: runListSchema });
   }
   getRun(id: string) {
     return this.request("GET", `/runs/${id}`, { schema: runDetailSchema, resource: { kind: "Run", id } });

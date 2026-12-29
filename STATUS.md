@@ -1,21 +1,21 @@
 # Project status
 
-Last updated: 2026-12-29, against `9df6915`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-29, on branch `feature/m1-dependable-at-load`. Update this file in the same pull request that completes an item.
 
 ## Now
 
 | | |
 |---|---|
-| Phase | M0 complete |
+| Phase | M0 complete. M1 implemented, in review |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | M1 in [ROADMAP.md](ROADMAP.md) |
+| Next | Merge M1, then start M2 in [ROADMAP.md](ROADMAP.md) |
 
 ## Milestones
 
 | Milestone | State |
 |---|---|
 | M0 Safe foundation | Done |
-| M1 Dependable at load | Not started |
+| M1 Dependable at load | Code complete, targets measured. One target missed: delay behind another tenant's backlog (M2) |
 | M2 Tenants and identity | Not started |
 | M3 Developer platform | Not started |
 | M4 MCP server | Not started |
@@ -43,7 +43,17 @@ Also fixed in M0: R-03, R-07, R-08, R-11, R-12, S-07 (no idle timeout yet), S-10
 
 Four moderate advisories remain: `cron-parser` and `semver` through BullMQ, and `postcss-selector-parser` (two) in the console's build tools. BullMQ pins `cron-parser` 4, and the fix is in 5.
 
+Fixed in M1: R-04, R-05, R-06, R-09, R-10, R-13, R-14, P-01, P-02, P-05, M-01 and M-02. The load harness found three more problems, also fixed: a PostgreSQL restart ended any process with a transaction open, the lost-delivery query was quadratic in the backlog when statistics were stale, and the open-run quota held its lock for the whole of run creation.
+
+Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run list, its `--status` filter applies after reading, and the console shows the newest 100 runs only.
+
 ### Behaviour changes to know about
+
+- An approval's waiting time no longer counts towards the run's deadline. Waiting for reconciliation still does.
+- `GET /runs` counts at most 10,000 runs in `total` and returns `nextCursor`.
+- Agent tool calls stop after 30 s unless the tool sets `timeoutMs`.
+- PostgreSQL statements, lock waits and idle transactions have limits (`DATABASE_*`), and requests answer `503 UNAVAILABLE` while PostgreSQL is unavailable.
+- `WORKER_ID` is a prefix; each process adds a random suffix. `OUTBOX_POLL_MS` defaults to 100, was 500.
 
 - A run with a cost limit now stops when a provider answers and the answer cannot be priced, including when it reports no usage. Calls that failed, timed out or were lost in a crash are counted but not charged, so real spend can exceed the limit by their cost.
 - Truncated or filtered model output fails the step instead of passing as a result.
@@ -67,16 +77,16 @@ Four moderate advisories remain: `cron-parser` and `semver` through BullMQ, and 
 | Check | Result on 2026-12-29 |
 |---|---|
 | Typecheck | Pass |
-| Unit | 376 passed |
-| Integration | 97 passed, 6 live-provider tests skipped |
+| Unit | 380 passed |
+| Integration | 123 passed, 6 live-provider tests skipped |
 | Browser | 10 passed |
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
-| Evaluation runner | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
-| Docker image | Builds (747 MB, was 1.2 GB); API ready and worker running as `node` |
-| CI workflow | All four jobs passed on the M0 pull request; the run on `main` also passed |
-| Dependency audit | 4 moderate; was 3 critical, 5 high, 12 moderate, 1 low |
-| Secret scan of the git history | No findings (gitleaks 8.30.1) |
-| Load targets | Not tested; the harness is part of M1 |
+| Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
+| Docker image (M0, not repeated for M1) | Builds (747 MB, was 1.2 GB); API ready and worker running as `node` |
+| CI workflow | Passed on the M0 pull request and on `main`. For M1, see its pull request |
+| Dependency audit (M0, not repeated for M1) | 4 moderate; was 3 critical, 5 high, 12 moderate, 1 low |
+| Secret scan of the git history (M0, not repeated for M1) | No findings (gitleaks 8.30.1) |
+| Load targets | Six met, one missed. No accepted run was lost in 10,005 crashes, but 17 used up their attempts and failed, which the harness counts as a miss. See [ARCHITECTURE.md](ARCHITECTURE.md#8-service-targets) |
 | Live providers | Not run, because they spend tokens |
 
 ## Log
@@ -85,3 +95,4 @@ Four moderate advisories remain: `cron-parser` and `semver` through BullMQ, and 
 - **2026-12-29:** M0 implemented. Each reproduced finding in its scope has a regression test.
 - **2026-12-29:** M0 merged as `9df6915`. Published the audit and threat model, which were held back until the fixes were on `main`.
 - **2026-12-29:** The owner chose Apache-2.0. Added LICENSE and THIRD_PARTY_NOTICES.
+- **2026-12-29:** M1 implemented. Added the load and fault harness (`pnpm eval:load`) and recorded its first results.

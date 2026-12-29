@@ -178,8 +178,9 @@ describe("heartbeats are advisory only", () => {
   }, 30_000);
 
   it("keeps worker_heartbeats out of every execution path", async () => {
-    const runtime = await readFile(new URL("../../packages/runtime/src/index.ts", import.meta.url), "utf8");
-    const readers = runtime.split(/\nexport /)
+    const runtimeSource = new URL("../../packages/runtime/src/", import.meta.url);
+    const modules = await Promise.all((await readdir(runtimeSource)).map((file) => readFile(new URL(file, runtimeSource), "utf8")));
+    const readers = modules.flatMap((source) => source.split(/\r?\nexport /))
       .filter((chunk) => chunk.includes("worker_heartbeats"))
       .map((chunk) => /^async function (\w+)/.exec(chunk)?.[1] ?? chunk.slice(0, 40));
     expect(readers.sort()).toEqual(["listAvailableProviders", "recordWorkerHeartbeat"]);

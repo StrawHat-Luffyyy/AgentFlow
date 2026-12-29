@@ -117,6 +117,8 @@ export interface ToolDefinition<TInput = unknown, TOutput = unknown> {
   inputSchema: z.ZodType<TInput>;
   outputSchema: z.ZodType<TOutput>;
   providerSchema: JsonSchemaObject;
+  /** Longest one call may take, target validation included. Default: defaultToolTimeoutMs. */
+  timeoutMs?: number;
   validateTarget?: (input: TInput, context: ToolExecutionContext) => void | Promise<void>;
   execute: (input: TInput, context: ToolExecutionContext) => TOutput | Promise<TOutput>;
 }

@@ -1,6 +1,6 @@
 import { ensureAdminUser, readCredentials } from "./auth.js";
 import { telemetry } from "./instrumentation.js";
-import { allowedModels, loadConfig, trustedProxies } from "@agentflow/config";
+import { allowedModels, databaseOptions, loadConfig, trustedProxies } from "@agentflow/config";
 import { createDatabase, migrate } from "@agentflow/db";
 import { modelPriceTableSchema, queueName } from "@agentflow/shared";
 import { Queue } from "bullmq";
@@ -15,7 +15,7 @@ const credentials = readCredentials();
 if (credentials.length === 0 && !config.AGENTFLOW_ADMIN_PASSWORD) {
   throw new Error("Configure AGENTFLOW_AUTH_CREDENTIALS or AGENTFLOW_ADMIN_PASSWORD before starting the API");
 }
-const database = createDatabase(config.DATABASE_URL);
+const database = createDatabase(config.DATABASE_URL, databaseOptions(config));
 await migrate(database);
 await ensureAdminUser(database, config.AGENTFLOW_ADMIN_PASSWORD, config.AGENTFLOW_ADMIN_USERNAME);
 
@@ -29,6 +29,7 @@ const scheduler = createRecoveryScheduler(
   database,
   config.SCHEDULER_POLL_MS,
   config.DISPATCH_RECOVERY_MS,
+  queue,
 );
 const modelPrices = modelPriceTableSchema.parse(config.AGENTFLOW_MODEL_PRICES ?? {});
 // Report PDFs render the console's print route; outside production it defaults to the Vite dev server.
