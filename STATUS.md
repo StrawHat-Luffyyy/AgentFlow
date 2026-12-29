@@ -1,20 +1,20 @@
 # Project status
 
-Last updated: 2026-12-29, on branch `feature/m0-safe-foundation`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-29, against `9df6915`. Update this file in the same pull request that completes an item.
 
 ## Now
 
 | | |
 |---|---|
-| Phase | M0 implemented on a branch, not yet merged. Owner decisions outstanding |
+| Phase | M0 merged. Owner decisions outstanding |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge M0, see CI pass on the pull request, then M1 in [ROADMAP.md](ROADMAP.md) |
+| Next | M1 in [ROADMAP.md](ROADMAP.md) |
 
 ## Milestones
 
 | Milestone | State |
 |---|---|
-| M0 Safe foundation | Code complete. Open: licence, first CI run |
+| M0 Safe foundation | Merged. Open: licence |
 | M1 Dependable at load | Not started |
 | M2 Tenants and identity | Not started |
 | M3 Developer platform | Not started |
@@ -35,7 +35,7 @@ Last updated: 2026-12-29, on branch `feature/m0-safe-foundation`. Update this fi
 | S-06 | Exposed default infrastructure | Fixed for the bundled files. A production Compose file is in M5 |
 | R-01 | Pause fails the run during a model call | Fixed |
 | R-02 | Cost budget not enforced for resolved model ids | Fixed |
-| O-01 | No CI | Workflow written, never run |
+| O-01 | No CI | Fixed. The checks are not required, so GitHub allows a merge while they fail |
 | D-01 | No custom step handlers | Open, planned for M3 |
 | D-02 | No licence | Open, needs an owner decision |
 
@@ -57,7 +57,8 @@ Four moderate advisories remain: `cron-parser` and `semver` through BullMQ, and 
 | Decision | Recommendation | Needed by |
 |---|---|---|
 | Licence | Apache-2.0 | M0 |
-| Enable GitHub Actions and private vulnerability reporting | Yes to both | M0 |
+| Turn on private vulnerability reporting, which SECURITY.md relies on and which is off | Yes | M0 |
+| Require the CI checks before merging to `main` | Yes | M1 |
 | npm organisation and package names | Reserve before M3 ends | M3 |
 | Authorisation server for a hosted service | Compare options at the start of M7 | M7 |
 | Hosting, billing and email providers | Compare options at the start of M7 | M7 |
@@ -73,7 +74,7 @@ Four moderate advisories remain: `cron-parser` and `semver` through BullMQ, and 
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
 | Docker image | Builds (747 MB, was 1.2 GB); API ready and worker running as `node` |
-| CI workflow | Not run: it needs a push to GitHub |
+| CI workflow | All four jobs passed on the M0 pull request; the run on `main` also passed |
 | Dependency audit | 4 moderate; was 3 critical, 5 high, 12 moderate, 1 low |
 | Secret scan of the git history | No findings (gitleaks 8.30.1) |
 | Load targets | Not tested; the harness is part of M1 |
@@ -83,3 +84,4 @@ Four moderate advisories remain: `cron-parser` and `semver` through BullMQ, and 
 
 - **2026-12-29:** Audit completed. Added AUDIT, THREAT_MODEL, SECURITY, ARCHITECTURE, ROADMAP, STATUS and AGENTS. No runtime code changed.
 - **2026-12-29:** M0 implemented. Each reproduced finding in its scope has a regression test.
+- **2026-12-29:** M0 merged as `9df6915`. Published the audit and threat model, which were held back until the fixes were on `main`.
