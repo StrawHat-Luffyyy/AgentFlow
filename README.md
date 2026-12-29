@@ -798,3 +798,9 @@ Real campaign directories contain `manifest.json` (source revision, hash of the 
   Real process campaigns (280 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
 - **Python Execute → Remember → Control Prototype:** **UNIMPLEMENTED / CONCEPTUAL**  
   The Python prototype remains a conceptual research design documented in early design notes; zero Python code exists in this repository.
+
+---
+
+## 17. Licence
+
+AgentFlow is licensed under the [Apache License 2.0](LICENSE). A few files come from other projects under their own licences, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

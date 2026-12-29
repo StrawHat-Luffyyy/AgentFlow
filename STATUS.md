@@ -6,7 +6,7 @@ Last updated: 2026-12-29, against `9df6915`. Update this file in the same pull r
 
 | | |
 |---|---|
-| Phase | M0 merged. Owner decisions outstanding |
+| Phase | M0 complete |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
 | Next | M1 in [ROADMAP.md](ROADMAP.md) |
 
@@ -14,7 +14,7 @@ Last updated: 2026-12-29, against `9df6915`. Update this file in the same pull r
 
 | Milestone | State |
 |---|---|
-| M0 Safe foundation | Merged. Open: licence |
+| M0 Safe foundation | Done |
 | M1 Dependable at load | Not started |
 | M2 Tenants and identity | Not started |
 | M3 Developer platform | Not started |
@@ -37,7 +37,7 @@ Last updated: 2026-12-29, against `9df6915`. Update this file in the same pull r
 | R-02 | Cost budget not enforced for resolved model ids | Fixed |
 | O-01 | No CI | Fixed. The checks are not required, so GitHub allows a merge while they fail |
 | D-01 | No custom step handlers | Open, planned for M3 |
-| D-02 | No licence | Open, needs an owner decision |
+| D-02 | No licence | Fixed: Apache-2.0 |
 
 Also fixed in M0: R-03, R-07, R-08, R-11, R-12, S-07 (no idle timeout yet), S-10, S-15, S-17 (actor recorded, reason not), S-20, P-08 (cap only), M-04 and M-05. S-14 is partly fixed: the image runs as an unprivileged user without development packages.
 
@@ -56,7 +56,6 @@ Four moderate advisories remain: `cron-parser` and `semver` through BullMQ, and 
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
-| Licence | Apache-2.0 | M0 |
 | Turn on private vulnerability reporting, which SECURITY.md relies on and which is off | Yes | M0 |
 | Require the CI checks before merging to `main` | Yes | M1 |
 | npm organisation and package names | Reserve before M3 ends | M3 |
@@ -85,3 +84,4 @@ Four moderate advisories remain: `cron-parser` and `semver` through BullMQ, and 
 - **2026-12-29:** Audit completed. Added AUDIT, THREAT_MODEL, SECURITY, ARCHITECTURE, ROADMAP, STATUS and AGENTS. No runtime code changed.
 - **2026-12-29:** M0 implemented. Each reproduced finding in its scope has a regression test.
 - **2026-12-29:** M0 merged as `9df6915`. Published the audit and threat model, which were held back until the fixes were on `main`.
+- **2026-12-29:** The owner chose Apache-2.0. Added LICENSE and THIRD_PARTY_NOTICES.

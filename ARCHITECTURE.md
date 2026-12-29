@@ -166,10 +166,10 @@ Each entry records the choice, the reason, and what would change it.
 
 ### Decision 11: Licence
 
-**Recommendation.** Apache-2.0 for the whole repository. It is familiar to companies, includes a patent grant and is compatible with every production dependency found in the audit.
+**Choice.** Apache-2.0, except for the files listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). It is familiar to companies, includes a patent grant and is compatible with every production dependency found in the audit.
 **Alternatives.** MIT is simpler but has no express patent grant. A source-available licence protects against hosted competitors and slows adoption. AGPL causes many companies to refuse a dependency.
 **Context.** GitHub reports MIT for Temporal, DBOS Transact (TypeScript) and Hatchet, and Apache-2.0 for Trigger.dev. Inngest and Restate use licences GitHub does not classify.
-**Open.** This is the owner's decision. Previously published Apache-2.0 code cannot be withdrawn later.
+**Decided** by the owner on 2026-12-29. Code already published under Apache-2.0 cannot be withdrawn from it later.
 
 ## 6. Data model additions
 
