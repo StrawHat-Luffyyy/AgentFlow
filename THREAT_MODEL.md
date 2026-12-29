@@ -1,0 +1,163 @@
+# AgentFlow threat model
+
+Assumption: AgentFlow is reachable from the public internet and used by clients who do not trust each other. Finding ids (S-01, R-02 and so on) refer to [AUDIT.md](AUDIT.md). Milestones (M0 to M7) refer to [ROADMAP.md](ROADMAP.md).
+
+> The disclosure note in AUDIT.md applies here too.
+
+Review this document whenever a new entry point, credential type, tenant-supplied URL or code-execution path is added.
+
+## 1. What needs protecting
+
+| Asset | Why it matters |
+|---|---|
+| Tenant data: run inputs, prompts, model output, tool payloads, reports | Confidential customer content |
+| Authority to act: approvals, reconciliation, run control | Causes real external effects |
+| Platform provider keys and spend | Direct financial loss |
+| Credentials: API keys, sessions, webhook secrets, tenant provider keys | Lead to all of the above |
+| Execution integrity: epochs, checkpoints, idempotency records | The product's core promise |
+| Audit evidence | Needed to investigate and to prove what happened |
+| Availability of the shared queue, database and workers | One tenant can affect all |
+
+## 2. Actors
+
+| Actor | Capability assumed |
+|---|---|
+| Anonymous internet client | Can reach public endpoints at volume |
+| Malicious tenant | Valid account, full knowledge of the API, reads the source code |
+| Compromised API key or agent | Acts with a legitimate credential's scope |
+| Malicious content | Text in inputs, sources or tool results that tries to steer a model |
+| Malicious webhook or tool endpoint | Controls DNS, redirects, timing and response bodies |
+| Compromised dependency or CI job | Code execution at build or run time |
+| Insider or operator | Database or host access |
+
+## 3. Trust boundaries
+
+```
+ internet client / console / CLI / MCP client
+        |  (1) authentication, tenant resolution, limits
+        v
+      API  ----(2) tenant-scoped queries---->  PostgreSQL   (source of truth)
+        |                                          ^
+        | (3) operation reference only             | (4) fenced claim and commit
+        v                                          |
+      Redis ------------------------------------> worker
+                                                   |
+                          (5) prompts leave        |  (6) tool calls and webhooks leave
+                          v                        v
+                    model provider         customer endpoint / customer worker
+```
+
+Isolation failed at boundaries 1 and 2 until M0 put the tenant in every query. Boundary 3 is well designed: a forged or replayed job cannot authorise work, because eligibility is checked again in PostgreSQL. Boundary 6 does not exist yet and will be the most dangerous one when it does.
+
+## 4. Threats by category (STRIDE)
+
+Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned features).
+
+### Spoofing
+
+| Threat | Status | Control |
+|---|---|---|
+| Guessing the admin password | Mitigated (S-04, S-10) | Existing throttle, plus a per-IP limit and correct proxy handling (M0) |
+| Stolen session outlives a password change | Mitigated (S-07); no idle timeout yet | Hashed tokens and revocation (M0) |
+| Leaked API key | Open (S-08) | Expiry, rotation, last-used data, one-step revocation, recognisable prefix for secret scanners (M2) |
+| Forged approver identity in the request body | Mitigated | Identity comes from the credential; tested |
+| MCP token issued for another service | Future | Validate audience and issuer; never forward tokens (M4, M7) |
+| Forged webhook to a customer | Future | HMAC signature over id, timestamp and body (M3) |
+
+### Tampering
+
+| Threat | Status | Control |
+|---|---|---|
+| Cross-tenant modification through URL variants | Mitigated in one layer (S-01) | Tenant predicate in every query, route test matrix (M0); row-level security (M2) |
+| Stale worker commits after losing its lease | Mitigated | Fencing epochs |
+| Forged queue message | Mitigated | Claim is re-checked in PostgreSQL. Redis still needs authentication (S-06) |
+| Changing an approved payload | Mitigated | Hash match and immutability triggers |
+| Rewriting history | Partial (S-18) | Append-only trigger on `audit_events` (M2) |
+| Malicious dependency | Partial (S-13) | CI audit, lockfile policy, pinned actions, SBOM, provenance (M0, M5) |
+
+### Repudiation
+
+| Threat | Status | Control |
+|---|---|---|
+| A reviewer denies an approval | Mitigated | `decided_by` and decision id are stored |
+| An operator denies a reconciliation | Partial (S-17): actor recorded, reason not | Record actor and reason (M0) |
+| No trace of access or key changes | Open (S-09) | Tenant audit log (M2) |
+
+### Information disclosure
+
+| Threat | Status | Control |
+|---|---|---|
+| Cross-tenant reads | Mitigated in one layer (S-01) | As under tampering |
+| Usable sessions in a database backup | Mitigated (S-07) | Store hashes only (M0) |
+| Secrets in prompts, logs or traces | Partial | Structured logs with an allowlist of fields; payload capture off by default (M5) |
+| Response cache shared across tenants | Mitigated | Cache scope is run or workflow version, both owner-bound. Covered by a cross-tenant test |
+| Tenant content kept forever | Open (P-04) | Retention and deletion (M5, M7) |
+
+### Denial of service
+
+| Threat | Status | Control |
+|---|---|---|
+| Login flood blocks the event loop | Mitigated (S-04) | Asynchronous hashing with a concurrency cap (M0) |
+| Unlimited runs or spend | Partial (S-02): per-caller ceilings, counted per API process, no total spend cap | Rate limits, quotas, hard spend ceiling (basic in M0, per tenant in M2) |
+| One tenant fills the shared queue | Open (P-03) | Per-tenant concurrency and fair claiming (M2) |
+| Backlog amplification | Open (R-04) | Correct lost-delivery detection (M1) |
+| Expensive list queries | Open (P-01) | Keyset pagination and indexes (M1) |
+| PDF rendering exhausts memory | Partial (P-08) | Concurrency cap, separate role (M0 cap, M5 role) |
+
+### Elevation of privilege
+
+| Threat | Status | Control |
+|---|---|---|
+| Requester approves their own request | Open (S-12) | Separation-of-duties policy (M2) |
+| Broad scopes on every credential | Open (S-08) | Scoped keys per project and environment (M2) |
+| Customer code escapes into the platform | Avoided by design | Customer code runs in customer-operated workers, never in ours |
+| Container breakout as root | Partial (S-14): runs as `node` | Non-root user, read-only filesystem, dropped capabilities (M0 user, M5 rest) |
+| Crash switch through environment | Mitigated (S-05) | Remove evaluation hooks from the production entry point (M0) |
+
+## 5. Agent-specific threats
+
+Model output is untrusted input. No prompt wording is treated as a security control.
+
+| Threat | Rule |
+|---|---|
+| Injected text makes a model call a dangerous tool | Agent steps can call only read-only tools. Writes are separate steps with declared effect classes. Keep this rule in the SDK |
+| Injected text changes what gets published | Approval binds to a hash of the exact payload, and the reviewer sees that payload |
+| Tool arguments chosen by the model reach an internal service | Validate arguments against a schema, enforce egress policy outside the model, use tenant-scoped credentials |
+| Data exfiltration through tool arguments or rendered images | Destination allowlists per tool. The console must not load remote images from model output. Fixed in M0 (S-20) |
+| Runaway loops and spend | Turn limits, attempt deadlines and budgets that fail closed (R-02) |
+| An MCP client acts beyond the user's intent | Separate read, run and approve scopes. Approval and reconciliation are off by default for MCP credentials |
+| Workflow content returned through MCP steers the calling model | Return tenant content as clearly delimited data, never in tool descriptions or server instructions |
+
+## 6. Outbound requests (required before webhooks or HTTP tools ship)
+
+1. HTTPS only, ports 443 and 8443, no credentials in URLs.
+2. Resolve DNS once, reject private, loopback, link-local, multicast and metadata ranges in IPv4 and IPv6, then connect to the address that was checked.
+3. Do not follow redirects. If a tool needs them, apply every rule again at each hop.
+4. Limit connection time, total time and response size.
+5. Send from a network segment with no route to PostgreSQL, Redis or cloud metadata.
+6. Sign deliveries. Receivers reject timestamps more than five minutes old and deduplicate by event id.
+
+The existing `createHttpTargetValidator` satisfies only the allowlist part of these rules.
+
+## 7. OWASP API Security Top 10 (2023) mapping
+
+| Risk | State today |
+|---|---|
+| API1 Broken object level authorization | Passes the route test matrix; single layer until M2 (S-01, S-11) |
+| API2 Broken authentication | Partial (S-08) |
+| API3 Broken object property level authorization | No finding; schemas are explicit |
+| API4 Unrestricted resource consumption | Partial (S-02) |
+| API5 Broken function level authorization | Partial: two roles, self-approval (S-12) |
+| API6 Unrestricted access to sensitive business flows | Partial (S-02) |
+| API7 Server side request forgery | No exposure today; required design above |
+| API8 Security misconfiguration | Partial: no production deployment files yet (M5) |
+| API9 Improper inventory management | Fails: no OpenAPI, no versioning (D-03) |
+| API10 Unsafe consumption of APIs | Partial: provider responses are normalised and bounded by turn, and truncated output fails the step |
+
+## 8. Accepted risks
+
+| Risk | Reason |
+|---|---|
+| A person with write access to PostgreSQL can alter state | PostgreSQL is the trust root. Mitigated by access control, backups and later an external audit export |
+| Prompts are visible to the configured model provider | Inherent to the product; must be stated in customer terms |
+| A workflow author can approve in a single-person organisation | Separation of duties is a policy that organisations can enable |
