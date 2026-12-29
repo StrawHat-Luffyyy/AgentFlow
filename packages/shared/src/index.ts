@@ -319,6 +319,43 @@ export const createWorkflowSchema = z.object({
   description: z.string().trim().max(1_000).default(""),
 });
 
+/** What a caller may do. Every API route except the few that hold no tenant data names one. */
+export const apiScopes = [
+  "runs:read", "runs:write", "workflows:write", "approvals:decide", "effects:reconcile", "keys:manage", "audit:read",
+] as const;
+export type ApiScope = (typeof apiScopes)[number];
+
+/** Named sets of scopes (ARCHITECTURE.md, Decision 8). `runs:read` covers workflows and usage too. */
+export const apiRoles = {
+  viewer: ["runs:read"],
+  developer: ["runs:read", "runs:write", "workflows:write"],
+  operator: ["runs:read", "runs:write", "workflows:write", "effects:reconcile"],
+  reviewer: ["runs:read", "approvals:decide"],
+  admin: apiScopes,
+} as const satisfies Record<string, readonly ApiScope[]>;
+export type ApiRole = keyof typeof apiRoles;
+
+export const createApiKeySchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  role: z.enum(Object.keys(apiRoles) as [ApiRole, ...ApiRole[]]).optional(),
+  scopes: z.array(z.enum(apiScopes)).min(1).optional(),
+  /** Roles of approval steps the key may decide. */
+  reviewerRoles: z.array(z.string().trim().min(1).max(100)).max(20).default([]),
+  expiresAt: z.coerce.date().optional(),
+}).strict().superRefine((key, context) => {
+  if ((key.role === undefined) === (key.scopes === undefined)) {
+    context.addIssue({ code: "custom", path: ["scopes"], message: "Give either role or scopes" });
+  }
+  if (key.expiresAt && key.expiresAt.getTime() <= Date.now()) {
+    context.addIssue({ code: "custom", path: ["expiresAt"], message: "expiresAt must be in the future" });
+  }
+}).transform(({ role, scopes, ...key }) => ({ ...key, scopes: [...new Set<ApiScope>(scopes ?? apiRoles[role!])] }));
+
+export const rotateApiKeySchema = z.object({
+  /** How long the old key keeps working: a day unless given, at most a week, 0 = not at all. */
+  overlapMs: z.number().int().min(0).max(604_800_000).default(86_400_000),
+}).strict();
+
 export const createWorkflowVersionSchema = z.object({
   version: z.number().int().positive(),
   definition: workflowDefinitionSchema.default(defaultWorkflowDefinition),

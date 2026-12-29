@@ -2,11 +2,14 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import type { RequestHandler } from "express";
 import { withTransaction, type Database } from "@agentflow/db";
+import { authenticateApiKey, isApiKeyToken, personalTenant, recordAudit, type TenantScope } from "@agentflow/runtime";
+import { apiScopes, type ApiScope } from "@agentflow/shared";
 import { z } from "zod";
-import { createConcurrencyLimiter } from "./limiter.js";
+import { createConcurrencyLimiter, createRateLimiter } from "./limiter.js";
 
 export const credentialSchema = z.object({
-  id: z.string().min(1).max(200).refine((id) => id !== "legacy-unassigned"),
+  // `key:` ids belong to API keys.
+  id: z.string().min(1).max(200).refine((id) => id !== "legacy-unassigned" && !id.startsWith("key:")),
   tokenHash: z.string().regex(/^[a-f0-9]{64}$/),
   roles: z.array(z.string().min(1).max(100)),
   expiresAt: z.string().datetime().optional(),
@@ -15,9 +18,20 @@ export type Credential = z.infer<typeof credentialSchema>;
 
 export interface AuthenticatedPrincipal {
   id: string;
+  /** For an API key, the reviewer roles it holds. */
   roles: string[];
   username?: string;
+  scopes: readonly ApiScope[];
+  /** Set for an API key, which belongs to one environment. Anyone else acts in their personal one. */
+  tenant?: TenantScope;
 }
+
+/**
+ * Configured credentials and console users own their personal environment, so they may do anything
+ * in it except reconcile unknown effects, which has always taken the operator role.
+ */
+const ownerScopes = (roles: readonly string[]): ApiScope[] =>
+  apiScopes.filter((scope) => scope !== "effects:reconcile" || roles.includes("operator"));
 
 export function readCredentials(value = process.env.AGENTFLOW_AUTH_CREDENTIALS): Credential[] {
   const credentials = z.array(credentialSchema).parse(JSON.parse(value ?? "[]"));
@@ -182,7 +196,10 @@ export async function ensureAdminUser(
          updated_at = NOW()`,
       [id, username, passwordHash, ["research-reviewer", "operator"]],
     );
-    if (!unchanged) await transaction.query("DELETE FROM web_sessions WHERE user_id = $1", [id]);
+    if (!unchanged) {
+      await transaction.query("DELETE FROM web_sessions WHERE user_id = $1", [id]);
+      await recordAudit(transaction, await personalTenant(transaction, id), { id: null }, { action: "PASSWORD_CHANGED", target: id });
+    }
   });
 }
 
@@ -190,12 +207,30 @@ export function authenticationMiddleware(
   database: Database,
   credentials: readonly Credential[],
 ): RequestHandler {
+  // A client left with a dead key may retry forever; its owner needs to see that, not every attempt.
+  const alreadyReported = createRateLimiter(1);
   return async (request, response, next) => {
     const authHeader = request.header("authorization");
     if (authHeader) {
       const match = /^Bearer ([^\s]+)$/i.exec(authHeader);
       if (!match) {
         response.setHeader("WWW-Authenticate", "Bearer");
+        response.status(401).json({ error: "UNAUTHENTICATED" });
+        return;
+      }
+      if (isApiKeyToken(match[1]!)) {
+        const check = await authenticateApiKey(database, match[1]!);
+        if (check.outcome === "accepted") {
+          response.locals.principal = {
+            id: `key:${check.id}`, roles: [...check.grant.reviewerRoles], scopes: check.grant.scopes, tenant: check.tenant,
+          } satisfies AuthenticatedPrincipal;
+          return next();
+        }
+        if (check.outcome === "refused" && alreadyReported(check.id) === 0) {
+          await recordAudit(database, check.tenant,
+            { id: `key:${check.id}`, address: request.ip, requestId: response.locals.requestId },
+            { action: "API_KEY_REFUSED", target: `key:${check.id}`, detail: { reason: check.reason } });
+        }
         response.status(401).json({ error: "UNAUTHENTICATED" });
         return;
       }
@@ -208,7 +243,9 @@ export function authenticationMiddleware(
         response.status(401).json({ error: "UNAUTHENTICATED" });
         return;
       }
-      response.locals.principal = { id: principal.id, roles: principal.roles };
+      response.locals.principal = {
+        id: principal.id, roles: principal.roles, scopes: ownerScopes(principal.roles),
+      } satisfies AuthenticatedPrincipal;
       return next();
     }
 
@@ -233,7 +270,8 @@ export function authenticationMiddleware(
           id: user.id,
           roles: user.roles,
           username: user.username,
-        };
+          scopes: ownerScopes(user.roles),
+        } satisfies AuthenticatedPrincipal;
         return next();
       }
       // An expired session is useless from here on; drop its row rather than leave it behind.

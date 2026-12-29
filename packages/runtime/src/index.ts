@@ -2,6 +2,7 @@
 export {
   NotFoundError,
   ConflictError,
+  ForbiddenError,
   QuotaExceededError,
   RetryableOperationError,
   PermanentOperationError,
@@ -107,3 +108,15 @@ export {
   getRunHarnessOperations,
 } from "./harness-ops.js";
 export { claimedWork, lockClaim, type ClaimIdentity } from "./fence.js";
+export {
+  type ApiKey,
+  type ApiKeyCheck,
+  type ApiKeyGrant,
+  authenticateApiKey,
+  createApiKey,
+  isApiKeyToken,
+  listApiKeys,
+  revokeApiKey,
+  rotateApiKey,
+} from "./api-keys.js";
+export { type AuditAction, type AuditActor, type AuditEntry, listAuditLog, recordAudit } from "./audit-log.js";

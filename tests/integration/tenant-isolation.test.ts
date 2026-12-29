@@ -89,6 +89,9 @@ beforeAll(async () => {
   const approval = (await call("a", "GET", `/runs/${runId}/approvals`)).json().approvals[0];
   Object.assign(ids, { workflows: workflow.id, runs: runId, approvals: approval.id, proposalHash: approval.proposalHash, payloadHash: approval.payloadHash });
 
+  const issued = (await call("a", "POST", "/api-keys", { name: "tenant-a-secret", role: "viewer" })).json();
+  ids["api-keys"] = issued.key.id;
+
   // A tool execution awaiting reconciliation, written directly: only a crash produces one.
   const step = run.steps[0].id as string;
   const attempt = randomUUID(), record = randomUUID();
@@ -137,11 +140,12 @@ describe("tenant isolation", () => {
   });
 
   it("omits another tenant's resources from every list", async () => {
-    for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`]) {
+    for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`, "/api-keys", "/audit-log"]) {
       const response = await call("b", "GET", path);
       expect(response.status).toBe(200);
       expect(response.text).not.toContain(runId);
       expect(response.text).not.toContain(ids.workflows);
+      expect(response.text).not.toContain(ids["api-keys"]);
     }
   });
 

@@ -59,7 +59,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 |---|---|---|
 | Guessing the admin password | Mitigated (S-04, S-10) | Existing throttle, plus a per-IP limit and correct proxy handling (M0) |
 | Stolen session outlives a password change | Mitigated (S-07); no idle timeout yet | Hashed tokens and revocation (M0) |
-| Leaked API key | Open (S-08) | Expiry, rotation, last-used data, one-step revocation, recognisable prefix for secret scanners (M2) |
+| Leaked API key | Mitigated (S-08). Keys that a leaked admin key created must be revoked separately | Expiry, rotation, last-used data, one-step revocation, recognisable prefix for secret scanners (M2) |
 | Forged approver identity in the request body | Mitigated | Identity comes from the credential; tested |
 | MCP token issued for another service | Future | Validate audience and issuer; never forward tokens (M4, M7) |
 | Forged webhook to a customer | Future | HMAC signature over id, timestamp and body (M3) |
@@ -72,7 +72,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Stale worker commits after losing its lease | Mitigated | Fencing epochs |
 | Forged queue message | Mitigated | Claim is re-checked in PostgreSQL. Redis still needs authentication (S-06) |
 | Changing an approved payload | Mitigated | Hash match and immutability triggers |
-| Rewriting history | Partial (S-18) | Append-only trigger on `audit_events` (M2) |
+| Rewriting history | Mitigated against the application (S-18). The role that owns the tables can still turn triggers off | Append-only triggers on `audit_events` and `audit_log`; a separate application role (M2) |
 | Malicious dependency | Partial (S-13) | CI audit, lockfile policy, pinned actions, SBOM, provenance (M0, M5) |
 
 ### Repudiation
@@ -81,7 +81,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 |---|---|---|
 | A reviewer denies an approval | Mitigated | `decided_by` and decision id are stored |
 | An operator denies a reconciliation | Partial (S-17): actor recorded, reason not | Record actor and reason (M0) |
-| No trace of access or key changes | Open (S-09) | Tenant audit log (M2) |
+| No trace of access or key changes | Mitigated (S-09). Unknown tokens and ids of other tenants are refused but not recorded | Tenant audit log |
 
 ### Information disclosure
 
@@ -109,7 +109,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Threat | Status | Control |
 |---|---|---|
 | Requester approves their own request | Open (S-12) | Separation-of-duties policy (M2) |
-| Broad scopes on every credential | Open (S-08) | Scoped keys per project and environment (M2) |
+| Broad scopes on every credential | Partial (S-08): keys are scoped; configured credentials and console users hold nearly everything in their environment | Scoped keys, member roles (M2) |
 | Customer code escapes into the platform | Avoided by design | Customer code runs in customer-operated workers, never in ours |
 | Container breakout as root | Partial (S-14): runs as `node` | Non-root user, read-only filesystem, dropped capabilities (M0 user, M5 rest) |
 | Crash switch through environment | Mitigated (S-05) | Remove evaluation hooks from the production entry point (M0) |

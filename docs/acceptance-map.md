@@ -18,13 +18,13 @@ The prior simulator remains available as `eval:simulate` for model exploration. 
 ## Authentication
 
 Configure `AGENTFLOW_AUTH_CREDENTIALS` as a JSON array of `{id, tokenHash, roles, expiresAt?}`.
-`tokenHash` is the lowercase SHA-256 digest of a cryptographically random bearer token (at least 32 random bytes recommended). `id` is a stable owner identity. Roles are assigned by the server configuration; HTTP reviewer headers are ignored. `expiresAt`, when present, is an ISO UTC timestamp. Remove a credential and restart the API to revoke it. No anonymous API fallback is provided. Health/readiness endpoints are public.
+`tokenHash` is the lowercase SHA-256 digest of a cryptographically random bearer token (at least 32 random bytes recommended). `id` is a stable owner identity. Roles are assigned by the server configuration; HTTP reviewer headers are ignored. `expiresAt`, when present, is an ISO UTC timestamp. Remove a credential and restart the API to revoke it, or issue API keys (`POST /api-keys`), which can be revoked at once. An `id` may not start with `key:`. No anonymous API fallback is provided. Health/readiness endpoints are public.
 
 The web console signs in with a username and password (the `acceptance-owner` account provisioned from `AGENTFLOW_ADMIN_PASSWORD`) and holds an HttpOnly session cookie, `agentflow_session`, valid for 7 days. The CLI and all other clients send `Authorization: Bearer <token>`. Use HTTPS outside loopback; the cookie is marked `Secure` in production and on any login made over HTTPS. Failed logins are throttled per client IP and username (5 per 15 minutes, in memory per API process). The same owner may have multiple scoped credentials; this small MVP does not implement delegated sharing, self-service accounts, or an identity-provider administration UI.
 
 Existing workflows migrate to `legacy-unassigned`. No credential can use that reserved identity. A trusted database operator must explicitly assign those workflows to the intended owner. Once assigned, ownership cannot be changed by ordinary updates. Since migration `0020_tenancy.sql`, each owner has a personal organisation with one project and one environment, and every row carries that tenant. Assigning an unassigned workflow (`UPDATE workflows SET owner_id = ...`, as the role that owns the tables) moves its versions, runs and their records to the new owner's environment in the same transaction. It locks those tables while it runs. Workflow names are unique within an environment.
 
-Approving requires ownership and the exact persisted reviewer role. Reconciliation additionally requires the `operator` role. The API derives reviewer identity from the verified token, not from request fields.
+Approving requires access to the environment, the `approvals:decide` scope and the exact persisted reviewer role. Reconciliation requires the `effects:reconcile` scope, which for a configured credential comes with the `operator` role. The API derives reviewer identity from the verified token, not from request fields.
 
 ## Evidence boundaries
 

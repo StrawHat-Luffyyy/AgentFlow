@@ -145,6 +145,7 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** Format `af_<env>_<id>_<secret>`. The database stores the id and a SHA-256 of the secret. Keys belong to one environment and carry scopes, an optional expiry and a last-used time. Rotation permits two active keys.
 **Reason.** The secret is long and random, so a fast hash is appropriate. The prefix allows secret scanning. `AGENTFLOW_AUTH_CREDENTIALS` remains as a bootstrap method for self-hosting.
+**Status.** Keys exist since migration 0021. The roles below exist as named sets of scopes for keys, except Owner. Members cannot be given a role yet. Reviewer reads every run in its environment, not only those awaiting review, and also needs the reviewer role that the approval step names.
 
 | Role | Permissions |
 |---|---|

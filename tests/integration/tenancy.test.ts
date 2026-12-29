@@ -19,6 +19,7 @@ const untenanted = [
   "agentflow_migrations", "organizations", "projects", "environments",
   "web_users", "web_sessions", // people, until memberships replace them
   "worker_heartbeats", "research_sources", // the installation's own
+  "audit_log", // a sign-in that named no known user has no tenant
   "controlled_publication_effects", // the evaluation's receiver, not part of the engine
 ];
 

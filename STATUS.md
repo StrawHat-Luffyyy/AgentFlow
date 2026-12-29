@@ -8,7 +8,7 @@ Last updated: 2026-12-29, on branch `feature/m2-tenants-and-identity`. Update th
 |---|---|
 | Phase | M0 complete. M1 implemented, in review. M2 started, on a branch stacked on M1 |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge M1. In M2: API keys, roles and the audit log |
+| Next | Merge M1. In M2: row-level security, then members and invitations |
 
 ## Milestones
 
@@ -28,9 +28,9 @@ Last updated: 2026-12-29, on branch `feature/m2-tenants-and-identity`. Update th
 | Item | State |
 |---|---|
 | Organisations, projects, environments, tenant columns and backfill | Done |
-| Scoped, expiring, rotatable API keys (S-08) | Not started |
-| Members, invitations and roles (S-08) | Not started |
-| Append-only audit log (S-09, S-18) | Not started |
+| Scoped, expiring, rotatable API keys (S-08) | Done in the API. The CLI and console cannot manage keys yet |
+| Members, invitations and roles (S-08) | Roles exist for API keys. Members and invitations not started |
+| Append-only audit log (S-09, S-18) | Done for sign-in, refused access and keys. No retention limit yet (M5) |
 | Row-level security (S-11) | Not started |
 | Quotas and fair claiming per environment (S-02, P-03) | Not started. The open-run limit now counts per environment |
 | Separation of duties for approvals (S-12) | Not started |
@@ -62,6 +62,8 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 ### Behaviour changes to know about
 
+- The request limit counts per environment, so issuing more API keys does not raise it.
+- Refused requests, dead keys and sign-ins are written to `audit_log` with the client's address. `audit_events` and `audit_log` refuse changes.
 - Migration 0020 rewrites every tenant-owned row once and locks those tables until it commits. The API applies it on start, so plan a pause on a large database. It took 38 s for 200,000 runs with 1.0 million steps and events on a laptop.
 - An approval's waiting time no longer counts towards the run's deadline. Waiting for reconciliation still does.
 - `GET /runs` counts at most 10,000 runs in `total` and returns `nextCursor`.
@@ -92,7 +94,7 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 |---|---|
 | Typecheck | Pass |
 | Unit | 380 passed |
-| Integration | 130 passed, 6 live-provider tests skipped |
+| Integration | 143 passed, 6 live-provider tests skipped |
 | Browser | 10 passed |
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
@@ -112,3 +114,4 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-29:** The owner chose Apache-2.0. Added LICENSE and THIRD_PARTY_NOTICES.
 - **2026-12-29:** M1 implemented. Added the load and fault harness (`pnpm eval:load`) and recorded its first results.
 - **2026-12-29:** M2 started with the tenancy schema (migration 0020). The backfill was rehearsed on a copy of a development database: 9 workflows and 23 runs, every existing column unchanged.
+- **2026-12-29:** Added API keys with scopes, and the audit log (migration 0021).
