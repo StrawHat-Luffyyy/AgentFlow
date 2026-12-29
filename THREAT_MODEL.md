@@ -2,7 +2,7 @@
 
 Assumption: AgentFlow is reachable from the public internet and used by clients who do not trust each other. Finding ids (S-01, R-02 and so on) refer to [AUDIT.md](AUDIT.md). Milestones (M0 to M7) refer to [ROADMAP.md](ROADMAP.md).
 
-> The same disclosure note as in AUDIT.md applies: do not push this file before M0 lands.
+> The disclosure note in AUDIT.md applies here too.
 
 Review this document whenever a new entry point, credential type, tenant-supplied URL or code-execution path is added.
 

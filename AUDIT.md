@@ -4,7 +4,7 @@ Audited revision: `c7f3b85` (main), 2026-12-29. Scope: every package and app in 
 
 This document records what is wrong or missing. The order of work is in [ROADMAP.md](ROADMAP.md), the target design in [ARCHITECTURE.md](ARCHITECTURE.md), and the attacker's view in [THREAT_MODEL.md](THREAT_MODEL.md).
 
-> **Disclosure note.** Findings S-01 to S-05 describe unpatched weaknesses with enough detail to exploit them. The repository is public. Do not push this file before milestone M0 has landed.
+> **Disclosure note.** This file was held back until the M0 fixes were merged. Versions before `9df6915` remain exploitable through findings S-01 to S-05, so update any running copy.
 
 > **Update, 2026-12-29.** M0 fixes most of the P0 findings below; [STATUS.md](STATUS.md) lists the state of each. The text describes the code at `c7f3b85`, before those fixes, and is kept as the record of what was found.
 

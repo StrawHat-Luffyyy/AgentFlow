@@ -6,7 +6,7 @@ Last updated: 2026-12-29, on branch `feature/m1-dependable-at-load`. Update this
 
 | | |
 |---|---|
-| Phase | M0 merged. M1 implemented on a branch, not yet merged. Owner decisions outstanding |
+| Phase | M0 complete. M1 implemented, in review |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
 | Next | Merge M1, then start M2 in [ROADMAP.md](ROADMAP.md) |
 
@@ -14,7 +14,7 @@ Last updated: 2026-12-29, on branch `feature/m1-dependable-at-load`. Update this
 
 | Milestone | State |
 |---|---|
-| M0 Safe foundation | Merged, CI passed. Open: licence |
+| M0 Safe foundation | Done |
 | M1 Dependable at load | Code complete, targets measured. One target missed: delay behind another tenant's backlog (M2) |
 | M2 Tenants and identity | Not started |
 | M3 Developer platform | Not started |
@@ -35,9 +35,9 @@ Last updated: 2026-12-29, on branch `feature/m1-dependable-at-load`. Update this
 | S-06 | Exposed default infrastructure | Fixed for the bundled files. A production Compose file is in M5 |
 | R-01 | Pause fails the run during a model call | Fixed |
 | R-02 | Cost budget not enforced for resolved model ids | Fixed |
-| O-01 | No CI | Fixed. Passed on the M0 pull request; not yet run on M1 |
+| O-01 | No CI | Fixed. The checks are not required, so GitHub allows a merge while they fail |
 | D-01 | No custom step handlers | Open, planned for M3 |
-| D-02 | No licence | Open, needs an owner decision |
+| D-02 | No licence | Fixed: Apache-2.0 |
 
 Also fixed in M0: R-03, R-07, R-08, R-11, R-12, S-07 (no idle timeout yet), S-10, S-15, S-17 (actor recorded, reason not), S-20, P-08 (cap only), M-04 and M-05. S-14 is partly fixed: the image runs as an unprivileged user without development packages.
 
@@ -66,8 +66,8 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
-| Licence | Apache-2.0 | M0 |
-| Enable GitHub Actions and private vulnerability reporting | Yes to both | M0 |
+| Turn on private vulnerability reporting, which SECURITY.md relies on and which is off | Yes | M0 |
+| Require the CI checks before merging to `main` | Yes | M1 |
 | npm organisation and package names | Reserve before M3 ends | M3 |
 | Authorisation server for a hosted service | Compare options at the start of M7 | M7 |
 | Hosting, billing and email providers | Compare options at the start of M7 | M7 |
@@ -83,7 +83,7 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
 | Docker image (M0, not repeated for M1) | Builds (747 MB, was 1.2 GB); API ready and worker running as `node` |
-| CI workflow | Passed on the M0 pull request. Not run for M1, which is not pushed |
+| CI workflow | Passed on the M0 pull request and on `main`. For M1, see its pull request |
 | Dependency audit (M0, not repeated for M1) | 4 moderate; was 3 critical, 5 high, 12 moderate, 1 low |
 | Secret scan of the git history (M0, not repeated for M1) | No findings (gitleaks 8.30.1) |
 | Load targets | Six met, one missed. No accepted run was lost in 10,005 crashes, but 17 used up their attempts and failed, which the harness counts as a miss. See [ARCHITECTURE.md](ARCHITECTURE.md#8-service-targets) |
@@ -93,4 +93,6 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 - **2026-12-29:** Audit completed. Added AUDIT, THREAT_MODEL, SECURITY, ARCHITECTURE, ROADMAP, STATUS and AGENTS. No runtime code changed.
 - **2026-12-29:** M0 implemented. Each reproduced finding in its scope has a regression test.
+- **2026-12-29:** M0 merged as `9df6915`. Published the audit and threat model, which were held back until the fixes were on `main`.
+- **2026-12-29:** The owner chose Apache-2.0. Added LICENSE and THIRD_PARTY_NOTICES.
 - **2026-12-29:** M1 implemented. Added the load and fault harness (`pnpm eval:load`) and recorded its first results.
