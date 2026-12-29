@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { z } from "zod";
-import { HarnessValidationError } from "./errors.js";
+import { HarnessValidationError, ToolTimeoutError } from "./errors.js";
 import type {
   JsonObject,
   LLMProvider,
@@ -12,6 +12,8 @@ import type {
 } from "./types.js";
 
 const toolName = z.string().min(1).max(128).regex(/^[a-zA-Z][a-zA-Z0-9_.-]*$/);
+
+export const defaultToolTimeoutMs = 30_000;
 
 export class ProviderRegistry {
   readonly #providers = new Map<string, LLMProvider>();
@@ -96,8 +98,7 @@ export class ToolRegistry {
     const validated = this.validateCall(call, allowlist);
     const tool = this.get(validated.name);
     const input = tool.inputSchema.parse(validated.arguments);
-    await tool.validateTarget?.(input, context);
-    const output = await tool.execute(input, context);
+    const output = await this.#executeInTime(tool, input, context);
     const parsedOutput = tool.outputSchema.safeParse(output);
     if (!parsedOutput.success) {
       throw new HarnessValidationError(
@@ -112,6 +113,39 @@ export class ToolRegistry {
       version: tool.version,
       output: parsedOutput.data,
     };
+  }
+
+  /**
+   * Rejects as soon as the time limit, the attempt deadline or the caller's signal ends the call,
+   * whether or not the tool reacts. The tool receives the same signal, so it can stop its own work.
+   */
+  async #executeInTime(tool: ToolDefinition, input: unknown, context: ToolExecutionContext): Promise<unknown> {
+    const timeoutMs = Math.max(0, Math.min(
+      tool.timeoutMs ?? defaultToolTimeoutMs,
+      context.deadlineAt.getTime() - Date.now(),
+    ));
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new ToolTimeoutError(tool.name, timeoutMs)), timeoutMs);
+    const signal = context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal;
+    const call = async () => {
+      signal.throwIfAborted();
+      await tool.validateTarget?.(input, { ...context, signal });
+      signal.throwIfAborted();
+      return tool.execute(input, { ...context, signal });
+    };
+    let stop: (() => void) | undefined;
+    try {
+      return await Promise.race([
+        call(),
+        new Promise<never>((_resolve, reject) => {
+          stop = () => reject(signal.reason as Error);
+          signal.addEventListener("abort", stop, { once: true });
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      if (stop) signal.removeEventListener("abort", stop);
+    }
   }
 
   #resolveAllowlist(allowlist: readonly string[]): ToolDefinition[] {

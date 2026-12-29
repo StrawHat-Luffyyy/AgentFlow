@@ -1,5 +1,7 @@
 import type { Database } from "@agentflow/db";
 import { repairScheduling, type SchedulingRepairResult } from "@agentflow/runtime";
+import type { Queue } from "bullmq";
+import { pendingDeliveries } from "./deliveries.js";
 
 export interface RecoveryScheduler {
   repairOnce(): Promise<SchedulingRepairResult>;
@@ -11,13 +13,16 @@ export function createRecoveryScheduler(
   database: Database,
   pollMs: number,
   dispatchRecoveryMs: number,
+  queue: Queue,
 ): RecoveryScheduler {
   let timer: NodeJS.Timeout | undefined;
   let stopping = false;
   let activeRepair: Promise<SchedulingRepairResult> | undefined;
 
   async function repairOnce(): Promise<SchedulingRepairResult> {
-    return repairScheduling(database, dispatchRecoveryMs);
+    return repairScheduling(database, dispatchRecoveryMs, {
+      pendingDeliveries: (jobs) => pendingDeliveries(queue, jobs, dispatchRecoveryMs),
+    });
   }
 
   async function tick(): Promise<void> {

@@ -24,6 +24,7 @@ const transientErrorCodes = new Set([
   "ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "EAI_AGAIN",
   "55P03", // lock_not_available
   "57014", // query_canceled (statement timeout)
+  "25P03", // idle_in_transaction_session_timeout
   "57P01", "57P02", "57P03", // server shutting down, crashed, or starting
 ]);
 
@@ -31,9 +32,10 @@ const transientErrorCodes = new Set([
 const transientSqlStateClass = /^(?:08|40|53)[0-9A-Z]{3}$/;
 
 /** node-postgres reports a dropped or unavailable connection without a code. */
-const connectionLostMessage = /^(?:Connection terminated|timeout exceeded when trying to connect)/;
+const connectionLostMessage = /^(?:Connection terminated|timeout exceeded when trying to connect|Query read timeout)/;
 
-function isTransientInfrastructureError(error: unknown): boolean {
+/** PostgreSQL or the network failed in a way that may pass: the same request can succeed later. */
+export function isTransientInfrastructureError(error: unknown): boolean {
   let current = error;
   for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
     const code = (current as { code?: unknown }).code;
@@ -317,10 +319,6 @@ export async function settleOperationFailure(
   });
 }
 
-/**
- * Repairs database-authoritative work that can no longer make progress.
- * Every mutation and replacement outbox intent is committed atomically.
- */
 /**
  * Terminates an OPEN run inside the caller's transaction: fails the running attempt and
  * every open step, cancels pending approvals, marks in-flight tool executions and

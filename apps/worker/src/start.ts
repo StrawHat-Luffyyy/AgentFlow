@@ -1,5 +1,5 @@
 import { telemetry } from "./instrumentation.js";
-import { loadConfig } from "@agentflow/config";
+import { databaseOptions, loadConfig } from "@agentflow/config";
 import { createDatabase, migrate } from "@agentflow/db";
 import {
   AgentHarness,
@@ -11,7 +11,7 @@ import {
 import { readSourceTool, ScriptedResearchProvider, ScriptedToolResearchProvider } from "@agentflow/research";
 import { recordWorkerHeartbeat, type ExecutionFaultHooks } from "@agentflow/runtime";
 import type { ConnectionOptions } from "bullmq";
-import { advertisedProviders, startHeartbeat } from "./heartbeat.js";
+import { advertisedProviders, processWorkerId, startHeartbeat } from "./heartbeat.js";
 import { createOperationWorker } from "./worker.js";
 
 function redisConnection(redisUrl: string): ConnectionOptions {
@@ -30,7 +30,8 @@ function redisConnection(redisUrl: string): ConnectionOptions {
  */
 export async function startWorkerProcess(options: { faultHooks?: ExecutionFaultHooks } = {}): Promise<void> {
   const config = loadConfig();
-  const database = createDatabase(config.DATABASE_URL);
+  const workerId = processWorkerId(config.WORKER_ID);
+  const database = createDatabase(config.DATABASE_URL, databaseOptions(config));
   await migrate(database);
 
   const providers = new ProviderRegistry();
@@ -56,7 +57,7 @@ export async function startWorkerProcess(options: { faultHooks?: ExecutionFaultH
   const worker = createOperationWorker({
     database,
     connection: redisConnection(config.REDIS_URL),
-    workerId: config.WORKER_ID,
+    workerId,
     leaseMs: config.OPERATION_LEASE_MS,
     attemptTimeoutMs: config.ATTEMPT_TIMEOUT_MS,
     heartbeatMs: config.LEASE_HEARTBEAT_MS,
@@ -75,7 +76,7 @@ export async function startWorkerProcess(options: { faultHooks?: ExecutionFaultH
   worker.on("error", (error) => {
     console.error("Operation worker error", error);
   });
-  console.log(`AgentFlow worker ${config.WORKER_ID} started`);
+  console.log(`AgentFlow worker ${workerId} started`);
 
   // Advisory readiness for the operations UI only; execution never reads it.
   const heartbeat = startHeartbeat({
@@ -85,7 +86,7 @@ export async function startWorkerProcess(options: { faultHooks?: ExecutionFaultH
       "scripted-research": ["cloud-comparison-scripted-v1"],
       "scripted-tool-research": ["tool-research-scripted-v1"],
     }),
-    write: (advertised) => recordWorkerHeartbeat(database, { workerId: config.WORKER_ID, providers: advertised }),
+    write: (advertised) => recordWorkerHeartbeat(database, { workerId, providers: advertised }),
   });
 
   let shuttingDown = false;

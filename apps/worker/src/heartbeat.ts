@@ -1,5 +1,14 @@
+import { randomUUID } from "node:crypto";
 import type { ProviderRegistry } from "@agentflow/harness";
 import type { AdvertisedProvider } from "@agentflow/runtime";
+
+/**
+ * The id of this process. WORKER_ID names a deployment's worker and its replicas share it, but the
+ * lease owner and the heartbeat row need an id no other process has, a restarted one included.
+ */
+export function processWorkerId(configuredId: string): string {
+  return `${configuredId}-${randomUUID().slice(0, 8)}`;
+}
 
 /** The providers this worker can execute, as advertised to the operations UI. */
 export function advertisedProviders(

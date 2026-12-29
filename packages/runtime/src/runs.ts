@@ -118,7 +118,7 @@ async function createRunOnce(
             max_cost_usd: string | null;
           }>(
             `SELECT wr.id, wr.workflow_version_id, wr.input_hash,
-               EXTRACT(EPOCH FROM (wr.deadline_at - wr.created_at)) * 1000 AS deadline_ms,
+               EXTRACT(EPOCH FROM (wr.deadline_at - wr.created_at)) * 1000 - wr.approval_wait_ms AS deadline_ms,
                ws.max_attempts, ws.retry_initial_ms, ws.retry_multiplier, ws.retry_cap_ms,
                wr.max_tokens, wr.max_cost_usd
              FROM workflow_runs wr
@@ -166,20 +166,6 @@ async function createRunOnce(
           if (step.kind !== "AGENT" || !limits.allowedModels) continue;
           if (!isModelAllowed(limits.allowedModels, step.provider, step.model)) {
             throw new ConflictError(`Model ${step.provider}/${step.model} is not enabled on this installation (AGENTFLOW_ALLOWED_MODELS)`);
-          }
-        }
-        if (limits.maxOpenRuns !== undefined) {
-          // Serializes run creation per owner, so concurrent requests cannot all see the last free place.
-          await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`run-quota:${tenant.ownerId}`]);
-          const open = await transaction.query<{ count: number }>(
-            `SELECT count(*)::integer AS count FROM workflow_runs wr
-             JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-             JOIN workflows w ON w.id = wv.workflow_id
-             WHERE wr.lifecycle = 'OPEN' AND w.owner_id = $1`,
-            [tenant.ownerId],
-          );
-          if (open.rows[0]!.count >= limits.maxOpenRuns) {
-            throw new QuotaExceededError(`This account already has ${limits.maxOpenRuns} open runs, the most allowed`);
           }
         }
         // A cost budget needs a configured price for every model this version can call;
@@ -261,7 +247,24 @@ async function createRunOnce(
             }),
           ],
         );
-        return loadRun(transaction, runId);
+        const run = await loadRun(transaction, runId);
+        if (limits.maxOpenRuns !== undefined) {
+          // Serializes creation per owner, so concurrent requests cannot all take the last free place.
+          // It comes last, because an owner's other creations wait from here to the commit. The count
+          // includes this run, which a refusal rolls back.
+          await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`run-quota:${tenant.ownerId}`]);
+          const open = await transaction.query<{ count: number }>(
+            `SELECT count(*)::integer AS count FROM workflow_runs wr
+             JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
+             JOIN workflows w ON w.id = wv.workflow_id
+             WHERE wr.lifecycle = 'OPEN' AND w.owner_id = $1`,
+            [tenant.ownerId],
+          );
+          if (open.rows[0]!.count > limits.maxOpenRuns) {
+            throw new QuotaExceededError(`This account already has ${limits.maxOpenRuns} open runs, the most allowed`);
+          }
+        }
+        return run;
       });
     } finally {
       span.end();
@@ -269,9 +272,21 @@ async function createRunOnce(
   });
 }
 
+/**
+ * When the run would time out. The deadline does not run while an approval is pending; the wait
+ * is added to deadline_at when the approval is decided, and until then only here.
+ */
+function deadlineAtSql(runAlias: string): string {
+  return `(${runAlias}.deadline_at + COALESCE((SELECT now() - pending.created_at FROM approvals pending
+    WHERE pending.run_id = ${runAlias}.id AND pending.status = 'PENDING'
+    ORDER BY pending.created_at DESC LIMIT 1), interval '0'))`;
+}
+
 export interface ListRunsOptions {
   limit?: number;
   offset?: number;
+  /** Continue after the last run of an earlier page: that page's `nextCursor`. */
+  cursor?: string;
   ownerId: string;
   /** Public statuses to include (as returned in `publicStatus`); empty or absent means all. */
   statuses?: readonly string[];
@@ -281,100 +296,147 @@ export interface ListRunsOptions {
   createdTo?: Date;
 }
 
-/** SQL mirror of derivePublicStatus, so the runs list can be filtered by public status in the database. */
-const publicStatusSql = `CASE
-  WHEN wr.lifecycle <> 'OPEN' THEN wr.lifecycle
-  WHEN wr.control IN ('PAUSED', 'PAUSE_REQUESTED') THEN wr.control
-  WHEN wr.control = 'CANCEL_REQUESTED' THEN 'CANCEL_REQUESTED'
+/** Creation time in microseconds and id of the last run of a page: its place in the listing order. */
+export const runCursorPattern = /^\d{1,16}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Counting stops here, so listing a tenant's runs does not cost more as its history grows. */
+const maxCountedRuns = 10_000;
+
+const terminalLifecycles = ["SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT", "BUDGET_EXCEEDED"];
+
+/** SQL mirror of derivePublicStatus for OPEN runs, so the runs list can be filtered in the database. */
+const openStatusSql = `CASE
+  WHEN wr.control IN ('PAUSED', 'PAUSE_REQUESTED', 'CANCEL_REQUESTED') THEN wr.control
   WHEN wr.wait_reason = 'RECONCILIATION' THEN 'NEEDS_ATTENTION'
   WHEN wr.wait_reason = 'APPROVAL' THEN 'WAITING_APPROVAL'
   WHEN wr.wait_reason = 'RETRY' THEN 'RETRY_WAIT'
-  WHEN COALESCE(step_stats.has_running, false) THEN 'RUNNING'
+  WHEN EXISTS (SELECT 1 FROM workflow_steps ws WHERE ws.run_id = wr.id AND ws.status = 'RUNNING') THEN 'RUNNING'
   ELSE 'QUEUED' END`;
 
+/**
+ * A tenant's runs, newest first. The page is chosen before anything is joined or added up:
+ * workflow_runs_listing_idx yields the newest runs of one version in one lifecycle, so the query
+ * takes at most a page from each such pair the tenant has and merges them.
+ */
 export async function listRuns(database: Queryable, options: ListRunsOptions) {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
   const offset = Math.max(options.offset ?? 0, 0);
-  const statuses = options.statuses && options.statuses.length > 0 ? [...options.statuses] : null;
-  // One filtered relation feeds both the page and the total, so they always agree.
-  const filtered = `
-    WITH listed AS (
-      SELECT wr.id, wr.workflow_version_id AS "workflowVersionId",
+  const statuses = options.statuses && options.statuses.length > 0 ? options.statuses : null;
+  const openStatuses = statuses?.filter((status) => !terminalLifecycles.includes(status));
+  const lifecycles = [
+    ...terminalLifecycles.filter((lifecycle) => !statuses || statuses.includes(lifecycle)),
+    ...(openStatuses && openStatuses.length === 0 ? [] : ["OPEN"]),
+  ];
+
+  const parameters: unknown[] = [];
+  const bind = (value: unknown) => `$${parameters.push(value)}`;
+  const versions = `SELECT wv.id AS version_id, lifecycle
+    FROM workflows w JOIN workflow_versions wv ON wv.workflow_id = w.id
+    CROSS JOIN unnest(${bind(lifecycles)}::text[]) AS lifecycle
+    WHERE w.owner_id = ${bind(options.ownerId)}${options.workflowId ? ` AND w.id = ${bind(options.workflowId)}` : ""}`;
+  const matches = [
+    "wr.workflow_version_id = scope.version_id AND wr.lifecycle = scope.lifecycle",
+    ...(options.createdFrom ? [`wr.created_at >= ${bind(options.createdFrom.toISOString())}`] : []),
+    ...(options.createdTo ? [`wr.created_at < ${bind(options.createdTo.toISOString())}`] : []),
+    ...(openStatuses && openStatuses.length > 0
+      ? [`(wr.lifecycle <> 'OPEN' OR ${openStatusSql} = ANY(${bind(openStatuses)}::text[]))`] : []),
+  ].join(" AND ");
+  const countParameters = [...parameters];
+  let afterCursor = "";
+  if (options.cursor !== undefined) {
+    const [createdAtMicros, id] = options.cursor.split("_");
+    afterCursor = ` AND (wr.created_at, wr.id) <
+      ('epoch'::timestamptz + ${bind(createdAtMicros)}::bigint * interval '1 microsecond', ${bind(id)}::uuid)`;
+  }
+
+  const [page, count] = await Promise.all([
+    // One row more than asked for tells whether another page follows.
+    database.query(
+      `WITH scope AS (${versions}),
+       page AS MATERIALIZED (
+         SELECT candidate.id FROM scope CROSS JOIN LATERAL (
+           SELECT wr.id, wr.created_at FROM workflow_runs wr
+           WHERE ${matches}${afterCursor}
+           ORDER BY wr.created_at DESC, wr.id DESC LIMIT ${bind(limit + 1 + offset)}
+         ) candidate
+         ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT ${bind(limit + 1)} OFFSET ${bind(offset)}
+       )
+       SELECT wr.id, wr.workflow_version_id AS "workflowVersionId",
          w.id AS "workflowId", w.name AS "workflowName", wv.version AS "workflowVersion",
          wr.lifecycle, wr.control, wr.wait_reason AS "waitReason",
          wr.created_at AS "createdAt", wr.finished_at AS "finishedAt",
-         wr.deadline_at AS "deadlineAt", wr.failure_json AS failure,
+         ${deadlineAtSql("wr")} AS "deadlineAt", wr.failure_json AS failure,
          wr.max_tokens::float8 AS "maxTokens", wr.max_cost_usd::float8 AS "maxCostUsd",
-         COALESCE(step_stats.step_count, 0)::integer AS "stepCount",
-         COALESCE(step_stats.completed_step_count, 0)::integer AS "completedStepCount",
-         COALESCE(step_stats.attempt_count, 0)::integer AS "attemptCount",
-         COALESCE(step_stats.has_running, false) AS "hasRunning",
-         COALESCE(usage_stats.input_tokens, 0)::integer AS "inputTokens",
-         COALESCE(usage_stats.output_tokens, 0)::integer AS "outputTokens",
-         COALESCE(saved_stats.replay_tokens, 0)::integer AS "savedByReplayTokens",
-         COALESCE(saved_stats.cache_tokens, 0)::integer AS "savedByCacheTokens",
+         step_stats.step_count::integer AS "stepCount",
+         step_stats.completed_step_count::integer AS "completedStepCount",
+         step_stats.attempt_count::integer AS "attemptCount",
+         step_stats.has_running AS "hasRunning",
+         usage_stats.input_tokens::integer AS "inputTokens",
+         usage_stats.output_tokens::integer AS "outputTokens",
+         saved_stats.replay_tokens::integer AS "savedByReplayTokens",
+         saved_stats.cache_tokens::integer AS "savedByCacheTokens",
          ${agentProvidersSql("wv")} AS providers,
-         ${publicStatusSql} AS public_status
-       FROM workflow_runs wr
+         (EXTRACT(EPOCH FROM wr.created_at) * 1000000)::bigint AS created_at_micros
+       FROM page
+       JOIN workflow_runs wr ON wr.id = page.id
        JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
        JOIN workflows w ON w.id = wv.workflow_id
-       LEFT JOIN LATERAL (
+       CROSS JOIN LATERAL (
          SELECT count(*) AS step_count,
            count(*) FILTER (WHERE status = 'SUCCEEDED') AS completed_step_count,
            COALESCE(sum(attempt_count), 0) AS attempt_count,
-           bool_or(status = 'RUNNING') AS has_running
+           COALESCE(bool_or(status = 'RUNNING'), false) AS has_running
          FROM workflow_steps WHERE run_id = wr.id
-       ) step_stats ON true
-       LEFT JOIN LATERAL (
+       ) step_stats
+       CROSS JOIN LATERAL (
          SELECT COALESCE(sum(input_tokens), 0) AS input_tokens,
            COALESCE(sum(output_tokens), 0) AS output_tokens
          FROM usage_records WHERE run_id = wr.id
-       ) usage_stats ON true
+       ) usage_stats
        -- Tokens not re-billed, split like totalsOf: journal replays vs response-cache hits.
-       LEFT JOIN LATERAL (
+       CROSS JOIN LATERAL (
          SELECT COALESCE(sum(COALESCE(saved_input_tokens, 0) + COALESCE(saved_output_tokens, 0))
              FILTER (WHERE source = 'JOURNAL'), 0) AS replay_tokens,
            COALESCE(sum(COALESCE(saved_input_tokens, 0) + COALESCE(saved_output_tokens, 0))
              FILTER (WHERE source <> 'JOURNAL'), 0) AS cache_tokens
          FROM harness_replays WHERE run_id = wr.id
-       ) saved_stats ON true
-       WHERE w.owner_id = $1
-         AND ($2::uuid IS NULL OR w.id = $2)
-         AND ($3::timestamptz IS NULL OR wr.created_at >= $3)
-         AND ($4::timestamptz IS NULL OR wr.created_at < $4)
-    )`;
-  const filters = [
-    options.ownerId,
-    options.workflowId ?? null,
-    options.createdFrom?.toISOString() ?? null,
-    options.createdTo?.toISOString() ?? null,
-    statuses,
-  ];
-  const [runs, count] = await Promise.all([
-    database.query(
-      `${filtered}
-       SELECT * FROM listed WHERE ($5::text[] IS NULL OR public_status = ANY($5))
-       ORDER BY "createdAt" DESC, id DESC LIMIT $6 OFFSET $7`,
-      [...filters, limit, offset],
+       ) saved_stats
+       ORDER BY wr.created_at DESC, wr.id DESC`,
+      parameters,
     ),
     database.query<{ total: number }>(
-      `${filtered}
-       SELECT count(*)::integer AS total FROM listed WHERE ($5::text[] IS NULL OR public_status = ANY($5))`,
-      filters,
+      `WITH scope AS (${versions})
+       SELECT count(*)::integer AS total FROM (
+         SELECT 1 FROM scope CROSS JOIN LATERAL (
+           SELECT 1 FROM workflow_runs wr WHERE ${matches} LIMIT ${maxCountedRuns + 1}
+         ) matched LIMIT ${maxCountedRuns + 1}
+       ) counted`,
+      countParameters,
     ),
   ]);
 
-  const items = (runs.rows as Array<Record<string, unknown> & {
+  const rows = page.rows as Array<Record<string, unknown> & {
+    id: string;
     lifecycle: string;
     control: string;
     waitReason: string;
     hasRunning: boolean;
-    public_status: string;
-  }>).map(({ hasRunning, public_status: _publicStatus, ...run }) => ({
-    ...run,
-    publicStatus: derivePublicStatus(run, hasRunning ? [{ status: "RUNNING" }] : []),
-  }));
-  return { runs: items, total: count.rows[0]?.total ?? 0, limit, offset };
+    created_at_micros: string;
+  }>;
+  const last = rows.length > limit ? rows[limit - 1] : undefined;
+  const total = count.rows[0]?.total ?? 0;
+  return {
+    runs: rows.slice(0, limit).map(({ hasRunning, created_at_micros: _micros, ...run }) => ({
+      ...run,
+      publicStatus: derivePublicStatus(run, hasRunning ? [{ status: "RUNNING" }] : []),
+    })),
+    total: Math.min(total, maxCountedRuns),
+    /** True when there are more matching runs than `total` says. */
+    totalCapped: total > maxCountedRuns,
+    limit,
+    offset,
+    nextCursor: last ? `${last.created_at_micros}_${last.id}` : null,
+  };
 }
 
 function derivePublicStatus(
@@ -423,7 +485,7 @@ export async function loadRun(database: Queryable, runId: string) {
        wait_reason AS "waitReason",
        input_json AS input, state_revision AS "stateRevision",
        current_checkpoint_id AS "currentCheckpointId", created_at AS "createdAt",
-       finished_at AS "finishedAt", deadline_at AS "deadlineAt", failure_json AS failure,
+       finished_at AS "finishedAt", ${deadlineAtSql("workflow_runs")} AS "deadlineAt", failure_json AS failure,
        max_tokens::float8 AS "maxTokens", max_cost_usd::float8 AS "maxCostUsd",
        (SELECT ${agentProvidersSql("wv")} FROM workflow_versions wv WHERE wv.id = workflow_runs.workflow_version_id) AS providers,
        (SELECT w.id FROM workflow_versions wv JOIN workflows w ON w.id = wv.workflow_id
@@ -507,6 +569,8 @@ export async function recordWorkerHeartbeat(
      ON CONFLICT (worker_id) DO UPDATE SET providers = EXCLUDED.providers, last_seen_at = now()`,
     [input.workerId, JSON.stringify(input.providers)],
   );
+  // Every worker process has its own id, so rows of processes that ended would pile up.
+  await database.query("DELETE FROM worker_heartbeats WHERE last_seen_at < now() - interval '1 day'");
 }
 
 export async function listAvailableProviders(database: Queryable, options: { freshWithinMs?: number } = {}) {

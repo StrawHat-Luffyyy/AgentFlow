@@ -38,6 +38,8 @@ export const runSummarySchema = z.object({
 export const runListSchema = z.object({
   runs: z.array(runSummarySchema),
   total: z.number(),
+  totalCapped: z.boolean().optional(),
+  nextCursor: z.string().nullable(),
   limit: z.number(),
   offset: z.number(),
 }).passthrough();

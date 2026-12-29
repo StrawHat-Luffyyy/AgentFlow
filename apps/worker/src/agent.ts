@@ -2,6 +2,7 @@ import {
   AgentHarness,
   HarnessValidationError,
   ProviderError,
+  ToolTimeoutError,
   UnusableResponseError,
   type JsonObject,
   type LLMMessage,
@@ -64,6 +65,7 @@ function mapHarnessError(error: unknown): Error {
     }
     return new PermanentOperationError(error.message, error.code);
   }
+  if (error instanceof ToolTimeoutError) return new AttemptTimeoutError(error.message);
   if (error instanceof HarnessValidationError) {
     return new PermanentOperationError(error.message, error.code);
   }
@@ -77,6 +79,8 @@ export interface AgentExecutionOptions {
    * journalled responses. Production never sets this.
    */
   llmJournalReplay?: boolean;
+  /** Aborted when this worker loses the operation: provider and tool calls stop at once. */
+  signal?: AbortSignal;
 }
 
 /** Harness ordinal for an operation: attempt-scoped when journal replay is disabled. */
@@ -106,10 +110,13 @@ export async function executeBoundedAgentOperation(
     }
     throw error;
   }
+  const deadline = AbortSignal.timeout(Math.max(0, operation.attemptDeadlineAt.getTime() - Date.now()));
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
   const messages: LLMMessage[] = [{ role: "user", content: JSON.stringify(promptInput) }];
   let opaqueState: JsonObject | undefined;
 
   for (let turn = 1; turn <= config.maxTurns; turn += 1) {
+    options.signal?.throwIfAborted();
     const provider = harness.providers.get(config.provider);
     const request = {
       model: config.model,
@@ -144,10 +151,6 @@ export async function executeBoundedAgentOperation(
       // Run budget (brief §2.5): checked before every real provider call.
       const beforeCall = await enforceRunBudget(database, operation, "before-call", llm.providerCallId);
       if (beforeCall?.exceeded) throw new BudgetExceededError(beforeCall);
-      const controller = new AbortController();
-      const remainingMs = Math.max(0, operation.attemptDeadlineAt.getTime() - Date.now());
-      const timer = setTimeout(() => controller.abort(), remainingMs);
-      timer.unref();
       try {
         response = await harness.executeModelOperation({
           provider: config.provider,
@@ -160,7 +163,7 @@ export async function executeBoundedAgentOperation(
             logicalOperationId: llm.logicalOperationId,
             attemptId: operation.attemptId,
             deadlineAt: operation.attemptDeadlineAt,
-            signal: controller.signal,
+            signal,
           },
         });
         await faultHooks?.hit("after-provider-response", operation, { turn });
@@ -176,8 +179,6 @@ export async function executeBoundedAgentOperation(
           outcomeUnknown: providerError?.outcomeUnknown ?? false,
         });
         throw mapHarnessError(error);
-      } finally {
-        clearTimeout(timer);
       }
       const completion = completionOf(response);
       try {
@@ -237,7 +238,10 @@ export async function executeBoundedAgentOperation(
           logicalOperationId: tool.logicalOperationId,
           attemptId: operation.attemptId,
           deadlineAt: operation.attemptDeadlineAt,
+          signal,
         },
+      }).catch((error: unknown) => {
+        throw mapHarnessError(error);
       });
       toolOutput = jsonRecord({ result: result.output }, "Tool result");
       await completeHarnessToolOperation(database, operation, tool.harnessOperationId, toolOutput);

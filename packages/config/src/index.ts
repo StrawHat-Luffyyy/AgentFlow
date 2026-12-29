@@ -37,6 +37,12 @@ const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.string().url().default("postgresql://agentflow:agentflow@localhost:5432/agentflow"),
   TEST_DATABASE_URL: optionalUrl,
+  // Limits on each process's PostgreSQL pool. 0 turns a timeout off.
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(500).default(10),
+  DATABASE_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(100).default(10_000),
+  DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(0).default(30_000),
+  DATABASE_LOCK_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
+  DATABASE_IDLE_TRANSACTION_TIMEOUT_MS: z.coerce.number().int().min(0).default(60_000),
   REDIS_URL: z.string().url().default("redis://localhost:6379"),
   API_PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
   // Interface the API binds to; unset = all interfaces (Node's default). The demo uses 127.0.0.1.
@@ -46,7 +52,7 @@ const environmentSchema = z.object({
   OPERATION_LEASE_MS: z.coerce.number().int().min(1_000).default(15_000),
   ATTEMPT_TIMEOUT_MS: z.coerce.number().int().min(1_000).default(60_000),
   LEASE_HEARTBEAT_MS: z.coerce.number().int().min(100).default(5_000),
-  OUTBOX_POLL_MS: z.coerce.number().int().min(100).default(500),
+  OUTBOX_POLL_MS: z.coerce.number().int().min(10).default(100),
   SCHEDULER_POLL_MS: z.coerce.number().int().min(100).default(2_000),
   DISPATCH_RECOVERY_MS: z.coerce.number().int().min(1_000).default(10_000),
   OTEL_SERVICE_NAME: z.string().min(1).default("agentflow"),
@@ -119,6 +125,17 @@ export function loadConfig(
     throw new Error(`Invalid AgentFlow configuration: ${parsed.error.message}`);
   }
   return parsed.data;
+}
+
+/** The pool limits, in the shape createDatabase takes. */
+export function databaseOptions(config: AgentFlowConfig) {
+  return {
+    poolMax: config.DATABASE_POOL_MAX,
+    connectTimeoutMs: config.DATABASE_CONNECT_TIMEOUT_MS,
+    statementTimeoutMs: config.DATABASE_STATEMENT_TIMEOUT_MS,
+    lockTimeoutMs: config.DATABASE_LOCK_TIMEOUT_MS,
+    idleTransactionTimeoutMs: config.DATABASE_IDLE_TRANSACTION_TIMEOUT_MS,
+  };
 }
 
 /** The models runs may use, or undefined for any. */

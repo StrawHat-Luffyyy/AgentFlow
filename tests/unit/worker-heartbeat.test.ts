@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ProviderRegistry, type LLMProvider } from "@agentflow/harness";
-import { advertisedProviders, startHeartbeat } from "../../apps/worker/src/heartbeat.ts";
+import { advertisedProviders, processWorkerId, startHeartbeat } from "../../apps/worker/src/heartbeat.ts";
 import type { AdvertisedProvider } from "../../packages/runtime/src/index.ts";
 
 function provider(name: string): LLMProvider {
@@ -86,5 +86,13 @@ describe("startHeartbeat", () => {
     timers.tick();
     await flush();
     expect(calls).toBe(1);
+  });
+});
+
+describe("worker identity", () => {
+  it("gives two processes with the same WORKER_ID different ids", () => {
+    const ids = [processWorkerId("worker-compose-1"), processWorkerId("worker-compose-1")];
+    expect(ids[0]).toMatch(/^worker-compose-1-[0-9a-f]{8}$/);
+    expect(ids[0]).not.toBe(ids[1]);
   });
 });

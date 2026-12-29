@@ -42,7 +42,7 @@ function approvalsApi(list: unknown[], decision: FakeResponse = { status: 200, b
       return { status: 200, body: { runs: [{
         id: RUN, workflowVersionId: RUN, workflowName: "w", workflowVersion: 1, publicStatus: "WAITING_APPROVAL",
         createdAt: "2026-10-08T11:00:00.000Z", stepCount: 1, completedStepCount: 0, inputTokens: 0, outputTokens: 0,
-      }], total: 1, limit: 100, offset: 0 } };
+      }], total: 1, limit: 100, offset: 0, nextCursor: null } };
     }
     return decision;
   };

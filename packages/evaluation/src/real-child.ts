@@ -107,7 +107,7 @@ if (role === "api") {
   const queue = new Queue(config.queue, { connection });
   queue.on("error", (error) => console.error(error));
   const dispatcher = createOutboxDispatcher(db, queue, 20);
-  const scheduler = createRecoveryScheduler(db, 50, 300);
+  const scheduler = createRecoveryScheduler(db, 50, 300, queue);
   const port = Number(process.env.AGENTFLOW_API_PORT || config.apiPort || 0);
   const app = createApp(db, queue, readCredentials());
   // A killed API can leave the port held briefly; retry the bind while it is EADDRINUSE.

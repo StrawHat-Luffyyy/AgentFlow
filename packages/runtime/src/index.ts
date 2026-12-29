@@ -16,6 +16,7 @@ export {
   createRun,
   type ListRunsOptions,
   listRuns,
+  runCursorPattern,
   getRun,
   getRunAttempts,
   getRunHistory,
@@ -55,6 +56,7 @@ export {
   type OperationErrorClass,
   type OperationFailure,
   classifyOperationError,
+  isTransientInfrastructureError,
   settleOperationFailure,
 } from "./failure.js";
 export {
@@ -64,6 +66,7 @@ export {
 export {
   type SchedulingRepairResult,
   repairScheduling,
+  type SchedulingRepairOptions,
 } from "./repair.js";
 export {
   executeDeterministicOperation,

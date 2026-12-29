@@ -1,6 +1,6 @@
 // Regression tests for run control, budget and error-handling defects found in AUDIT.md:
 // R-01 (pause), R-02 (cost of aliased models), R-08 (truncated output), R-11 (creation key race),
-// R-12 (usage of rejected responses) and S-17 (who reconciled).
+// R-12 (usage of rejected responses), S-17 (who reconciled), R-09 (lease loss) and R-10 (tool timeouts).
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
@@ -9,6 +9,7 @@ import { createDatabase, migrate, type Database } from "@agentflow/db";
 import { AgentHarness, ProviderError, ProviderRegistry, ToolRegistry, type LLMProvider, type LLMResponse } from "@agentflow/harness";
 import { Queue, type Job } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { createApp } from "../../apps/api/src/app.ts";
 import { redisConnection } from "../../apps/api/src/redis.ts";
 import { processOperationJob } from "../../apps/worker/src/worker.ts";
@@ -59,7 +60,12 @@ const response = (overrides: Partial<LLMResponse> = {}): LLMResponse => ({
 });
 
 /** Delivers the run's newest queued operation to a worker whose model behaves as given. */
-async function work(runId: string, execute: () => Promise<LLMResponse>, hooks?: ExecutionFaultHooks) {
+async function work(
+  runId: string,
+  execute: LLMProvider["execute"],
+  hooks?: ExecutionFaultHooks,
+  { leaseMs = 15_000, heartbeatMs = 5_000, tools = new ToolRegistry(), db = database } = {},
+) {
   const provider: LLMProvider = {
     name: "safety", adapterVersion: "1",
     capabilities: { toolCalls: true, structuredOutput: false, streaming: false, contentTypes: ["text"], cancellation: true, serverSideState: false },
@@ -69,8 +75,8 @@ async function work(runId: string, execute: () => Promise<LLMResponse>, hooks?: 
     `SELECT ws.id, ws.dispatch_generation, wr.workflow_version_id FROM workflow_steps ws JOIN workflow_runs wr ON wr.id = ws.run_id
      WHERE ws.run_id = $1 AND ws.status = 'READY' ORDER BY ws.position LIMIT 1`, [runId])).rows[0];
   const job = { data: { runId, operationId: step.id, workflowVersionId: step.workflow_version_id, dispatchGeneration: step.dispatch_generation } } as Job;
-  return processOperationJob(database, "safety-worker", 15_000, job, 5_000, 60_000,
-    new AgentHarness(new ProviderRegistry().register(provider), new ToolRegistry()), hooks);
+  return processOperationJob(db, "safety-worker", leaseMs, job, heartbeatMs, 60_000,
+    new AgentHarness(new ProviderRegistry().register(provider), tools), hooks);
 }
 
 beforeAll(async () => {
@@ -237,5 +243,56 @@ describe("response cache", () => {
     expect(calls).toEqual([token]);
     await runAs(otherToken, theirs);
     expect(calls).toEqual([token, otherToken]);
+  });
+});
+
+describe("losing the lease", () => {
+  /** A model that answers only when it is told to stop. */
+  const untilAborted: LLMProvider["execute"] = (_request, context) => new Promise((_resolve, reject) => {
+    context.signal!.addEventListener("abort", () => reject(new ProviderError("aborted", "TIMEOUT", "ABORTED", null, null, true)), { once: true });
+  });
+
+  it("stops the model call as soon as a renewal is refused, and leaves the step to its new owner", async () => {
+    const runId = await start([agentStep()]);
+    const startedAt = Date.now();
+    const result = await work(runId, async (request, context) => {
+      // Another worker takes the step over while the model is thinking.
+      await database.query("UPDATE workflow_steps SET lease_owner = 'other', lease_epoch = lease_epoch + 1 WHERE run_id = $1", [runId]);
+      return untilAborted(request, context);
+    }, undefined, { heartbeatMs: 50 });
+    expect(result).toEqual({ skipped: false, leaseLost: true });
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+    expect((await call("GET", `/runs/${runId}`)).body).toMatchObject({ lifecycle: "OPEN", steps: [{ status: "RUNNING", leaseOwner: "other" }] });
+  });
+
+  it("stops when no renewal can be confirmed before the lease runs out", async () => {
+    const runId = await start([agentStep()]);
+    // Renewals never answer, as across a network partition.
+    const partitioned = new Proxy(database, {
+      get(target, name) {
+        const value = Reflect.get(target, name);
+        if (name !== "query") return typeof value === "function" ? value.bind(target) : value;
+        return (text: string, values: unknown[]) => text.includes("SET lease_expires_at = now()")
+          ? new Promise(() => undefined) : target.query(text, values);
+      },
+    }) as Database;
+    const startedAt = Date.now();
+    expect(await work(runId, untilAborted, undefined, { leaseMs: 1_000, heartbeatMs: 100, db: partitioned })).toEqual({ skipped: false, leaseLost: true });
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(900);
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+  });
+});
+
+describe("tool time limit", () => {
+  it("retries the attempt when an agent tool hangs", async () => {
+    const runId = await start([agentStep({ allowedTools: ["hang"] })]);
+    const tools = new ToolRegistry().register({
+      name: "hang", version: "1", description: "Never answers", effectClass: "PURE", timeoutMs: 50,
+      providerSchema: { type: "object" }, inputSchema: z.object({}), outputSchema: z.object({}),
+      execute: () => new Promise<never>(() => undefined),
+    });
+    const result = await work(runId, async () => response({ text: "", toolCalls: [{ id: "a", name: "hang", arguments: {} }], finishReason: "tool_calls" }),
+      undefined, { tools });
+    expect(result).toMatchObject({ failed: true, failure: { code: "ATTEMPT_TIMEOUT", retryable: true }, settlement: { retryScheduled: true } });
   });
 });

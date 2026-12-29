@@ -229,7 +229,8 @@ export function registerRunCommands(program: Command, getContext: ContextFactory
             { header: "CREATED", get: (r) => formatRelative(r.createdAt, now) },
           ], rows, ctx.out.width);
           const shown = offset + body.runs.length;
-          return shown < body.total ? `${table}\n\nShowing ${offset + 1}-${shown} of ${body.total} (use --offset ${shown})` : table;
+          const total = `${body.total}${body.totalCapped ? "+" : ""}`;
+          return body.nextCursor !== null ? `${table}\n\nShowing ${offset + 1}-${shown} of ${total} (use --offset ${shown})` : table;
         },
         ids: () => rows.map((r) => r.id),
       });

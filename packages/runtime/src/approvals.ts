@@ -86,7 +86,7 @@ export async function decideApproval(
       retry_cap_ms: number;
     }>(
       `SELECT wr.id AS run_id, wr.lifecycle, wr.control,
-         (wr.deadline_at > now()) AS deadline_valid, wr.state_revision,
+         (wr.deadline_at > a.created_at) AS deadline_valid, wr.state_revision,
          wr.current_checkpoint_id, wr.workflow_version_id, wv.definition_json,
          a.step_id, ws.position, ws.max_attempts, ws.retry_initial_ms,
          ws.retry_multiplier, ws.retry_cap_ms
@@ -259,6 +259,17 @@ export async function decideApproval(
       successorId = successor.stepId;
       successorApprovalId = successor.approvalId;
     }
+
+    // The execution deadline does not run while a person decides (R-13): give the wait back.
+    await transaction.query(
+      `UPDATE workflow_runs wr
+       SET deadline_at = wr.deadline_at + wait.ms * interval '1 millisecond',
+         approval_wait_ms = wr.approval_wait_ms + wait.ms
+       FROM (SELECT floor(EXTRACT(EPOCH FROM (now() - created_at)) * 1000)::bigint AS ms
+             FROM approvals WHERE id = $2) wait
+       WHERE wr.id = $1`,
+      [run.run_id, approvalId],
+    );
 
     const checkpointId = randomUUID();
     const revision = run.state_revision + 1;
