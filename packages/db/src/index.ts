@@ -50,11 +50,12 @@ export function createDatabase(connectionString: string, options: DatabaseOption
 export async function withTransaction<T>(
   database: Database,
   work: (transaction: Transaction) => Promise<T>,
+  begin = "BEGIN",
 ): Promise<T> {
   const client = await database.connect();
   let releaseError: Error | undefined;
   try {
-    await client.query("BEGIN");
+    await client.query(begin);
     const result = await work(client);
     await client.query("COMMIT");
     return result;
@@ -69,6 +70,21 @@ export async function withTransaction<T>(
   } finally {
     client.release(releaseError);
   }
+}
+
+/**
+ * A transaction that can reach one environment's rows and no others: PostgreSQL enforces it, whatever
+ * the queries say (migration 0022). Both settings end with the transaction.
+ */
+export async function withTenantTransaction<T>(
+  database: Database,
+  environmentId: string,
+  work: (transaction: Transaction) => Promise<T>,
+): Promise<T> {
+  // SET takes no parameters. One round trip instead of three is worth writing the id into the text.
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(environmentId)) throw new Error("Invalid environment id");
+  return withTransaction(database, work,
+    `BEGIN; SET LOCAL ROLE agentflow_tenant; SET LOCAL agentflow.environment_id = '${environmentId}'`);
 }
 
 export async function one<T extends QueryResultRow>(

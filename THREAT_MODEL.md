@@ -68,11 +68,11 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 
 | Threat | Status | Control |
 |---|---|---|
-| Cross-tenant modification through URL variants | Mitigated in one layer (S-01) | Tenant predicate in every query, route test matrix (M0); row-level security (M2) |
+| Cross-tenant modification through URL variants | Mitigated in two layers (S-01, S-11) | Tenant predicate in every query, row-level security, and a route test matrix that also passes with the predicates removed |
 | Stale worker commits after losing its lease | Mitigated | Fencing epochs |
 | Forged queue message | Mitigated | Claim is re-checked in PostgreSQL. Redis still needs authentication (S-06) |
 | Changing an approved payload | Mitigated | Hash match and immutability triggers |
-| Rewriting history | Mitigated against the application (S-18). The role that owns the tables can still turn triggers off | Append-only triggers on `audit_events` and `audit_log`; a separate application role (M2) |
+| Rewriting history | Mitigated against the application (S-18). The login owns the tables, so whoever holds it can still turn triggers off | Append-only triggers on `audit_events` and `audit_log`; the role that requests run as may only read and add |
 | Malicious dependency | Partial (S-13) | CI audit, lockfile policy, pinned actions, SBOM, provenance (M0, M5) |
 
 ### Repudiation
@@ -87,7 +87,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 
 | Threat | Status | Control |
 |---|---|---|
-| Cross-tenant reads | Mitigated in one layer (S-01) | As under tampering |
+| Cross-tenant reads | Mitigated in two layers (S-01, S-11). SQL injection could leave the second one, because the login may reset its role | As under tampering |
 | Usable sessions in a database backup | Mitigated (S-07) | Store hashes only (M0) |
 | Secrets in prompts, logs or traces | Partial | Structured logs with an allowlist of fields; payload capture off by default (M5) |
 | Response cache shared across tenants | Mitigated | Cache scope is run or workflow version, both owner-bound. Covered by a cross-tenant test |
@@ -143,7 +143,7 @@ The existing `createHttpTargetValidator` satisfies only the allowlist part of th
 
 | Risk | State today |
 |---|---|
-| API1 Broken object level authorization | Passes the route test matrix; single layer until M2 (S-01, S-11) |
+| API1 Broken object level authorization | Passes the route test matrix, also with the application's own predicates removed (S-01, S-11) |
 | API2 Broken authentication | Partial (S-08) |
 | API3 Broken object property level authorization | No finding; schemas are explicit |
 | API4 Unrestricted resource consumption | Partial (S-02) |

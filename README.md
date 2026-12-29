@@ -489,6 +489,8 @@ pnpm db:migrate
 
 The API also applies any pending migration when it starts; `pnpm db:migrate` applies them without starting it. Applied files are recorded in `agentflow_migrations` and never edited afterwards.
 
+Migration 0022 creates the PostgreSQL role `agentflow_tenant`, which requests run as. The login in `DATABASE_URL` needs `CREATEROLE` for that. If it lacks it, the migration stops, changes nothing, and names the commands for an administrator to run. The role belongs to the server, not the database, so create it before restoring a backup on another server.
+
 ### 4. Start Development Services
 ```powershell
 # Terminal 1: Express API on port 3000
@@ -645,7 +647,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 - **Public:** `/health`, `/ready`, `/auth/login`, `/auth/logout`.
 - **Everything else:** needs `Authorization: Bearer <token>` or the `agentflow_session` cookie. The token is a configured credential or an API key.
 - **Scopes:** a route answers `403 FORBIDDEN` unless the caller holds the scope it needs. Configured credentials and console users hold all of them, except `effects:reconcile`, which takes the `operator` role.
-- **Tenant scoping:** workflows, runs, approvals and tool executions belong to one environment of one organisation; another tenant's resource answers `404 NOT_FOUND`. Today each caller acts in the single environment of a personal organisation, created on first use.
+- **Tenant scoping:** workflows, runs, approvals and tool executions belong to one environment of one organisation; another tenant's resource answers `404 NOT_FOUND`. PostgreSQL row-level security enforces the same boundary beneath the application's own checks. Today each caller acts in the single environment of a personal organisation, created on first use.
 
 | Method & path | Purpose / notes |
 |---|---|

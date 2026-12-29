@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { type Database, withTransaction } from "@agentflow/db";
+import { type Database, withTenantTransaction } from "@agentflow/db";
 import { type ApprovalDecision, type WorkflowDefinition, workflowDefinitionSchema } from "@agentflow/shared";
-import { assertRunOwned, materializeStep, nextEventSequence, type Queryable, type TenantScope } from "./core.js";
+import { asTenant, assertRunOwned, materializeStep, nextEventSequence, type TenantScope } from "./core.js";
 import { ConflictError, NotFoundError } from "./errors.js";
-import { loadRun } from "./runs.js";
+import { getRun } from "./runs.js";
 
-export async function getRunApprovals(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunApprovals = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const approvals = await database.query(
     `SELECT id, run_id AS "runId", step_id AS "stepId", generation, status,
@@ -19,13 +19,13 @@ export async function getRunApprovals(database: Queryable, tenant: TenantScope, 
     [runId],
   );
   return approvals.rows;
-}
+});
 
-export async function listPendingApprovals(
-  database: Queryable,
-  tenant: TenantScope,
+export const listPendingApprovals = asTenant(async (
+  database,
+  tenant,
   options: { roles: readonly string[]; runId?: string },
-) {
+) => {
   const approvals = await database.query(
     `SELECT a.id, a.run_id AS "runId", a.step_id AS "stepId", a.generation, a.status,
        a.proposal_json AS proposal, a.proposal_hash AS "proposalHash",
@@ -42,10 +42,10 @@ export async function listPendingApprovals(
     [tenant.environmentId, [...options.roles], options.runId ?? null],
   );
   return approvals.rows;
-}
+});
 
 /** The role an approval needs; 404s for another tenant's approval. */
-export async function getApprovalReviewerRole(database: Queryable, tenant: TenantScope, approvalId: string): Promise<string> {
+export const getApprovalReviewerRole = asTenant(async (database, tenant, approvalId: string): Promise<string> => {
   const approval = await database.query<{ reviewer_role: string }>(
     "SELECT reviewer_role FROM approvals WHERE id = $1 AND environment_id = $2",
     [approvalId, tenant.environmentId],
@@ -53,7 +53,7 @@ export async function getApprovalReviewerRole(database: Queryable, tenant: Tenan
   const row = approval.rows[0];
   if (!row) throw new NotFoundError("Approval not found");
   return row.reviewer_role;
-}
+});
 
 export async function decideApproval(
   database: Database,
@@ -62,7 +62,7 @@ export async function decideApproval(
   decision: ApprovalDecision,
   reviewer: { id: string; role: string },
 ) {
-  const outcome = await withTransaction(database, async (transaction) => {
+  const outcome = await withTenantTransaction(database, tenant.environmentId, async (transaction) => {
     const target = await transaction.query<{
       run_id: string;
       lifecycle: string;
@@ -313,7 +313,7 @@ export async function decideApproval(
   if (outcome.kind === "timedOut") throw new ConflictError("Run deadline has expired");
   return {
     replayed: outcome.replayed,
-    run: await loadRun(database, outcome.runId),
+    run: await getRun(database, tenant, outcome.runId),
     approvals: await getRunApprovals(database, tenant, outcome.runId),
   };
 }

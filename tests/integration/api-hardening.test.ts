@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createDatabase, migrate, type Database } from "@agentflow/db";
+import { createDatabase, migrate, type Database, type Transaction } from "@agentflow/db";
 import { Queue } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../apps/api/src/app.ts";
@@ -129,19 +129,24 @@ describe("responses", () => {
 
   it("answers 503 with Retry-After, not 500, when PostgreSQL ends a statement", async () => {
     const api = await serve();
-    const realQuery = database.query;
-    const query = vi.spyOn(database, "query").mockImplementation(((...args: Parameters<Database["query"]>) => String(args[0]).includes("AS MATERIALIZED")
-      ? Promise.reject(Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }))
-      : Reflect.apply(realQuery, database, args)) as never);
-    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const realConnect = database.connect;
+    vi.spyOn(database, "connect").mockImplementation((async (callback?: unknown) => {
+      if (callback) return Reflect.apply(realConnect, database, [callback]); // the pool's own query()
+      const client = await Reflect.apply(realConnect, database, []) as Transaction;
+      const send = client.query;
+      vi.spyOn(client, "query").mockImplementation(((...args: unknown[]) => String(args[0]).includes("AS MATERIALIZED")
+        ? Promise.reject(Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }))
+        : Reflect.apply(send, client, args)) as never);
+      return client;
+    }) as never);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const answer = await api.send("GET", "/runs");
       expect(answer.status).toBe(503);
       expect(answer.headers.get("retry-after")).toBe("5");
       expect(await answer.json()).toMatchObject({ error: "UNAVAILABLE" });
     } finally {
-      query.mockRestore();
-      quiet.mockRestore();
+      vi.restoreAllMocks(); // the pooled connection's as well
     }
   });
 

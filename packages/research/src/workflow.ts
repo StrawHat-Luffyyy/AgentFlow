@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { withTransaction, type Database } from "@agentflow/db";
+import { withTenantTransaction, type Database } from "@agentflow/db";
 import { canonicalJson, workflowDefinitionSchema, type WorkflowDefinition } from "@agentflow/shared";
 import { z } from "zod";
 
@@ -115,7 +115,7 @@ export async function ensureCloudComparisonWorkflow(
   const workflowName = setup.mode === "scripted"
     ? "cloud-comparison-scripted"
     : `cloud-comparison-${workflowIdentity(provider, model)}`;
-  return withTransaction(database, async (transaction) => {
+  return withTenantTransaction(database, owner.environmentId, async (transaction) => {
     const workflowId = randomUUID();
     const inserted = await transaction.query<{ id: string }>(
       `INSERT INTO workflows (id, name, description, owner_id, environment_id)

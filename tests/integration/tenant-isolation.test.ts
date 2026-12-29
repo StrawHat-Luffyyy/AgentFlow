@@ -1,5 +1,7 @@
 // Every registered route, in every path spelling Express might accept, must refuse another
 // tenant's ids (AUDIT.md S-01). Routes are read from the app, so a new one is covered or fails here.
+// Everything runs twice: as written, and with the tenant predicates cut out of the SQL, when only
+// row-level security is left to refuse (S-11).
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
@@ -29,6 +31,20 @@ let baseUrl: string;
 let versionId: string;
 let runId: string;
 const ids: Record<string, string> = {};
+
+/** What the connections remove from each statement before sending it. */
+let removed = { predicates: false, role: false };
+let predicatesRemoved = 0;
+function sabotage(sql: string): string {
+  let result = sql;
+  if (removed.predicates) {
+    result = result.replace(/(?:\w+\.)?environment_id = (\$\d+)/g, (_match, parameter: string) => {
+      predicatesRemoved += 1;
+      return `${parameter}::uuid IS NOT NULL`; // still uses the parameter, as PostgreSQL requires
+    });
+  }
+  return removed.role ? result.replace("SET LOCAL ROLE agentflow_tenant;", "") : result;
+}
 
 async function call(who: "a" | "b", method: string, path: string, body?: unknown) {
   const response = await fetch(`${baseUrl}${path}`, {
@@ -69,6 +85,14 @@ beforeAll(async () => {
   if (!/(?:_|-)test$/.test(new URL(databaseUrl).pathname)) throw new Error("Refusing to use a non-test database");
   database = createDatabase(databaseUrl);
   await migrate(database);
+  database.on("connect", (client) => {
+    const query = client.query.bind(client) as (...args: unknown[]) => unknown;
+    client.query = ((first: unknown, ...rest: unknown[]) =>
+      query(typeof first === "string" ? sabotage(first) : first, ...rest)) as typeof client.query;
+  });
+  // The connection that ran the migrations is not wrapped. Close it, so that every other one is.
+  const unwrapped = await database.connect();
+  unwrapped.release(true);
   queue = new Queue(`tenant-isolation-${suffix}`, { connection: redisConnection(process.env.REDIS_URL ?? "redis://localhost:6379") });
   app = createApp(database, queue, credentials);
   server = app.listen(0, "127.0.0.1");
@@ -116,7 +140,19 @@ afterAll(async () => {
   await database?.end();
 });
 
-describe("tenant isolation", () => {
+describe.each([
+  { layer: "both layers", predicates: false },
+  { layer: "row-level security alone", predicates: true },
+])("tenant isolation with $layer", ({ predicates }) => {
+  beforeAll(() => {
+    removed = { predicates, role: false };
+    predicatesRemoved = 0;
+  });
+  afterAll(() => {
+    removed = { predicates: false, role: false };
+    expect(predicatesRemoved > 0).toBe(predicates);
+  });
+
   it("refuses another tenant's ids on every route and path spelling", async () => {
     const byId = registeredRoutes().filter((route) => route.path.includes(":"));
     expect(byId.length).toBeGreaterThanOrEqual(16);
@@ -154,4 +190,16 @@ describe("tenant isolation", () => {
     expect(run).toMatchObject({ lifecycle: "OPEN", control: "RUN", input: { marker: "tenant-a-secret" } });
     expect((await call("a", "GET", `/workflows/${ids.workflows}`)).json().versions).toHaveLength(1);
   });
+});
+
+// Without this, a sabotage that no longer matched the SQL would leave the suite above passing.
+it("leaks once both layers are removed, so the tests above can fail", async () => {
+  removed = { predicates: true, role: true };
+  try {
+    const run = await call("b", "GET", `/runs/${runId}`);
+    expect([run.status, run.text.includes("tenant-a-secret")]).toEqual([200, true]);
+    expect((await call("b", "GET", "/api-keys")).text).toContain(ids["api-keys"]);
+  } finally {
+    removed = { predicates: false, role: false };
+  }
 });

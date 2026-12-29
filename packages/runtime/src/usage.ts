@@ -1,7 +1,7 @@
 import { type Database, one, withTransaction } from "@agentflow/db";
 import { type ModelPrice, usageCostUsd } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
-import { assertRunOwned, type Queryable, type TenantScope } from "./core.js";
+import { asTenant, assertRunOwned, type Queryable, type TenantScope } from "./core.js";
 import { NotFoundError } from "./errors.js";
 import { terminateRun } from "./failure.js";
 import { claimedSettlement, lockClaim } from "./fence.js";
@@ -133,7 +133,7 @@ export async function enforceRunBudget(
   });
 }
 
-export async function getRunUsage(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunUsage = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const result = await database.query(
     `SELECT id, step_id AS "stepId", attempt_id AS "attemptId",
@@ -145,10 +145,10 @@ export async function getRunUsage(database: Queryable, tenant: TenantScope, runI
     [runId],
   );
   return result.rows;
-}
+});
 
 /** Journal replays for a run: provider calls avoided and the billed tokens they would have cost. */
-export async function getRunReplays(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunReplays = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const result = await database.query(
     `SELECT id, step_id AS "stepId", attempt_id AS "attemptId",
@@ -163,10 +163,10 @@ export async function getRunReplays(database: Queryable, tenant: TenantScope, ru
     [runId],
   );
   return result.rows;
-}
+});
 
 /** The run's budget and how much of it persisted billed usage has consumed (null when unbudgeted). */
-export async function getRunBudget(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunBudget = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const run = await database.query<{
     max_tokens: string | null;
@@ -182,10 +182,10 @@ export async function getRunBudget(database: Queryable, tenant: TenantScope, run
   }, await loadBudgetUsage(database, runId), row.price_table_json);
   const { phase: _phase, exceeded: _exceeded, ...budget } = check;
   return budget;
-}
+});
 
 /** The run's cache scope and each LLM logical operation's cache decision (null for legacy rows). */
-export async function getRunCacheLookups(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunCacheLookups = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const run = await database.query<{ scope: string | null }>(
     `SELECT wv.definition_json->>'cacheScope' AS scope
@@ -202,7 +202,7 @@ export async function getRunCacheLookups(database: Queryable, tenant: TenantScop
     [runId],
   );
   return { scope, lookups: lookups.rows };
-}
+});
 
 /** Token totals for one slice of a run (whole run, one step, or one provider/model). */
 export interface UsageTotals {
@@ -347,29 +347,27 @@ export interface OwnerUsageSeries {
  * Read-only reporting over persisted usage_records and harness_replays; billed and saved
  * figures stay separate exactly as in summarizeRunUsage.
  */
-export async function getOwnerUsageSeries(
-  database: Queryable,
-  tenant: TenantScope,
+export const getOwnerUsageSeries = asTenant(async (
+  database,
+  tenant,
   options: { from: Date; to: Date },
-): Promise<OwnerUsageSeries> {
+): Promise<OwnerUsageSeries> => {
   const scope = `WHERE t.environment_id = $1 AND t.created_at >= $2 AND t.created_at < $3`;
   const params = [tenant.environmentId, options.from.toISOString(), options.to.toISOString()];
   const day = `to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day`;
-  const [usage, replays] = await Promise.all([
-    database.query<SummarizableUsage & { day: string }>(
-      `SELECT t.step_id AS "stepId", t.provider, t.model, t.provenance,
-         t.input_tokens AS "inputTokens", t.output_tokens AS "outputTokens",
-         t.cached_input_tokens AS "cachedInputTokens", t.reasoning_tokens AS "reasoningTokens", ${day}
-       FROM usage_records t ${scope}`,
-      params,
-    ),
-    database.query<SummarizableReplay & { day: string }>(
-      `SELECT t.step_id AS "stepId", t.provider, t.model, t.source,
-         t.saved_input_tokens AS "savedInputTokens", t.saved_output_tokens AS "savedOutputTokens", ${day}
-       FROM harness_replays t ${scope}`,
-      params,
-    ),
-  ]);
+  const usage = await database.query<SummarizableUsage & { day: string }>(
+    `SELECT t.step_id AS "stepId", t.provider, t.model, t.provenance,
+       t.input_tokens AS "inputTokens", t.output_tokens AS "outputTokens",
+       t.cached_input_tokens AS "cachedInputTokens", t.reasoning_tokens AS "reasoningTokens", ${day}
+     FROM usage_records t ${scope}`,
+    params,
+  );
+  const replays = await database.query<SummarizableReplay & { day: string }>(
+    `SELECT t.step_id AS "stepId", t.provider, t.model, t.source,
+       t.saved_input_tokens AS "savedInputTokens", t.saved_output_tokens AS "savedOutputTokens", ${day}
+     FROM harness_replays t ${scope}`,
+    params,
+  );
   const provenance = { reported: 0, estimated: 0, unknown: 0 };
   for (const record of usage.rows) {
     if (record.provenance === "reported" || record.provenance === "estimated" || record.provenance === "unknown") {
@@ -402,4 +400,4 @@ export async function getOwnerUsageSeries(
       };
     }),
   };
-}
+});

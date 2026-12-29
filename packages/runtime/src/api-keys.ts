@@ -1,8 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { one, withTransaction, type Database } from "@agentflow/db";
+import { one, withTenantTransaction, type Database } from "@agentflow/db";
 import type { ApiScope } from "@agentflow/shared";
 import { recordAudit, type AuditActor } from "./audit-log.js";
-import type { Queryable, TenantScope } from "./core.js";
+import { asTenant, type Queryable, type TenantScope } from "./core.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors.js";
 
 /** `af_<environment>_<id>_<secret>`: recognisable to secret scanners, and the id is not secret. */
@@ -67,7 +67,7 @@ export async function createApiKey(
   input: ApiKeyGrant & { name: string; expiresAt: Date | null },
 ) {
   assertCovers(holder, input);
-  return withTransaction(database, async (transaction) => {
+  return withTenantTransaction(database, tenant.environmentId, async (transaction) => {
     const issued = await insertKey(transaction, tenant, actor.id, input);
     await recordAudit(transaction, tenant, actor, {
       action: "API_KEY_CREATED", target: `key:${issued.key.id}`,
@@ -77,11 +77,11 @@ export async function createApiKey(
   });
 }
 
-export async function listApiKeys(database: Queryable, tenant: TenantScope): Promise<ApiKey[]> {
+export const listApiKeys = asTenant(async (database, tenant): Promise<ApiKey[]> => {
   return (await database.query<ApiKey>(
     `SELECT ${columns} FROM api_keys WHERE environment_id = $1 ORDER BY created_at DESC, id`, [tenant.environmentId],
   )).rows;
-}
+});
 
 /**
  * Replaces a key with one that grants the same for as long again. The old one keeps working for
@@ -91,7 +91,7 @@ export async function rotateApiKey(
   database: Database, tenant: TenantScope, actor: AuditActor & { id: string }, holder: ApiKeyGrant,
   keyId: string, overlapMs: number,
 ) {
-  return withTransaction(database, async (transaction) => {
+  return withTenantTransaction(database, tenant.environmentId, async (transaction) => {
     const found = await transaction.query<ApiKey & { usable: boolean; replaced: boolean }>(
       `SELECT ${columns}, revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AS usable,
          EXISTS (SELECT 1 FROM api_keys newer WHERE newer.rotated_from = api_keys.id) AS replaced
@@ -114,7 +114,7 @@ export async function rotateApiKey(
 
 /** Takes effect on the next request. Keys that this one created stay valid. Revoking twice changes nothing. */
 export async function revokeApiKey(database: Database, tenant: TenantScope, actor: AuditActor, keyId: string): Promise<ApiKey> {
-  return withTransaction(database, async (transaction) => {
+  return withTenantTransaction(database, tenant.environmentId, async (transaction) => {
     const revoked = await transaction.query<ApiKey>(
       `UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND environment_id = $2 AND revoked_at IS NULL RETURNING ${columns}`,
       [keyId, tenant.environmentId]);

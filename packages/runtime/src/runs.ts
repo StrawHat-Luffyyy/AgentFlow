@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type Database, one, withTransaction } from "@agentflow/db";
+import { type Database, one, withTenantTransaction } from "@agentflow/db";
 import {
   defaultRetryPolicy,
   isModelAllowed,
@@ -10,7 +10,7 @@ import {
   type WorkflowDefinition,
   workflowDefinitionSchema,
 } from "@agentflow/shared";
-import { agentProvidersSql, assertRunOwned, hash, materializeStep, type Queryable, type TenantScope } from "./core.js";
+import { asTenant, agentProvidersSql, assertRunOwned, hash, materializeStep, type Queryable, type TenantScope } from "./core.js";
 import { ConflictError, NotFoundError, QuotaExceededError } from "./errors.js";
 
 /** Operator ceilings applied when a run is created. An absent field is unlimited. */
@@ -23,12 +23,12 @@ export interface RunLimits {
   allowedModels?: readonly string[];
 }
 
-export async function createWorkflow(
-  database: Database,
-  tenant: TenantScope,
+export const createWorkflow = asTenant(async (
+  database,
+  tenant,
   /** `ownerId`: the principal creating it. */
   input: { name: string; description: string; ownerId: string },
-) {
+) => {
   const id = randomUUID();
   return one<{ id: string; name: string; description: string; createdAt: Date }>(
     database,
@@ -37,15 +37,15 @@ export async function createWorkflow(
      RETURNING id, name, description, created_at AS "createdAt"`,
     [id, input.name, input.description, input.ownerId, tenant.environmentId],
   );
-}
+});
 
-export async function createWorkflowVersion(
-  database: Database,
-  tenant: TenantScope,
+export const createWorkflowVersion = asTenant(async (
+  database,
+  tenant,
   workflowId: string,
   version: number,
   definitionInput: WorkflowDefinition,
-) {
+) => {
   const definition = workflowDefinitionSchema.parse(definitionInput);
   const workflow = await database.query("SELECT 1 FROM workflows WHERE id = $1 AND environment_id = $2", [workflowId, tenant.environmentId]);
   if (workflow.rowCount === 0) throw new NotFoundError("Workflow not found");
@@ -68,7 +68,7 @@ export async function createWorkflowVersion(
        created_at AS "createdAt"`,
     [id, workflowId, version, JSON.stringify(definition), hash(definition)],
   );
-}
+});
 
 /** Starts a run. Concurrent requests with one creation key all receive the run the first one created. */
 export async function createRun(...args: Parameters<typeof createRunOnce>) {
@@ -99,7 +99,7 @@ async function createRunOnce(
   return tracer.startActiveSpan("agentflow.run.create", async (span) => {
     try {
       setExecutionSpanAttributes(span, { workflowVersionId: input.workflowVersionId });
-      return await withTransaction(database, async (transaction) => {
+      return await withTenantTransaction(database, tenant.environmentId, async (transaction) => {
         const retryPolicy = input.retryPolicy ?? defaultRetryPolicy;
         const deadlineMs = input.deadlineMs ?? 300_000;
         const limits = options.limits ?? {};
@@ -313,7 +313,7 @@ const openStatusSql = `CASE
  * workflow_runs_listing_idx yields the newest runs of one version in one lifecycle, so the query
  * takes at most a page from each such pair the tenant has and merges them.
  */
-export async function listRuns(database: Queryable, tenant: TenantScope, options: ListRunsOptions = {}) {
+export const listRuns = asTenant(async (database, tenant, options: ListRunsOptions = {}) => {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
   const offset = Math.max(options.offset ?? 0, 0);
   const statuses = options.statuses && options.statuses.length > 0 ? options.statuses : null;
@@ -344,71 +344,69 @@ export async function listRuns(database: Queryable, tenant: TenantScope, options
       ('epoch'::timestamptz + ${bind(createdAtMicros)}::bigint * interval '1 microsecond', ${bind(id)}::uuid)`;
   }
 
-  const [page, count] = await Promise.all([
-    // One row more than asked for tells whether another page follows.
-    database.query(
-      `WITH scope AS (${versions}),
-       page AS MATERIALIZED (
-         SELECT candidate.id FROM scope CROSS JOIN LATERAL (
-           SELECT wr.id, wr.created_at FROM workflow_runs wr
-           WHERE ${matches}${afterCursor}
-           ORDER BY wr.created_at DESC, wr.id DESC LIMIT ${bind(limit + 1 + offset)}
-         ) candidate
-         ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT ${bind(limit + 1)} OFFSET ${bind(offset)}
-       )
-       SELECT wr.id, wr.workflow_version_id AS "workflowVersionId",
-         w.id AS "workflowId", w.name AS "workflowName", wv.version AS "workflowVersion",
-         wr.lifecycle, wr.control, wr.wait_reason AS "waitReason",
-         wr.created_at AS "createdAt", wr.finished_at AS "finishedAt",
-         ${deadlineAtSql("wr")} AS "deadlineAt", wr.failure_json AS failure,
-         wr.max_tokens::float8 AS "maxTokens", wr.max_cost_usd::float8 AS "maxCostUsd",
-         step_stats.step_count::integer AS "stepCount",
-         step_stats.completed_step_count::integer AS "completedStepCount",
-         step_stats.attempt_count::integer AS "attemptCount",
-         step_stats.has_running AS "hasRunning",
-         usage_stats.input_tokens::integer AS "inputTokens",
-         usage_stats.output_tokens::integer AS "outputTokens",
-         saved_stats.replay_tokens::integer AS "savedByReplayTokens",
-         saved_stats.cache_tokens::integer AS "savedByCacheTokens",
-         ${agentProvidersSql("wv")} AS providers,
-         (EXTRACT(EPOCH FROM wr.created_at) * 1000000)::bigint AS created_at_micros
-       FROM page
-       JOIN workflow_runs wr ON wr.id = page.id
-       JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-       JOIN workflows w ON w.id = wv.workflow_id
-       CROSS JOIN LATERAL (
-         SELECT count(*) AS step_count,
-           count(*) FILTER (WHERE status = 'SUCCEEDED') AS completed_step_count,
-           COALESCE(sum(attempt_count), 0) AS attempt_count,
-           COALESCE(bool_or(status = 'RUNNING'), false) AS has_running
-         FROM workflow_steps WHERE run_id = wr.id
-       ) step_stats
-       CROSS JOIN LATERAL (
-         SELECT COALESCE(sum(input_tokens), 0) AS input_tokens,
-           COALESCE(sum(output_tokens), 0) AS output_tokens
-         FROM usage_records WHERE run_id = wr.id
-       ) usage_stats
-       -- Tokens not re-billed, split like totalsOf: journal replays vs response-cache hits.
-       CROSS JOIN LATERAL (
-         SELECT COALESCE(sum(COALESCE(saved_input_tokens, 0) + COALESCE(saved_output_tokens, 0))
-             FILTER (WHERE source = 'JOURNAL'), 0) AS replay_tokens,
-           COALESCE(sum(COALESCE(saved_input_tokens, 0) + COALESCE(saved_output_tokens, 0))
-             FILTER (WHERE source <> 'JOURNAL'), 0) AS cache_tokens
-         FROM harness_replays WHERE run_id = wr.id
-       ) saved_stats
-       ORDER BY wr.created_at DESC, wr.id DESC`,
-      parameters,
-    ),
-    database.query<{ total: number }>(
-      `WITH scope AS (${versions})
-       SELECT count(*)::integer AS total FROM (
-         SELECT 1 FROM scope CROSS JOIN LATERAL (
-           SELECT 1 FROM workflow_runs wr WHERE ${matches} LIMIT ${maxCountedRuns + 1}
-         ) matched LIMIT ${maxCountedRuns + 1}
-       ) counted`,
-      countParameters,
-    ),
-  ]);
+  // One row more than asked for tells whether another page follows.
+  const page = await database.query(
+    `WITH scope AS (${versions}),
+     page AS MATERIALIZED (
+       SELECT candidate.id FROM scope CROSS JOIN LATERAL (
+         SELECT wr.id, wr.created_at FROM workflow_runs wr
+         WHERE ${matches}${afterCursor}
+         ORDER BY wr.created_at DESC, wr.id DESC LIMIT ${bind(limit + 1 + offset)}
+       ) candidate
+       ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT ${bind(limit + 1)} OFFSET ${bind(offset)}
+     )
+     SELECT wr.id, wr.workflow_version_id AS "workflowVersionId",
+       w.id AS "workflowId", w.name AS "workflowName", wv.version AS "workflowVersion",
+       wr.lifecycle, wr.control, wr.wait_reason AS "waitReason",
+       wr.created_at AS "createdAt", wr.finished_at AS "finishedAt",
+       ${deadlineAtSql("wr")} AS "deadlineAt", wr.failure_json AS failure,
+       wr.max_tokens::float8 AS "maxTokens", wr.max_cost_usd::float8 AS "maxCostUsd",
+       step_stats.step_count::integer AS "stepCount",
+       step_stats.completed_step_count::integer AS "completedStepCount",
+       step_stats.attempt_count::integer AS "attemptCount",
+       step_stats.has_running AS "hasRunning",
+       usage_stats.input_tokens::integer AS "inputTokens",
+       usage_stats.output_tokens::integer AS "outputTokens",
+       saved_stats.replay_tokens::integer AS "savedByReplayTokens",
+       saved_stats.cache_tokens::integer AS "savedByCacheTokens",
+       ${agentProvidersSql("wv")} AS providers,
+       (EXTRACT(EPOCH FROM wr.created_at) * 1000000)::bigint AS created_at_micros
+     FROM page
+     JOIN workflow_runs wr ON wr.id = page.id
+     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
+     JOIN workflows w ON w.id = wv.workflow_id
+     CROSS JOIN LATERAL (
+       SELECT count(*) AS step_count,
+         count(*) FILTER (WHERE status = 'SUCCEEDED') AS completed_step_count,
+         COALESCE(sum(attempt_count), 0) AS attempt_count,
+         COALESCE(bool_or(status = 'RUNNING'), false) AS has_running
+       FROM workflow_steps WHERE run_id = wr.id
+     ) step_stats
+     CROSS JOIN LATERAL (
+       SELECT COALESCE(sum(input_tokens), 0) AS input_tokens,
+         COALESCE(sum(output_tokens), 0) AS output_tokens
+       FROM usage_records WHERE run_id = wr.id
+     ) usage_stats
+     -- Tokens not re-billed, split like totalsOf: journal replays vs response-cache hits.
+     CROSS JOIN LATERAL (
+       SELECT COALESCE(sum(COALESCE(saved_input_tokens, 0) + COALESCE(saved_output_tokens, 0))
+           FILTER (WHERE source = 'JOURNAL'), 0) AS replay_tokens,
+         COALESCE(sum(COALESCE(saved_input_tokens, 0) + COALESCE(saved_output_tokens, 0))
+           FILTER (WHERE source <> 'JOURNAL'), 0) AS cache_tokens
+       FROM harness_replays WHERE run_id = wr.id
+     ) saved_stats
+     ORDER BY wr.created_at DESC, wr.id DESC`,
+    parameters,
+  );
+  const count = await database.query<{ total: number }>(
+    `WITH scope AS (${versions})
+     SELECT count(*)::integer AS total FROM (
+       SELECT 1 FROM scope CROSS JOIN LATERAL (
+         SELECT 1 FROM workflow_runs wr WHERE ${matches} LIMIT ${maxCountedRuns + 1}
+       ) matched LIMIT ${maxCountedRuns + 1}
+     ) counted`,
+    countParameters,
+  );
 
   const rows = page.rows as Array<Record<string, unknown> & {
     id: string;
@@ -432,7 +430,7 @@ export async function listRuns(database: Queryable, tenant: TenantScope, options
     offset,
     nextCursor: last ? `${last.created_at_micros}_${last.id}` : null,
   };
-}
+});
 
 function derivePublicStatus(
   run: { lifecycle: string; control: string; waitReason: string },
@@ -455,10 +453,10 @@ function derivePublicStatus(
                 : "QUEUED";
 }
 
-export async function getRun(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRun = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   return loadRun(database, runId);
-}
+});
 
 /** Unscoped: only for callers in this module that have already established ownership. */
 export async function loadRun(database: Queryable, runId: string) {
@@ -494,34 +492,32 @@ export async function loadRun(database: Queryable, runId: string) {
   const run = runResult.rows[0];
   if (!run) throw new NotFoundError("Run not found");
 
-  const [steps, checkpoint] = await Promise.all([
-    database.query(
-      `SELECT id, node_key AS "nodeKey", position, kind, handler, status,
-         effect_class AS "effectClass", tool_version AS "toolVersion",
-         input_json AS input, accepted_output_json AS "acceptedOutput",
-         attempt_count AS "attemptCount", lease_epoch AS "leaseEpoch",
-         lease_owner AS "leaseOwner", lease_expires_at AS "leaseExpiresAt",
-         next_attempt_at AS "nextAttemptAt", max_attempts AS "maxAttempts",
-         failure_json AS failure,
-         dispatch_generation AS "dispatchGeneration", created_at AS "createdAt",
-         completed_at AS "completedAt"
-       FROM workflow_steps WHERE run_id = $1 ORDER BY position`,
-      [runId],
-    ),
-    database.query(
-      `SELECT id, revision, parent_id AS "parentId", cursor, reason,
-         snapshot_json AS snapshot, created_at AS "createdAt"
-       FROM checkpoints WHERE id = $1`,
-      [run.currentCheckpointId],
-    ),
-  ]);
+  const steps = await database.query(
+    `SELECT id, node_key AS "nodeKey", position, kind, handler, status,
+       effect_class AS "effectClass", tool_version AS "toolVersion",
+       input_json AS input, accepted_output_json AS "acceptedOutput",
+       attempt_count AS "attemptCount", lease_epoch AS "leaseEpoch",
+       lease_owner AS "leaseOwner", lease_expires_at AS "leaseExpiresAt",
+       next_attempt_at AS "nextAttemptAt", max_attempts AS "maxAttempts",
+       failure_json AS failure,
+       dispatch_generation AS "dispatchGeneration", created_at AS "createdAt",
+       completed_at AS "completedAt"
+     FROM workflow_steps WHERE run_id = $1 ORDER BY position`,
+    [runId],
+  );
+  const checkpoint = await database.query(
+    `SELECT id, revision, parent_id AS "parentId", cursor, reason,
+       snapshot_json AS snapshot, created_at AS "createdAt"
+     FROM checkpoints WHERE id = $1`,
+    [run.currentCheckpointId],
+  );
 
   const stepRows = steps.rows as Array<{ status: string }>;
   const publicStatus = derivePublicStatus(run, stepRows);
   return { ...run, publicStatus, steps: steps.rows, checkpoint: checkpoint.rows[0] };
 }
 
-export async function getRunAttempts(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunAttempts = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const attempts = await database.query(
     `SELECT sa.id, sa.step_id AS "stepId", ws.node_key AS "stepKey",
@@ -536,9 +532,9 @@ export async function getRunAttempts(database: Queryable, tenant: TenantScope, r
     [runId],
   );
   return attempts.rows;
-}
+});
 
-export async function getRunHistory(database: Database, tenant: TenantScope, runId: string) {
+export const getRunHistory = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const events = await database.query(
     `SELECT id, sequence, step_id AS "stepId", attempt_id AS "attemptId",
@@ -547,7 +543,7 @@ export async function getRunHistory(database: Database, tenant: TenantScope, run
     [runId],
   );
   return events.rows;
-}
+});
 
 export interface AdvertisedProvider {
   name: string;
@@ -598,7 +594,7 @@ export async function listAvailableProviders(database: Queryable, options: { fre
   };
 }
 
-export async function listWorkflows(database: Queryable, tenant: TenantScope) {
+export const listWorkflows = asTenant(async (database, tenant) => {
   const workflows = await database.query(
     `SELECT w.id, w.name, w.description, w.created_at AS "createdAt",
        max(wv.version) AS "latestVersion", count(wv.id)::integer AS "versionCount"
@@ -609,9 +605,9 @@ export async function listWorkflows(database: Queryable, tenant: TenantScope) {
     [tenant.environmentId],
   );
   return { workflows: workflows.rows };
-}
+});
 
-export async function getWorkflow(database: Queryable, tenant: TenantScope, workflowId: string) {
+export const getWorkflow = asTenant(async (database, tenant, workflowId: string) => {
   const workflow = await database.query(
     `SELECT id, name, description, created_at AS "createdAt" FROM workflows WHERE id = $1 AND environment_id = $2`,
     [workflowId, tenant.environmentId],
@@ -626,9 +622,9 @@ export async function getWorkflow(database: Queryable, tenant: TenantScope, work
     [workflowId],
   );
   return { ...workflow.rows[0], versions: versions.rows };
-}
+});
 
-export async function getRunSources(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunSources = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const sources = await database.query(
     `SELECT rse.step_id AS "stepId", rse.ordinal,
@@ -643,4 +639,4 @@ export async function getRunSources(database: Queryable, tenant: TenantScope, ru
     [runId],
   );
   return sources.rows;
-}
+});

@@ -81,7 +81,7 @@ Small, independent fixes. Each begins with a failing test.
 - Organisations, projects and environments (Decision 2). Done, except that nobody can share one yet.
 - Members, invitations and roles (Decision 2).
 - Scoped, expiring, rotatable API keys (Decision 8). Done.
-- Row-level security as a second layer (S-11).
+- Row-level security as a second layer (S-11). Done.
 - Append-only audit log for sign-in, access denial, keys, members and limits (S-09, S-18). Done for the first three; the others follow with their features.
 - Per-environment quotas, concurrency and fair claiming (Decision 10, P-03).
 - Separation of duties for approvals (S-12).

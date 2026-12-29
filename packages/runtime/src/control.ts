@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type Database, withTransaction } from "@agentflow/db";
+import { type Database, withTenantTransaction } from "@agentflow/db";
 import type { OperationJob } from "@agentflow/shared";
 import { nextEventSequence, type TenantScope } from "./core.js";
 import { ConflictError, NotFoundError } from "./errors.js";
@@ -13,7 +13,7 @@ export async function controlRun(
   runId: string,
   command: RunControlCommand,
 ) {
-  return withTransaction(database, async (transaction) => {
+  return withTenantTransaction(database, tenant.environmentId, async (transaction) => {
     const runResult = await transaction.query<{
       lifecycle: string;
       control: string;

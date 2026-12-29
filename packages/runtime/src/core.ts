@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { one, type Database, type Transaction } from "@agentflow/db";
+import { one, withTenantTransaction, type Database, type Transaction } from "@agentflow/db";
 import { canonicalJson, type OperationJob, type WorkflowStepDefinition } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
 import { NotFoundError } from "./errors.js";
@@ -153,6 +153,18 @@ export type Queryable = Pick<Database, "query"> | Pick<Transaction, "query">;
 export interface TenantScope {
   orgId: string;
   environmentId: string;
+}
+
+/**
+ * Makes a function run inside its tenant, so that row-level security backs the tenant predicate in
+ * its SQL. Every exported function that takes a TenantScope is one of these, or opens its own
+ * transaction with `withTenantTransaction`.
+ */
+export function asTenant<Rest extends unknown[], Result>(
+  work: (database: Transaction, tenant: TenantScope, ...rest: Rest) => Promise<Result>,
+) {
+  return (database: Database, tenant: TenantScope, ...rest: Rest): Promise<Result> =>
+    withTenantTransaction(database, tenant.environmentId, (transaction) => work(transaction, tenant, ...rest));
 }
 
 /** The environment of a principal's personal organisation, created the first time it is asked for. */

@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { type Database, withTransaction } from "@agentflow/db";
+import { type Database, withTransaction, withTenantTransaction } from "@agentflow/db";
 import { type ReconciliationDecision, type WorkflowDefinition, workflowDefinitionSchema } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
 import {
+  asTenant,
   assertRunOwned,
   type ExecutionFaultHooks,
   hash,
   materializeStep,
   nextEventSequence,
-  type Queryable,
   type TenantScope,
 } from "./core.js";
 import {
@@ -22,7 +22,7 @@ import { assertFence, claimedSettlement, claimedWork, fenceColumnsSql, lockClaim
 import { cancelLockedOperation } from "./failure.js";
 import { loadRun } from "./runs.js";
 
-export async function getRunToolExecutions(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunToolExecutions = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const executions = await database.query(
     `SELECT te.id, te.run_id AS "runId", te.step_id AS "stepId",
@@ -40,7 +40,7 @@ export async function getRunToolExecutions(database: Queryable, tenant: TenantSc
     [runId],
   );
   return executions.rows;
-}
+});
 
 export async function reconcileToolExecution(
   database: Database,
@@ -49,7 +49,7 @@ export async function reconcileToolExecution(
   decision: ReconciliationDecision,
   reconciledBy: string,
 ) {
-  return withTransaction(database, async (transaction) => {
+  return withTenantTransaction(database, tenant.environmentId, async (transaction) => {
     const locked = await transaction.query<{
       run_id: string;
       lifecycle: string;

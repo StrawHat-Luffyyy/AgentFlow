@@ -92,7 +92,7 @@ describe("scopes", () => {
       }
     }
     expect(wrong).toEqual([]);
-  });
+  }, 30_000); // every route with every role
 
   it("records a refused request once a minute per caller and route", async () => {
     const { token, key } = await issue({ role: "viewer" });

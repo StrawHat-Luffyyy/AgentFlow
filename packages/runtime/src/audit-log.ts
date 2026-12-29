@@ -1,4 +1,4 @@
-import type { Queryable, TenantScope } from "./core.js";
+import { asTenant, type Queryable, type TenantScope } from "./core.js";
 
 /** Access and administration. What a run did is in `audit_events` instead. */
 export type AuditAction =
@@ -30,7 +30,7 @@ export async function recordAudit(database: Queryable, tenant: TenantScope | nul
 }
 
 /** Newest first. `cursor` is the previous page's `nextCursor`. */
-export async function listAuditLog(database: Queryable, tenant: TenantScope, options: { limit: number; cursor?: string }) {
+export const listAuditLog = asTenant(async (database, tenant, options: { limit: number; cursor?: string }) => {
   const entries = await database.query<{ id: string }>(
     `SELECT id::text, actor_id AS "actorId", action, target, detail_json AS detail, address,
        request_id AS "requestId", created_at AS "createdAt"
@@ -40,4 +40,4 @@ export async function listAuditLog(database: Queryable, tenant: TenantScope, opt
   );
   const page = entries.rows.slice(0, options.limit);
   return { entries: page, nextCursor: entries.rows.length > options.limit ? page.at(-1)!.id : null };
-}
+});

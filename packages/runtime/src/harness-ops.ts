@@ -3,10 +3,10 @@ import { type Database, type Transaction, withTransaction } from "@agentflow/db"
 import { setExecutionSpanAttributes, tracer } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
 import {
+  asTenant,
   assertRunOwned,
   hash,
   nextEventSequence,
-  type Queryable,
   type TenantScope,
 } from "./core.js";
 import { ConflictError } from "./errors.js";
@@ -735,7 +735,7 @@ export async function completeHarnessToolOperation(
   });
 }
 
-export async function getRunHarnessOperations(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunHarnessOperations = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const result = await database.query(
     `SELECT ho.id, ho.step_id AS "stepId", ho.ordinal, ho.kind, ho.turn,
@@ -760,4 +760,4 @@ export async function getRunHarnessOperations(database: Queryable, tenant: Tenan
     [runId],
   );
   return result.rows;
-}
+});
