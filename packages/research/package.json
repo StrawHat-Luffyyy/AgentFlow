@@ -12,7 +12,7 @@
     "@agentflow/db": "workspace:*",
     "@agentflow/harness": "workspace:*",
     "@agentflow/shared": "workspace:*",
-    "zod": "3.23.8"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.19.0"

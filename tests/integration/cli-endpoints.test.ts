@@ -135,7 +135,8 @@ describe("GET /workflows and GET /workflows/:id", () => {
   it("returns 404 for another owner's or unknown workflow and 400 for a bad id", async () => {
     const foreign = await call(OTHER, `/workflows/${publishedId}`);
     expect(foreign.status).toBe(404);
-    expect(await foreign.json()).toEqual({ error: "NOT_FOUND" });
+    // Identical to an unknown id, so the answer never reveals that the workflow exists.
+    expect(await foreign.json()).toEqual({ error: "NOT_FOUND", message: "Workflow not found" });
     expect((await call(OWNER, `/workflows/${randomUUID()}`)).status).toBe(404);
     expect((await call(OWNER, "/workflows/not-a-uuid")).status).toBe(400);
   });

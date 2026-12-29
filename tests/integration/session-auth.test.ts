@@ -4,7 +4,7 @@ import type { Server } from "node:http";
 import { Queue } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../../apps/api/src/app.js";
-import { ensureAdminUser, type Credential } from "../../apps/api/src/auth.js";
+import { ensureAdminUser, sessionTokenHash, type Credential } from "../../apps/api/src/auth.js";
 import { redisConnection } from "../../apps/api/src/redis.js";
 import { createDatabase, migrate, type Database } from "@agentflow/db";
 import { createHash, randomUUID } from "node:crypto";
@@ -171,7 +171,7 @@ describe("Session-cookie web authentication & API compatibility", () => {
     await database.query(
       `INSERT INTO web_sessions (id, user_id, expires_at)
        VALUES ($1, $2, NOW() - INTERVAL '1 hour')`,
-      [expiredSessionId, "acceptance-owner"],
+      [sessionTokenHash(expiredSessionId), "acceptance-owner"],
     );
 
     // 2. Request with expired session
@@ -185,7 +185,7 @@ describe("Session-cookie web authentication & API compatibility", () => {
     // Cookie cleared
     expect(setCookie).toContain("agentflow_session=;");
     // and the expired row is gone
-    const remaining = await database.query("SELECT 1 FROM web_sessions WHERE id = $1", [expiredSessionId]);
+    const remaining = await database.query("SELECT 1 FROM web_sessions WHERE id = $1", [sessionTokenHash(expiredSessionId)]);
     expect(remaining.rowCount).toBe(0);
   });
 
@@ -248,7 +248,7 @@ describe("Session-cookie web authentication & API compatibility", () => {
     // Verify session row exists
     const beforeCheck = await database.query(
       "SELECT 1 FROM web_sessions WHERE id = $1",
-      [sessionId],
+      [sessionTokenHash(sessionId)],
     );
     expect(beforeCheck.rowCount).toBe(1);
 
@@ -264,7 +264,7 @@ describe("Session-cookie web authentication & API compatibility", () => {
     // Verify session row deleted
     const afterCheck = await database.query(
       "SELECT 1 FROM web_sessions WHERE id = $1",
-      [sessionId],
+      [sessionTokenHash(sessionId)],
     );
     expect(afterCheck.rowCount).toBe(0);
 

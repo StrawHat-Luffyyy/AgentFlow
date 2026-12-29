@@ -2,6 +2,7 @@
 // print route (/runs/:id/report) with the caller's own credentials and prints it to A4.
 // Read-only: it renders what GET /runs/:id already returns and never touches run state.
 import { parseCookies } from "./auth.js";
+import { createConcurrencyLimiter } from "./limiter.js";
 
 export interface ReportPdfRequest {
   runId: string;
@@ -42,51 +43,55 @@ async function launch(chromium: Chromium) {
  * origin; any other request the page makes is aborted, so they can never leave it.
  */
 export function playwrightReportRenderer(webUrl: string | undefined): ReportPdfRenderer {
-  return async ({ runId, cookie, authorization }) => {
-    if (!webUrl) throw new PdfRendererUnavailableError("AGENTFLOW_WEB_URL is not configured");
-    const origin = new URL(webUrl).origin;
-    let chromium: Chromium;
+  // Every render starts a browser, so a few callers could otherwise exhaust the machine's memory.
+  const withBrowserSlot = createConcurrencyLimiter(2, 10);
+  return (input) => withBrowserSlot(() => render(webUrl, input));
+}
+
+async function render(webUrl: string | undefined, { runId, cookie, authorization }: ReportPdfRequest): Promise<Buffer> {
+  if (!webUrl) throw new PdfRendererUnavailableError("AGENTFLOW_WEB_URL is not configured");
+  const origin = new URL(webUrl).origin;
+  let chromium: Chromium;
+  try {
+    ({ chromium } = await import("@playwright/test"));
+  } catch {
+    throw new PdfRendererUnavailableError("Playwright is not installed");
+  }
+  let browser: Awaited<ReturnType<typeof launch>>;
+  try {
+    browser = await launch(chromium);
+  } catch (error) {
+    throw new PdfRendererUnavailableError(`No browser could be launched: ${(error as Error).message}`);
+  }
+  try {
+    const context = await browser.newContext({ colorScheme: "light" });
+    // Cookies are scoped to the web origin by the browser itself; the bearer header is added per request.
+    const cookies = Object.entries(parseCookies(cookie)).map(([name, value]) => ({ name, value, url: origin }));
+    if (cookies.length > 0) await context.addCookies(cookies);
+    await context.route("**/*", (route) => {
+      const request = route.request();
+      if (new URL(request.url()).origin !== origin) return route.abort();
+      return authorization ? route.continue({ headers: { ...request.headers(), authorization } }) : route.continue();
+    });
+    const page = await context.newPage();
+    await page.goto(`${origin}/runs/${runId}/report`, { waitUntil: "domcontentloaded", timeout: 30_000 });
     try {
-      ({ chromium } = await import("@playwright/test"));
-    } catch {
-      throw new PdfRendererUnavailableError("Playwright is not installed");
-    }
-    let browser: Awaited<ReturnType<typeof launch>>;
-    try {
-      browser = await launch(chromium);
+      await page.waitForSelector("[data-report-ready]", { state: "attached", timeout: 30_000 });
     } catch (error) {
-      throw new PdfRendererUnavailableError(`No browser could be launched: ${(error as Error).message}`);
+      throw new Error(`Report print page did not become ready (at ${page.url()})`, { cause: error });
     }
-    try {
-      const context = await browser.newContext({ colorScheme: "light" });
-      // Cookies are scoped to the web origin by the browser itself; the bearer header is added per request.
-      const cookies = Object.entries(parseCookies(cookie)).map(([name, value]) => ({ name, value, url: origin }));
-      if (cookies.length > 0) await context.addCookies(cookies);
-      await context.route("**/*", (route) => {
-        const request = route.request();
-        if (new URL(request.url()).origin !== origin) return route.abort();
-        return authorization ? route.continue({ headers: { ...request.headers(), authorization } }) : route.continue();
-      });
-      const page = await context.newPage();
-      await page.goto(`${origin}/runs/${runId}/report`, { waitUntil: "domcontentloaded", timeout: 30_000 });
-      try {
-        await page.waitForSelector("[data-report-ready]", { state: "attached", timeout: 30_000 });
-      } catch (error) {
-        throw new Error(`Report print page did not become ready (at ${page.url()})`, { cause: error });
-      }
-      await page.emulateMedia({ media: "print" });
-      return await page.pdf({
-        format: "A4",
-        printBackground: true,
-        margin: { top: "20mm", bottom: "20mm", left: "20mm", right: "20mm" },
-        displayHeaderFooter: true,
-        headerTemplate: headerTemplate(runId),
-        footerTemplate,
-      });
-    } finally {
-      await browser.close();
-    }
-  };
+    await page.emulateMedia({ media: "print" });
+    return await page.pdf({
+      format: "A4",
+      printBackground: true,
+      margin: { top: "20mm", bottom: "20mm", left: "20mm", right: "20mm" },
+      displayHeaderFooter: true,
+      headerTemplate: headerTemplate(runId),
+      footerTemplate,
+    });
+  } finally {
+    await browser.close();
+  }
 }
 
 /** True when some committed step output carries `report.content`, as the console's report viewer expects. */

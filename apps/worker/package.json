@@ -12,15 +12,12 @@
   "dependencies": {
     "@agentflow/config": "workspace:*",
     "@agentflow/db": "workspace:*",
-    "@agentflow/evaluation": "workspace:*",
     "@agentflow/harness": "workspace:*",
     "@agentflow/research": "workspace:*",
     "@agentflow/runtime": "workspace:*",
     "@agentflow/shared": "workspace:*",
     "@agentflow/telemetry": "workspace:*",
-    "bullmq": "^5.61.2"
-  },
-  "devDependencies": {
+    "bullmq": "^5.61.2",
     "tsx": "^4.20.6"
   }
 }

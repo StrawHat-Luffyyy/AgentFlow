@@ -70,7 +70,7 @@ await prepareDatabase();
 start("api", "apps/api/src/main.ts");
 const faultPlan = process.env.E2E_FAULT_PLAN;
 if (faultPlan) {
-  const faulty = start("worker-faulty", "apps/worker/src/main.ts", { AGENTFLOW_FAULT_PLAN: faultPlan, WORKER_ID: "e2e-worker-1" });
+  const faulty = start("worker-faulty", "packages/evaluation/src/worker-main.ts", { AGENTFLOW_FAULT_PLAN: faultPlan, WORKER_ID: "e2e-worker-1" });
   faulty.on("exit", (code, signal) => {
     console.log(`[stack] faulty worker exited (${signal ?? code}); starting replacement`);
     start("worker", "apps/worker/src/main.ts", { WORKER_ID: "e2e-worker-2" });

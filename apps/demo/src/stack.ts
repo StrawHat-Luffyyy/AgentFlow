@@ -238,7 +238,7 @@ export class DemoStack {
 
   private spawnWorker(): void {
     this.workerCount += 1;
-    const managed = launch(`worker-${this.workerCount}`, ["--import", "tsx", "apps/worker/src/main.ts"],
+    const managed = launch(`worker-${this.workerCount}`, ["--import", "tsx", "packages/evaluation/src/worker-main.ts"],
       workerEnvironment(this.env, this.currentPlan, `demo-worker-${this.workerCount}`));
     this.worker = managed;
     void managed.exited.then(() => {

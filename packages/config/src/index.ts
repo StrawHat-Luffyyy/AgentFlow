@@ -23,6 +23,16 @@ const optionalUrl = z.preprocess(
   z.string().url().optional(),
 );
 
+/** A comma-separated list; empty = unset. */
+const optionalList = z.preprocess(
+  (value) => {
+    if (typeof value !== "string") return value;
+    const entries = value.split(",").map((entry) => entry.trim()).filter(Boolean);
+    return entries.length === 0 ? undefined : entries;
+  },
+  z.array(z.string()).optional(),
+);
+
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.string().url().default("postgresql://agentflow:agentflow@localhost:5432/agentflow"),
@@ -64,12 +74,27 @@ const environmentSchema = z.object({
   }, z.record(z.string(), z.unknown()).optional()),
   // Web console origin the API's headless browser opens to render report PDFs.
   AGENTFLOW_WEB_URL: optionalUrl,
+  // Ceilings on what one caller can start or send. They protect the operator's provider bill.
+  AGENTFLOW_MAX_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(600),
+  AGENTFLOW_MAX_OPEN_RUNS: z.coerce.number().int().positive().default(100),
+  AGENTFLOW_MAX_RUN_TOKENS: z.coerce.number().int().positive().max(1_000_000_000).default(1_000_000),
+  // "<provider>/<model>" or "<provider>/*". Unset allows any model outside production, and only
+  // GEMINI_MODEL and GROQ_MODEL in production.
+  AGENTFLOW_ALLOWED_MODELS: optionalList,
+  // Reverse proxies allowed to set X-Forwarded-For: a hop count ("1") or a list of addresses.
+  // Unset = none, so a client cannot choose the address it is throttled by.
+  AGENTFLOW_TRUST_PROXY: optionalList,
   AGENTFLOW_ADMIN_USERNAME: z.string().min(1).max(100).default("admin"),
   AGENTFLOW_ADMIN_PASSWORD: z.preprocess(
     (value) => (value === "" ? undefined : value),
     z.string().min(1).optional(),
   ),
 }).superRefine((environment, context) => {
+  for (const entry of environment.AGENTFLOW_ALLOWED_MODELS ?? []) {
+    if (!/^[^/\s]+\/\S+$/.test(entry)) {
+      context.addIssue({ code: "custom", path: ["AGENTFLOW_ALLOWED_MODELS"], message: `"${entry}" is not <provider>/<model>` });
+    }
+  }
   if (environment.LEASE_HEARTBEAT_MS >= environment.OPERATION_LEASE_MS) {
     context.addIssue({
       code: "custom",
@@ -84,9 +109,26 @@ export type AgentFlowConfig = z.infer<typeof environmentSchema>;
 export function loadConfig(
   environment: Record<string, string | undefined> = runtimeProcess?.env ?? {},
 ): AgentFlowConfig {
+  if (environment.NODE_ENV === "production") {
+    // The defaults name a local server with a published password; production must never fall back to them.
+    const missing = ["DATABASE_URL", "REDIS_URL"].filter((name) => !environment[name]);
+    if (missing.length > 0) throw new Error(`Invalid AgentFlow configuration: set ${missing.join(" and ")} in production`);
+  }
   const parsed = environmentSchema.safeParse(environment);
   if (!parsed.success) {
     throw new Error(`Invalid AgentFlow configuration: ${parsed.error.message}`);
   }
   return parsed.data;
+}
+
+/** The models runs may use, or undefined for any. */
+export function allowedModels(config: AgentFlowConfig): string[] | undefined {
+  if (config.AGENTFLOW_ALLOWED_MODELS) return config.AGENTFLOW_ALLOWED_MODELS;
+  return config.NODE_ENV === "production" ? [`gemini/${config.GEMINI_MODEL}`, `groq/${config.GROQ_MODEL}`] : undefined;
+}
+
+/** Express's `trust proxy` value. */
+export function trustedProxies(config: AgentFlowConfig): number | string[] | undefined {
+  const entries = config.AGENTFLOW_TRUST_PROXY;
+  return entries?.length === 1 && /^\d+$/.test(entries[0]!) ? Number(entries[0]) : entries;
 }

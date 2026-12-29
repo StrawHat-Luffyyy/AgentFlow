@@ -149,9 +149,9 @@ Atomic result + attempt + operation + checkpoint + successor + outbox
 - **Operations Console:** React 19, Vite 7, React Router 7, Recharts (usage chart); Playwright smoke tests
 - **Public Site:** React 19, Vite 7, build-time evidence plugin; three.js with `@react-three/fiber` for an optional, lazy-loaded hero backdrop
 - **Design System (`packages/ui`, shared by console and site):** Tailwind CSS v4, shadcn/ui on Radix primitives, Lucide icons, Sonner toasts, cmdk command palette. Monochrome tokens with light, dark and system themes; three font tokens: Newsreader (display), DM Sans (UI and body), Geist Mono (data)
-- **Validation & Schemas:** Zod 3.23
+- **Validation & Schemas:** Zod 4
 - **Telemetry:** OpenTelemetry SDK (`@opentelemetry/sdk-node`, `@opentelemetry/api`)
-- **Testing & Verification:** Vitest 3.2, Docker Compose
+- **Testing & Verification:** Vitest 4, Docker Compose, GitHub Actions (`.github/workflows/ci.yml`)
 
 ---
 
@@ -361,7 +361,7 @@ Flags: `--acts 1,3` runs a subset; `--keep-data` keeps earlier demo runs (e.g. a
 - **LLM Journal Window and DBOS Granularity:** AgentFlow journals each LLM response in its own short transaction (`harness_operations` + `provider_calls`), before the step checkpoint. A crash between the provider response and that commit (E2/E2a) still repeats the call and its billed tokens. The DBOS reference wraps each agent step in one DBOS step. A DBOS application that makes every LLM call its own `@step` would also avoid the E2B repeat, so the E2B difference measures *per-call journaling by default*, not a capability DBOS cannot express.
 - **Response Cache Scope and Claims:** In the reference workflow every AGENT step has distinct instructions, so the default `run` scope practically never hits. With `full` context each analysis prompt carries the per-run `publicationTarget`, so `version`-scope hits need byte-identical run input. With `minimal` context (§2.4) the analysis prompts no longer depend on it, so repeated runs over the same corpus and assumptions can hit. A `version`-scoped hit returns a previously generated response for an identical request. That deliberately removes live-provider nondeterminism for repeated runs, which is why it is opt-in. Cache savings come from repeated work, not from fault tolerance. They are reported separately from journal replay and are not part of any fault-scenario comparison against DBOS or the baselines.
 - **Context Minimization Is Not a Fault-Tolerance Result:** Declaring `inputs` is prompt design that any orchestrator's workflow author could do. Its savings are reported as their own ablation, with the same prompts given to every system in a `--context minimal` campaign, and are never credited to AgentFlow's recovery mechanisms. Scripted-provider reductions are word-count estimates of the JSON prompt (`estimated`). Only live provider runs give `reported` billed reductions.
-- **Budgets Are Checked Between Calls:** A budget is evaluated before each provider call and after each response, never mid-call, so one call can overshoot by its own size. Calls whose usage the provider did not report (provenance `unknown`, for example lost responses) cannot be charged; they are reported as `unreportedCalls`. Cost accuracy depends entirely on the configured price table.
+- **Budgets Are Checked Between Calls:** A budget is evaluated before each provider call and after each response, never mid-call, so one call can overshoot by its own size. Calls whose usage the provider did not report (provenance `unknown`, for example lost responses) cannot be charged; they are reported as `unreportedCalls`. Cost accuracy depends entirely on the configured price table. A run with `maxCostUsd` stops when a provider does answer but the answer cannot be priced.
 - **Campaign Cost Guard:** Live campaigns require `--max-campaign-tokens`. The runner stops before the next trial once the reported tokens spent reach the ceiling, so the trial in progress can overshoot it. `--dry-run` projections are planning estimates, not usage.
 - **Closed Step and Tool Set:** Workflows are composed only from built-in handlers: the deterministic handlers of the reference and default workflows, the `approval` gate, two publish tools (`publish-report`, `publish-approved-report`) declared `RECEIVER_IDEMPOTENT_WRITE` or `UNSAFE_WRITE`, and AGENT steps whose only registered tool is `read-source`. Adding a handler or tool means changing `packages/shared` (schema), `packages/runtime` or `packages/research` (handler), and the worker's registries. There is no SDK. The other effect classes (`PURE`, `REPEATABLE_READ`, `TRANSACTIONAL_LOCAL_WRITE`, `RECONCILIABLE_WRITE`) are defined but not accepted on tool steps.
 - **Reconcile UI Not End-to-End Tested:** Operators resolve `UNKNOWN` effects from the run page (or `POST /tool-executions/:id/reconcile`). The API path is covered by the integration suite; the console's Reconcile dialog is not in the Playwright smoke tests, which have no way to produce an `UNKNOWN` effect.
@@ -423,7 +423,7 @@ copy .env.example .env
 The API supports dual authentication: **Session Cookies** for the React web operations console and **Bearer Tokens** for CLI, runners, and automated API clients. The API refuses to start unless at least one is configured: a bearer credential in `AGENTFLOW_AUTH_CREDENTIALS`, or `AGENTFLOW_ADMIN_PASSWORD`.
 
 #### A. Web Operations Console (Username & Password)
-Set an administrator password in `.env` (or environment variable). When the API starts, it provisions the `acceptance-owner` user (username defaults to `admin`) with `research-reviewer` and `operator` roles. This is an upsert: the username, password and roles are reset to these values on every API start. Sessions are HttpOnly cookies valid for 7 days. They are marked `Secure` in production (`NODE_ENV=production`) and whenever the login request itself arrived over HTTPS. Expired sessions are deleted when they are presented and whenever a new session is created.
+Set an administrator password in `.env` (or environment variable). When the API starts, it provisions the `acceptance-owner` user (username defaults to `admin`) with `research-reviewer` and `operator` roles. This is an upsert: the username, password and roles are reset to these values on every API start, and a changed password signs every existing session out. Sessions are HttpOnly cookies valid for 7 days; the database holds only their SHA-256. They are marked `Secure` in production (`NODE_ENV=production`) and whenever the login request itself arrived over HTTPS. Expired sessions are deleted when they are presented and whenever a new session is created.
 
 Failed logins are throttled per client IP and username: after 5 failures within 15 minutes, `POST /auth/login` answers `429 TOO_MANY_LOGIN_ATTEMPTS` with `Retry-After` until the oldest failure ages out, and a successful login clears the count. The limiter is in memory, per API process, so a restart resets it. Behind a reverse proxy every client appears with the proxy's IP, so the limit then applies per username. An unknown username costs the same scrypt check as a wrong password, so response time does not reveal which usernames exist.
 
@@ -504,7 +504,7 @@ The operations dashboard is served at `http://localhost:4173` and proxies `/api`
 - **Username:** the value of `AGENTFLOW_ADMIN_USERNAME` (default `admin`; the user's id is `acceptance-owner`, which is not a login name)
 - **Password:** The password configured in `AGENTFLOW_ADMIN_PASSWORD`
 
-**Or run the API and worker in Docker.** `docker-compose.yml` also defines `api` and `worker` services built from `infra/docker/Dockerfile`. Compose passes them `AGENTFLOW_AUTH_CREDENTIALS`, `AGENTFLOW_ADMIN_USERNAME`, `AGENTFLOW_ADMIN_PASSWORD`, `AGENTFLOW_MODEL_PRICES` and the Gemini/Groq keys and models from your shell or `.env`. As in local development, the API starts only if a credential or the admin password is set.
+**Or run the API and worker in Docker.** `docker-compose.yml` also defines `api` and `worker` services built from `infra/docker/Dockerfile`. Compose passes them `AGENTFLOW_AUTH_CREDENTIALS`, `AGENTFLOW_ADMIN_USERNAME`, `AGENTFLOW_ADMIN_PASSWORD`, `AGENTFLOW_MODEL_PRICES` and the Gemini/Groq keys and models from your shell or `.env`. As in local development, the API starts only if a credential or the admin password is set. This Compose file is for development: every port is published on `127.0.0.1` only. The image itself defaults to `NODE_ENV=production`, in which the API and worker refuse to start without explicit `DATABASE_URL` and `REDIS_URL` values.
 
 ```powershell
 docker compose up -d --build        # postgres, redis, api (:3000) and worker
@@ -515,11 +515,11 @@ pnpm dev:web                        # the console still runs from Vite and proxi
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 320 unit + 64 integration. The 6 live-provider tests are skipped here,
+# Complete test suite: 376 unit + 97 integration. The 6 live-provider tests are skipped here,
 # even when a key is set, so this never spends tokens.
 pnpm test
 
-# Fast in-memory unit tests only (320 tests, no Postgres/Redis required)
+# Fast in-memory unit tests only (376 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
 
 # Real PostgreSQL + Redis integration tests only
@@ -640,7 +640,7 @@ pnpm build:site      # typecheck, static build to apps/site/dist, plus dist/404.
 
 ### 9. HTTP API Reference
 
-All routes are defined in `apps/api/src/app.ts`; request bodies are validated with the zod schemas in `packages/shared`. Bodies are JSON, at most 1 MB.
+All routes are defined in `apps/api/src/app.ts`; request bodies are validated with the zod schemas in `packages/shared`. Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing slash. Every response carries an `X-Request-Id`, which also appears in the server log when a request fails.
 
 - **Public:** `/health`, `/ready`, `/auth/login`, `/auth/logout`.
 - **Everything else:** needs `Authorization: Bearer <token>` or the `agentflow_session` cookie.
@@ -649,8 +649,8 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | Method & path | Purpose / notes |
 |---|---|
 | `GET /health` | Liveness: `{status:"ok"}`. |
-| `GET /ready` | Readiness of PostgreSQL and the queue. |
-| `POST /auth/login` | `{username, password}` → sets the session cookie; `401 INVALID_CREDENTIALS` on failure; `429 TOO_MANY_LOGIN_ATTEMPTS` (with `Retry-After`) after 5 failures per IP and username in 15 minutes. |
+| `GET /ready` | Readiness of PostgreSQL and the queue. Answers `503` within about two seconds when either does not respond. |
+| `POST /auth/login` | `{username, password}` → sets the session cookie; `401 INVALID_CREDENTIALS` on failure; `429 TOO_MANY_LOGIN_ATTEMPTS` (with `Retry-After`) after 5 failures per IP and username, or 50 per IP, in 15 minutes. |
 | `POST /auth/logout` | Deletes the session and clears the cookie. |
 | `GET /me` | The caller's id, roles and (for sessions) username. |
 | `GET /runtime/providers` | Providers advertised by workers in the last 30 s. Advisory only. |
@@ -664,11 +664,11 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `GET /runs/:id` | Run state, including its public status and steps. |
 | `GET /runs/:id/history` · `/attempts` · `/approvals` · `/tool-executions` · `/harness-operations` · `/sources` | Audit events, attempts with epochs, approvals, side-effect records, journalled LLM and tool operations, and the corpus sources used. |
 | `GET /runs/:id/usage` | Usage records, replays and a summary: billed tokens, journal and cache savings, budget. |
-| `POST /runs/:id/pause` · `/resume` · `/cancel` | Run control, applied at operation boundaries. |
+| `POST /runs/:id/pause` · `/resume` · `/cancel` | Run control, applied at operation boundaries. A step already running when you pause finishes and is kept, including its model and tool calls; the run then parks as `PAUSED`. Cancelling discards the running step's result. |
 | `GET /usage` | Owner-wide usage per UTC day: `from`/`to`, default last 30 days, at most 92 days. |
 | `GET /approvals` | Pending, unexpired approvals your roles can decide (`runId` to filter). |
 | `POST /approvals/:id/decisions` | `{decisionRequestId, decision: "APPROVE"\|"REJECT", proposalHash, payloadHash}`. Needs the approval's reviewer role (`403` otherwise). Resubmitting the same `decisionRequestId` replays the result. |
-| `POST /tool-executions/:id/reconcile` | Resolve an `UNKNOWN` effect: `{resolution: "CONFIRM_SUCCEEDED"\|"FAIL_FINAL", receiverId?, receipt?}` (both required to confirm). Needs the `operator` role. |
+| `POST /tool-executions/:id/reconcile` | Resolve an `UNKNOWN` effect: `{resolution: "CONFIRM_SUCCEEDED"\|"FAIL_FINAL", receiverId?, receipt?}` (both required to confirm). Needs the `operator` role; the audit event records who decided. |
 
 | Status | When |
 |---|---|
@@ -676,6 +676,9 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `400 INVALID_REQUEST_BODY` | Malformed JSON. |
 | `401 UNAUTHENTICATED` | Missing, unknown or expired credentials. |
 | `429 TOO_MANY_LOGIN_ATTEMPTS` | Too many failed logins from this client for this username; see `Retry-After`. |
+| `429 RATE_LIMITED` | More than `AGENTFLOW_MAX_REQUESTS_PER_MINUTE` requests from one caller; see `Retry-After`. |
+| `429 QUOTA_EXCEEDED` | The caller already has `AGENTFLOW_MAX_OPEN_RUNS` open runs, or `maxTokens` is above `AGENTFLOW_MAX_RUN_TOKENS`. |
+| `503 OVERLOADED` | Too many password checks or PDF renders are waiting. |
 | `403 FORBIDDEN` | Missing the role a decision or reconciliation needs. |
 | `404 NOT_FOUND` | Not found, or owned by someone else. |
 | `409 CONFLICT` | State conflicts: a terminal run, a resolved approval, hash mismatch, a reused creation key or decision id, a duplicate immutable identity. |
@@ -683,7 +686,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 
 ### 10. Other Environment Variables
 
-The runtime variables are in `.env.example`. These are read by the tools around the runtime, and are listed there as comments:
+The runtime variables are in `.env.example`, including the per-caller limits (`AGENTFLOW_MAX_*`), the model allowlist (`AGENTFLOW_ALLOWED_MODELS`) and `AGENTFLOW_TRUST_PROXY`, which must be set when the API runs behind a reverse proxy. These are read by the tools around the runtime, and are listed there as comments:
 
 | Variable | Used by | Default |
 |---|---|---|
@@ -790,7 +793,7 @@ Real campaign directories contain `manifest.json` (source revision, hash of the 
 ## 16. Status
 
 - **TypeScript AgentFlow Runtime:** **IMPLEMENTED & EVALUATED (MVP scope)**  
-  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 320 unit and 64 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
+  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 376 unit and 97 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
 - **Evaluation Artifacts:** **REAL SMALL-SAMPLE CAMPAIGNS + LABELLED SIMULATIONS**  
   Real process campaigns (280 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
 - **Python Execute → Remember → Control Prototype:** **UNIMPLEMENTED / CONCEPTUAL**  

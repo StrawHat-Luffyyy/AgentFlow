@@ -1,3 +1,5 @@
+import type { LLMResponse } from "./types.js";
+
 export type ProviderErrorClass = "TRANSIENT" | "PERMANENT" | "TIMEOUT";
 
 export class ProviderError extends Error {
@@ -19,6 +21,14 @@ export class HarnessValidationError extends Error {
   constructor(message: string, readonly code: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "HarnessValidationError";
+  }
+}
+
+/** A provider answered and billed, but its response cannot be used. Carries it so the bill is still recorded. */
+export class UnusableResponseError extends HarnessValidationError {
+  constructor(message: string, code: string, readonly response: LLMResponse, options?: ErrorOptions) {
+    super(message, code, options);
+    this.name = "UnusableResponseError";
   }
 }
 

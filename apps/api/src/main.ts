@@ -1,6 +1,6 @@
 import { ensureAdminUser, readCredentials } from "./auth.js";
 import { telemetry } from "./instrumentation.js";
-import { loadConfig } from "@agentflow/config";
+import { allowedModels, loadConfig, trustedProxies } from "@agentflow/config";
 import { createDatabase, migrate } from "@agentflow/db";
 import { modelPriceTableSchema, queueName } from "@agentflow/shared";
 import { Queue } from "bullmq";
@@ -33,7 +33,19 @@ const scheduler = createRecoveryScheduler(
 const modelPrices = modelPriceTableSchema.parse(config.AGENTFLOW_MODEL_PRICES ?? {});
 // Report PDFs render the console's print route; outside production it defaults to the Vite dev server.
 const webUrl = config.AGENTFLOW_WEB_URL ?? (config.NODE_ENV === "production" ? undefined : "http://localhost:4173");
-const app = createApp(database, queue, credentials, { modelPrices, reportPdf: playwrightReportRenderer(webUrl) });
+const models = allowedModels(config);
+const trustProxy = trustedProxies(config);
+const app = createApp(database, queue, credentials, {
+  modelPrices,
+  reportPdf: playwrightReportRenderer(webUrl),
+  requestsPerMinute: config.AGENTFLOW_MAX_REQUESTS_PER_MINUTE,
+  runLimits: {
+    maxOpenRuns: config.AGENTFLOW_MAX_OPEN_RUNS,
+    maxTokens: config.AGENTFLOW_MAX_RUN_TOKENS,
+    ...(models ? { allowedModels: models } : {}),
+  },
+  ...(trustProxy === undefined ? {} : { trustProxy }),
+});
 const onListening = () => console.log(`AgentFlow API listening on ${config.API_HOST ?? "all interfaces"}, port ${config.API_PORT}`);
 const server = config.API_HOST ? app.listen(config.API_PORT, config.API_HOST, onListening) : app.listen(config.API_PORT, onListening);
 server.on("error", (error: NodeJS.ErrnoException) => {

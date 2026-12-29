@@ -10,30 +10,30 @@ import {
 } from "../../apps/api/src/auth.js";
 
 describe("server-side credential authentication & session helpers", () => {
-  it("hashes passwords with unique random salts using scrypt", () => {
+  it("hashes passwords with unique random salts using scrypt", async () => {
     const password = "correct-horse-battery-staple";
-    const hash1 = hashPassword(password);
-    const hash2 = hashPassword(password);
+    const hash1 = await hashPassword(password);
+    const hash2 = await hashPassword(password);
 
     expect(hash1).not.toBe(hash2);
     expect(hash1).toMatch(/^[a-f0-9]{32}:[a-f0-9]{128}$/);
     expect(hash2).toMatch(/^[a-f0-9]{32}:[a-f0-9]{128}$/);
   });
 
-  it("verifies matching passwords and rejects incorrect passwords", () => {
+  it("verifies matching passwords and rejects incorrect passwords", async () => {
     const password = "my-secure-password-123";
-    const hash = hashPassword(password);
+    const hash = await hashPassword(password);
 
-    expect(verifyPassword(password, hash)).toBe(true);
-    expect(verifyPassword("wrong-password", hash)).toBe(false);
-    expect(verifyPassword("", hash)).toBe(false);
-    expect(verifyPassword("My-secure-password-123", hash)).toBe(false);
+    expect(await verifyPassword(password, hash)).toBe(true);
+    expect(await verifyPassword("wrong-password", hash)).toBe(false);
+    expect(await verifyPassword("", hash)).toBe(false);
+    expect(await verifyPassword("My-secure-password-123", hash)).toBe(false);
   });
 
-  it("rejects malformed stored password hashes", () => {
-    expect(verifyPassword("password", "")).toBe(false);
-    expect(verifyPassword("password", "invalid-hash")).toBe(false);
-    expect(verifyPassword("password", "salt_without_separator")).toBe(false);
+  it("rejects malformed stored password hashes", async () => {
+    expect(await verifyPassword("password", "")).toBe(false);
+    expect(await verifyPassword("password", "invalid-hash")).toBe(false);
+    expect(await verifyPassword("password", "salt_without_separator")).toBe(false);
   });
 
   it("parses cookies correctly from cookie headers", () => {
@@ -63,9 +63,9 @@ describe("server-side credential authentication & session helpers", () => {
     }
   });
 
-  it("checks passwords for unknown users at full cost and always rejects", () => {
-    expect(verifyAbsentUserPassword("anything")).toBe(false);
-    expect(verifyAbsentUserPassword("")).toBe(false);
+  it("checks passwords for unknown users at full cost and always rejects", async () => {
+    expect(await verifyAbsentUserPassword("anything")).toBe(false);
+    expect(await verifyAbsentUserPassword("")).toBe(false);
   });
 });
 

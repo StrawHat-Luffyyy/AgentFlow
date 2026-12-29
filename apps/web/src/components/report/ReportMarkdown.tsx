@@ -53,6 +53,11 @@ const components: Components = {
   table({ children }) {
     return <div className="report-table my-5 overflow-x-auto"><table className="my-0">{children}</table></div>;
   },
+  // Reports are model output. Loading an image would send whatever the model put in its URL to that
+  // server, so the address is shown as text instead.
+  img({ alt, src }) {
+    return <span className="break-all text-muted-foreground">[Image not loaded: {alt ? `${alt}, ` : ""}{String(src ?? "")}]</span>;
+  },
   a({ children, href }) {
     return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
   },
