@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Database, Transaction } from "@agentflow/db";
+import { one, type Database, type Transaction } from "@agentflow/db";
 import { canonicalJson, type OperationJob, type WorkflowStepDefinition } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
 import { NotFoundError } from "./errors.js";
@@ -146,21 +146,27 @@ export async function nextEventSequence(transaction: Transaction, runId: string)
 export type Queryable = Pick<Database, "query"> | Pick<Transaction, "query">;
 
 /**
- * Who a request acts for. Every exported function that takes a resource id from a caller also
- * takes this and applies it in SQL, so a route cannot reach another tenant's data by omission.
+ * The environment a request acts in, and the organisation that has it. Every exported function that
+ * takes a resource id from a caller also takes this and applies it in SQL, so a route cannot reach
+ * another tenant's data by omission.
  */
 export interface TenantScope {
-  ownerId: string;
+  orgId: string;
+  environmentId: string;
 }
 
-/** 404s unless the run belongs to the tenant. Workflow owners are immutable, so the answer cannot go stale. */
+/** The environment of a principal's personal organisation, created the first time it is asked for. */
+export async function personalTenant(database: Queryable, principalId: string): Promise<TenantScope> {
+  const { id } = await one<{ id: string }>(database, "SELECT agentflow_personal_environment($1) AS id", [principalId]);
+  // A second statement: the first one's snapshot does not include an environment it created.
+  return one<TenantScope>(database, `SELECT org_id AS "orgId", id AS "environmentId" FROM environments WHERE id = $1`, [id]);
+}
+
+/** 404s unless the run belongs to the tenant. A run's tenant is immutable, so the answer cannot go stale. */
 export async function assertRunOwned(database: Queryable, tenant: TenantScope, runId: string): Promise<void> {
   const owned = await database.query(
-    `SELECT 1 FROM workflow_runs wr
-     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-     JOIN workflows w ON w.id = wv.workflow_id
-     WHERE wr.id = $1 AND w.owner_id = $2`,
-    [runId, tenant.ownerId],
+    "SELECT 1 FROM workflow_runs WHERE id = $1 AND environment_id = $2",
+    [runId, tenant.environmentId],
   );
   if (owned.rowCount === 0) throw new NotFoundError("Run not found");
 }

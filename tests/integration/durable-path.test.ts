@@ -37,6 +37,8 @@ import {
   renewOperationLease,
   repairScheduling,
   settleOperationFailure,
+  personalTenant,
+  type TenantScope,
   RetryableOperationError,
   type ExecutionFaultHooks,
 } from "../../packages/runtime/src/index.ts";
@@ -55,7 +57,7 @@ const testCredentials: Credential[] = [
   { id: "test-owner", tokenHash: createHash("sha256").update("reader-test-token").digest("hex"), roles: [] },
   { id: "other-owner", tokenHash: createHash("sha256").update("other-test-token").digest("hex"), roles: ["release-manager", "operator"] },
 ];
-const testOwner = { ownerId: "test-owner" };
+let testOwner: TenantScope;
 const testAuthorization = "Bearer owner-test-token";
 
 const testQueueName = "agentflow-test-operations";
@@ -223,6 +225,7 @@ beforeAll(async () => {
   assertTestDatabaseUrl(databaseUrl);
   database = createDatabase(databaseUrl);
   await migrate(database);
+  testOwner = await personalTenant(database, "test-owner");
   await database.query(`
     TRUNCATE research_sources, tool_executions, idempotency_records, controlled_publication_effects,
       approvals, audit_events, outbox, checkpoints, step_attempts, workflow_steps,
@@ -1505,14 +1508,15 @@ describe("durable API → outbox → BullMQ → worker path", () => {
       expect((await rawRequest("/runs?status=lowercase")).status).toBe(400);
 
       for (const run of [queued, other]) await controlRun(database, testOwner, run.id, "cancel");
-      await controlRun(database, { ownerId: "other-owner" }, foreignRun.id, "cancel");
+      await controlRun(database, await personalTenant(database, "other-owner"), foreignRun.id, "cancel");
     } finally {
       await worker.resume();
     }
   }, 20_000);
 
   it("registers a new reference workflow version when its definition changes instead of failing", async () => {
-    const owner = "context-version-owner";
+    const ownerId = "context-version-owner";
+    const owner = { ...await personalTenant(database, ownerId), ownerId };
     const full = await ensureCloudComparisonWorkflow(database, { context: "full" }, owner);
     const minimal = await ensureCloudComparisonWorkflow(database, { context: "minimal" }, owner);
     const again = await ensureCloudComparisonWorkflow(database, { context: "minimal" }, owner);

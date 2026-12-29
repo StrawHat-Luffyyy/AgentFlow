@@ -343,19 +343,17 @@ export interface OwnerUsageSeries {
 }
 
 /**
- * Billed usage and avoided calls across every run the owner can see, bucketed by UTC day.
+ * Billed usage and avoided calls across every run in the environment, bucketed by UTC day.
  * Read-only reporting over persisted usage_records and harness_replays; billed and saved
  * figures stay separate exactly as in summarizeRunUsage.
  */
 export async function getOwnerUsageSeries(
   database: Queryable,
-  options: { ownerId: string; from: Date; to: Date },
+  tenant: TenantScope,
+  options: { from: Date; to: Date },
 ): Promise<OwnerUsageSeries> {
-  const scope = `JOIN workflow_runs wr ON wr.id = t.run_id
-     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-     JOIN workflows w ON w.id = wv.workflow_id
-     WHERE w.owner_id = $1 AND t.created_at >= $2 AND t.created_at < $3`;
-  const params = [options.ownerId, options.from.toISOString(), options.to.toISOString()];
+  const scope = `WHERE t.environment_id = $1 AND t.created_at >= $2 AND t.created_at < $3`;
+  const params = [tenant.environmentId, options.from.toISOString(), options.to.toISOString()];
   const day = `to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day`;
   const [usage, replays] = await Promise.all([
     database.query<SummarizableUsage & { day: string }>(

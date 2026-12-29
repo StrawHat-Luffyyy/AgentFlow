@@ -78,9 +78,8 @@ export async function reconcileToolExecution(
        JOIN workflow_steps ws ON ws.id = te.step_id
        JOIN workflow_runs wr ON wr.id = ws.run_id
        JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-       JOIN workflows w ON w.id = wv.workflow_id
-       WHERE te.id = $1 AND w.owner_id = $2 FOR UPDATE OF wr`,
-      [toolExecutionId, tenant.ownerId],
+       WHERE te.id = $1 AND te.environment_id = $2 FOR UPDATE OF wr`,
+      [toolExecutionId, tenant.environmentId],
     );
     const row = locked.rows[0];
     if (!row) throw new NotFoundError("Tool execution not found");

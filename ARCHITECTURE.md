@@ -98,6 +98,7 @@ Each entry records the choice, the reason, and what would change it.
 **Reason.** A separate workspace level between organisation and project was considered. It adds permission rules without a distinct need, so a project fills that role. The columns are repeated on child tables so that access checks and indexes do not need joins.
 **Enforcement.** Data-access functions require a `TenantContext`. PostgreSQL row-level security is the second layer: the application connects as a role that cannot bypass it and sets the tenant with `SET LOCAL` in each transaction. The scheduler uses a separate role for cross-tenant work.
 **Migration.** Additive. Each existing `owner_id` becomes a personal organisation with one project and one environment. `owner_id` stays until a later release.
+**Status.** The three levels, the columns, the backfill and `TenantScope` (the name used in code) exist since migration 0020. A trigger copies the columns from the parent row, so no insert can name another tenant and a process of the previous version writes correct rows during an upgrade. Members, roles and row-level security do not exist yet: every caller still has a personal organisation of their own.
 
 ### Decision 3: Customer code runs in customer workers
 

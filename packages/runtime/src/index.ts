@@ -31,6 +31,7 @@ export {
   type ExecutionFaultBoundary,
   type ExecutionFaultHooks,
   type TenantScope,
+  personalTenant,
 } from "./core.js";
 export {
   getRunApprovals,

@@ -644,7 +644,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 
 - **Public:** `/health`, `/ready`, `/auth/login`, `/auth/logout`.
 - **Everything else:** needs `Authorization: Bearer <token>` or the `agentflow_session` cookie.
-- **Owner scoping:** workflows, runs, approvals and tool executions are scoped to their owner; another owner's resource answers `404 NOT_FOUND`.
+- **Tenant scoping:** workflows, runs, approvals and tool executions belong to one environment of one organisation; another tenant's resource answers `404 NOT_FOUND`. Today each caller acts in the single environment of a personal organisation, created on first use.
 
 | Method & path | Purpose / notes |
 |---|---|

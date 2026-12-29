@@ -15,14 +15,16 @@ import {
   executeDeterministicOperation,
   getRunApprovals,
   getRun,
+  personalTenant,
   repairScheduling,
+  type TenantScope,
 } from "../../packages/runtime/src/index.ts";
 import { defaultWorkflowDefinition, operationDeliveryId, type WorkflowDefinition } from "../../packages/shared/src/index.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgresql://agentflow:agentflow@localhost:5432/agentflow_test";
 if (!/[-_]test$/.test(new URL(databaseUrl).pathname)) throw new Error("Integration tests need a database named *_test");
 const connection = redisConnection(process.env.REDIS_URL ?? "redis://localhost:6379");
-const tenant = { ownerId: "dispatch-repair" };
+let tenant: TenantScope;
 
 let database: Database;
 let queue: Queue;
@@ -30,6 +32,7 @@ let queue: Queue;
 beforeAll(async () => {
   database = createDatabase(databaseUrl);
   await migrate(database);
+  tenant = await personalTenant(database, "dispatch-repair");
   // A queue of its own: nothing consumes it, so jobs stay where a test puts them.
   queue = new Queue(`dispatch-repair-${randomUUID()}`, { connection });
   await queue.waitUntilReady();
@@ -47,7 +50,7 @@ afterAll(async () => {
 });
 
 async function createVersion(definition: WorkflowDefinition = defaultWorkflowDefinition): Promise<string> {
-  const workflow = await createWorkflow(database, { name: "dispatch", description: "", ownerId: tenant.ownerId });
+  const workflow = await createWorkflow(database, tenant, { name: "dispatch", description: "", ownerId: "dispatch-repair" });
   const version = await createWorkflowVersion(database, tenant, workflow.id, 1, definition);
   return version.id;
 }

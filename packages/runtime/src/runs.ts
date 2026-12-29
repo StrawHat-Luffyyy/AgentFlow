@@ -15,7 +15,7 @@ import { ConflictError, NotFoundError, QuotaExceededError } from "./errors.js";
 
 /** Operator ceilings applied when a run is created. An absent field is unlimited. */
 export interface RunLimits {
-  /** Runs one owner may have open at once. */
+  /** Runs one environment may have open at once. */
   maxOpenRuns?: number;
   /** Token budget given to runs that set none, and the most a run may ask for. */
   maxTokens?: number;
@@ -25,15 +25,17 @@ export interface RunLimits {
 
 export async function createWorkflow(
   database: Database,
+  tenant: TenantScope,
+  /** `ownerId`: the principal creating it. */
   input: { name: string; description: string; ownerId: string },
 ) {
   const id = randomUUID();
   return one<{ id: string; name: string; description: string; createdAt: Date }>(
     database,
-    `INSERT INTO workflows (id, name, description, owner_id)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO workflows (id, name, description, owner_id, environment_id)
+     VALUES ($1, $2, $3, $4, $5)
      RETURNING id, name, description, created_at AS "createdAt"`,
-    [id, input.name, input.description, input.ownerId],
+    [id, input.name, input.description, input.ownerId, tenant.environmentId],
   );
 }
 
@@ -45,7 +47,7 @@ export async function createWorkflowVersion(
   definitionInput: WorkflowDefinition,
 ) {
   const definition = workflowDefinitionSchema.parse(definitionInput);
-  const workflow = await database.query("SELECT 1 FROM workflows WHERE id = $1 AND owner_id = $2", [workflowId, tenant.ownerId]);
+  const workflow = await database.query("SELECT 1 FROM workflows WHERE id = $1 AND environment_id = $2", [workflowId, tenant.environmentId]);
   if (workflow.rowCount === 0) throw new NotFoundError("Workflow not found");
 
   const id = randomUUID();
@@ -123,10 +125,8 @@ async function createRunOnce(
                wr.max_tokens, wr.max_cost_usd
              FROM workflow_runs wr
              JOIN workflow_steps ws ON ws.run_id = wr.id AND ws.position = 0
-             JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-             JOIN workflows w ON w.id = wv.workflow_id
-             WHERE wr.creation_key = $1 AND w.owner_id = $2`,
-            [input.creationKey, tenant.ownerId],
+             WHERE wr.creation_key = $1 AND wr.environment_id = $2`,
+            [input.creationKey, tenant.environmentId],
           );
           const row = existing.rows[0];
           if (row) {
@@ -153,9 +153,8 @@ async function createRunOnce(
         const version = await transaction.query<{
           definition_json: WorkflowDefinition;
         }>(
-          `SELECT wv.definition_json FROM workflow_versions wv JOIN workflows w ON w.id = wv.workflow_id
-           WHERE wv.id = $1 AND w.owner_id = $2`,
-          [input.workflowVersionId, tenant.ownerId],
+          "SELECT definition_json FROM workflow_versions WHERE id = $1 AND environment_id = $2",
+          [input.workflowVersionId, tenant.environmentId],
         );
         const versionRow = version.rows[0];
         if (!versionRow) throw new NotFoundError("Workflow version not found");
@@ -249,19 +248,16 @@ async function createRunOnce(
         );
         const run = await loadRun(transaction, runId);
         if (limits.maxOpenRuns !== undefined) {
-          // Serializes creation per owner, so concurrent requests cannot all take the last free place.
-          // It comes last, because an owner's other creations wait from here to the commit. The count
+          // Serializes creation per environment, so concurrent requests cannot all take the last free place.
+          // It comes last, because the environment's other creations wait from here to the commit. The count
           // includes this run, which a refusal rolls back.
-          await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`run-quota:${tenant.ownerId}`]);
+          await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`run-quota:${tenant.environmentId}`]);
           const open = await transaction.query<{ count: number }>(
-            `SELECT count(*)::integer AS count FROM workflow_runs wr
-             JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-             JOIN workflows w ON w.id = wv.workflow_id
-             WHERE wr.lifecycle = 'OPEN' AND w.owner_id = $1`,
-            [tenant.ownerId],
+            "SELECT count(*)::integer AS count FROM workflow_runs WHERE lifecycle = 'OPEN' AND environment_id = $1",
+            [tenant.environmentId],
           );
           if (open.rows[0]!.count > limits.maxOpenRuns) {
-            throw new QuotaExceededError(`This account already has ${limits.maxOpenRuns} open runs, the most allowed`);
+            throw new QuotaExceededError(`This environment already has ${limits.maxOpenRuns} open runs, the most allowed`);
           }
         }
         return run;
@@ -287,7 +283,6 @@ export interface ListRunsOptions {
   offset?: number;
   /** Continue after the last run of an earlier page: that page's `nextCursor`. */
   cursor?: string;
-  ownerId: string;
   /** Public statuses to include (as returned in `publicStatus`); empty or absent means all. */
   statuses?: readonly string[];
   workflowId?: string;
@@ -318,7 +313,7 @@ const openStatusSql = `CASE
  * workflow_runs_listing_idx yields the newest runs of one version in one lifecycle, so the query
  * takes at most a page from each such pair the tenant has and merges them.
  */
-export async function listRuns(database: Queryable, options: ListRunsOptions) {
+export async function listRuns(database: Queryable, tenant: TenantScope, options: ListRunsOptions = {}) {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
   const offset = Math.max(options.offset ?? 0, 0);
   const statuses = options.statuses && options.statuses.length > 0 ? options.statuses : null;
@@ -333,7 +328,7 @@ export async function listRuns(database: Queryable, options: ListRunsOptions) {
   const versions = `SELECT wv.id AS version_id, lifecycle
     FROM workflows w JOIN workflow_versions wv ON wv.workflow_id = w.id
     CROSS JOIN unnest(${bind(lifecycles)}::text[]) AS lifecycle
-    WHERE w.owner_id = ${bind(options.ownerId)}${options.workflowId ? ` AND w.id = ${bind(options.workflowId)}` : ""}`;
+    WHERE w.environment_id = ${bind(tenant.environmentId)}${options.workflowId ? ` AND w.id = ${bind(options.workflowId)}` : ""}`;
   const matches = [
     "wr.workflow_version_id = scope.version_id AND wr.lifecycle = scope.lifecycle",
     ...(options.createdFrom ? [`wr.created_at >= ${bind(options.createdFrom.toISOString())}`] : []),
@@ -603,23 +598,23 @@ export async function listAvailableProviders(database: Queryable, options: { fre
   };
 }
 
-export async function listWorkflows(database: Queryable, options: { ownerId: string }) {
+export async function listWorkflows(database: Queryable, tenant: TenantScope) {
   const workflows = await database.query(
     `SELECT w.id, w.name, w.description, w.created_at AS "createdAt",
        max(wv.version) AS "latestVersion", count(wv.id)::integer AS "versionCount"
      FROM workflows w LEFT JOIN workflow_versions wv ON wv.workflow_id = w.id
-     WHERE w.owner_id = $1
+     WHERE w.environment_id = $1
      GROUP BY w.id
      ORDER BY w.created_at DESC, w.id DESC`,
-    [options.ownerId],
+    [tenant.environmentId],
   );
   return { workflows: workflows.rows };
 }
 
 export async function getWorkflow(database: Queryable, tenant: TenantScope, workflowId: string) {
   const workflow = await database.query(
-    `SELECT id, name, description, created_at AS "createdAt" FROM workflows WHERE id = $1 AND owner_id = $2`,
-    [workflowId, tenant.ownerId],
+    `SELECT id, name, description, created_at AS "createdAt" FROM workflows WHERE id = $1 AND environment_id = $2`,
+    [workflowId, tenant.environmentId],
   );
   if (workflow.rowCount === 0) throw new NotFoundError("Workflow not found");
   const versions = await database.query(

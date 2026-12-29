@@ -103,8 +103,9 @@ export function cloudComparisonWorkflowDefinition(raw: Partial<CloudComparisonSe
 
 export async function ensureCloudComparisonWorkflow(
   database: Database,
-  raw: Partial<CloudComparisonSetup> = {},
-  ownerId = "legacy-unassigned",
+  raw: Partial<CloudComparisonSetup>,
+  /** The environment it belongs to, and the principal asking for it. */
+  owner: { environmentId: string; ownerId: string },
 ) {
   const setup = cloudComparisonSetupSchema.parse(raw);
   const provider = setup.mode === "scripted" ? "scripted-research" : setup.provider!;
@@ -117,15 +118,15 @@ export async function ensureCloudComparisonWorkflow(
   return withTransaction(database, async (transaction) => {
     const workflowId = randomUUID();
     const inserted = await transaction.query<{ id: string }>(
-      `INSERT INTO workflows (id, name, description, owner_id)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (owner_id, name) DO NOTHING
+      `INSERT INTO workflows (id, name, description, owner_id, environment_id)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT DO NOTHING
        RETURNING id`,
-      [workflowId, workflowName, "Reference AWS/Azure/GCP comparison over the fixed evaluation corpus", ownerId],
+      [workflowId, workflowName, "Reference AWS/Azure/GCP comparison over the fixed evaluation corpus", owner.ownerId, owner.environmentId],
     );
     const resolvedWorkflowId = inserted.rows[0]?.id ?? (await transaction.query<{ id: string }>(
-      "SELECT id FROM workflows WHERE name = $1 AND owner_id = $2",
-      [workflowName, ownerId],
+      "SELECT id FROM workflows WHERE name = $1 AND environment_id = $2",
+      [workflowName, owner.environmentId],
     )).rows[0]!.id;
     // Versions are immutable: reuse the version with this exact definition, otherwise
     // append the next version number (e.g. when the reference definition changes).

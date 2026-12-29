@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Database } from "@agentflow/db";
-import { createRun, createWorkflow, createWorkflowVersion } from "@agentflow/runtime";
+import { createRun, createWorkflow, createWorkflowVersion, personalTenant } from "@agentflow/runtime";
 import type { WorkflowDefinition } from "@agentflow/shared";
 import { quantile } from "../statistics.js";
 import { docker, Partition, Session, until, type RunningProcess, type Services, type Tenant } from "./stack.js";
@@ -60,8 +60,9 @@ const publishingSteps: WorkflowDefinition = {
 };
 
 async function publishVersion(session: Session, tenant: Tenant, definition: WorkflowDefinition): Promise<string> {
-  const workflow = await createWorkflow(session.database, { name: `load-${randomUUID().slice(0, 8)}`, description: "", ownerId: tenant.id });
-  return (await createWorkflowVersion(session.database, { ownerId: tenant.id }, workflow.id, 1, definition)).id;
+  const scope = await personalTenant(session.database, tenant.id);
+  const workflow = await createWorkflow(session.database, scope, { name: `load-${randomUUID().slice(0, 8)}`, description: "", ownerId: tenant.id });
+  return (await createWorkflowVersion(session.database, scope, workflow.id, 1, definition)).id;
 }
 
 async function parallel<T>(count: number, concurrency: number, work: (index: number) => Promise<T>): Promise<T[]> {
@@ -77,9 +78,10 @@ async function parallel<T>(count: number, concurrency: number, work: (index: num
 }
 
 /** Queues runs without the API, so building a backlog does not depend on what is being measured. */
-function queueRuns(session: Session, tenant: Tenant, workflowVersionId: string, count: number, deadlineMs = 3_600_000) {
+async function queueRuns(session: Session, tenant: Tenant, workflowVersionId: string, count: number, deadlineMs = 3_600_000) {
+  const scope = await personalTenant(session.database, tenant.id);
   return parallel(count, 12, async (index) =>
-    (await createRun(session.database, { ownerId: tenant.id }, { workflowVersionId, input: { index }, deadlineMs })).id);
+    (await createRun(session.database, scope, { workflowVersionId, input: { index }, deadlineMs })).id);
 }
 
 const openRuns = async (session: Session): Promise<number> =>

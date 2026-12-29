@@ -23,7 +23,8 @@ export async function getRunApprovals(database: Queryable, tenant: TenantScope, 
 
 export async function listPendingApprovals(
   database: Queryable,
-  options: { ownerId: string; roles: readonly string[]; runId?: string },
+  tenant: TenantScope,
+  options: { roles: readonly string[]; runId?: string },
 ) {
   const approvals = await database.query(
     `SELECT a.id, a.run_id AS "runId", a.step_id AS "stepId", a.generation, a.status,
@@ -34,14 +35,11 @@ export async function listPendingApprovals(
        a.decided_role AS "decidedRole", a.decision_request_id AS "decisionRequestId",
        a.created_at AS "createdAt"
      FROM approvals a
-     JOIN workflow_runs wr ON wr.id = a.run_id
-     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-     JOIN workflows w ON w.id = wv.workflow_id
      WHERE a.status = 'PENDING' AND a.expires_at > now()
-       AND a.reviewer_role = ANY($2::text[]) AND w.owner_id = $1
+       AND a.reviewer_role = ANY($2::text[]) AND a.environment_id = $1
        AND ($3::uuid IS NULL OR a.run_id = $3)
      ORDER BY a.created_at, a.id`,
-    [options.ownerId, [...options.roles], options.runId ?? null],
+    [tenant.environmentId, [...options.roles], options.runId ?? null],
   );
   return approvals.rows;
 }
@@ -49,12 +47,8 @@ export async function listPendingApprovals(
 /** The role an approval needs; 404s for another tenant's approval. */
 export async function getApprovalReviewerRole(database: Queryable, tenant: TenantScope, approvalId: string): Promise<string> {
   const approval = await database.query<{ reviewer_role: string }>(
-    `SELECT a.reviewer_role FROM approvals a
-     JOIN workflow_runs wr ON wr.id = a.run_id
-     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-     JOIN workflows w ON w.id = wv.workflow_id
-     WHERE a.id = $1 AND w.owner_id = $2`,
-    [approvalId, tenant.ownerId],
+    "SELECT reviewer_role FROM approvals WHERE id = $1 AND environment_id = $2",
+    [approvalId, tenant.environmentId],
   );
   const row = approval.rows[0];
   if (!row) throw new NotFoundError("Approval not found");
@@ -94,10 +88,9 @@ export async function decideApproval(
        JOIN workflow_runs wr ON wr.id = a.run_id
        JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
        JOIN workflow_steps ws ON ws.id = a.step_id
-       JOIN workflows w ON w.id = wv.workflow_id
-       WHERE a.id = $1 AND w.owner_id = $2
+       WHERE a.id = $1 AND a.environment_id = $2
        FOR UPDATE OF wr`,
-      [approvalId, tenant.ownerId],
+      [approvalId, tenant.environmentId],
     );
     const run = target.rows[0];
     if (!run) throw new NotFoundError("Approval not found");

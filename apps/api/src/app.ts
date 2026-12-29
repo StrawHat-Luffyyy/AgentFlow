@@ -47,6 +47,7 @@ import {
   listPendingApprovals,
   listRuns,
   listWorkflows,
+  personalTenant,
   reconcileToolExecution,
   summarizeRunUsage,
   type RunLimits,
@@ -88,7 +89,7 @@ export interface AppOptions {
 
 /** The tenant every data-access call below must be given. */
 function tenantOf(response: express.Response): TenantScope {
-  return { ownerId: (response.locals.principal as AuthenticatedPrincipal).id };
+  return response.locals.tenant as TenantScope;
 }
 
 export function createApp(
@@ -213,12 +214,26 @@ export function createApp(
   if (options.requestsPerMinute !== undefined) {
     const waitFor = createRateLimiter(options.requestsPerMinute);
     app.use((_request, response, next) => {
-      const waitMs = waitFor(tenantOf(response).ownerId);
+      const waitMs = waitFor((response.locals.principal as AuthenticatedPrincipal).id);
       if (waitMs === 0) return next();
       response.setHeader("Retry-After", String(Math.ceil(waitMs / 1000)));
       response.status(429).json({ error: "RATE_LIMITED", message: "Too many requests; try again shortly" });
     });
   }
+  // A principal acts in their personal environment. It never changes, so one lookup per principal is
+  // enough, and only principals that can sign in reach this. A failed lookup is not kept.
+  const tenants = new Map<string, Promise<TenantScope>>();
+  app.use(async (_request, response, next) => {
+    const { id } = response.locals.principal as AuthenticatedPrincipal;
+    let tenant = tenants.get(id);
+    if (!tenant) {
+      tenant = personalTenant(database, id);
+      tenants.set(id, tenant);
+      tenant.catch(() => tenants.delete(id));
+    }
+    response.locals.tenant = await tenant;
+    next();
+  });
   // After authentication, so anonymous callers cannot make the API parse large bodies.
   app.use(express.json({ limit: "1mb" }));
   app.get("/me", (_request, response) => {
@@ -240,18 +255,18 @@ export function createApp(
 
   app.post("/reference-workflows/cloud-comparison", async (request, response) => {
     const setup = cloudComparisonSetupSchema.parse(request.body ?? {});
-    const result = await ensureCloudComparisonWorkflow(database, setup, response.locals.principal.id);
+    const result = await ensureCloudComparisonWorkflow(database, setup, { ...tenantOf(response), ownerId: response.locals.principal.id });
     response.status(result.created ? 201 : 200).json(result);
   });
 
   app.post("/workflows", async (request: express.Request, response: express.Response) => {
     const body = createWorkflowSchema.parse(request.body);
-    const workflow = await createWorkflow(database, { ...body, ownerId: response.locals.principal.id });
+    const workflow = await createWorkflow(database, tenantOf(response), { ...body, ownerId: response.locals.principal.id });
     response.status(201).json(workflow);
   });
 
   app.get("/workflows", async (_request: express.Request, response: express.Response) => {
-    response.json(await listWorkflows(database, { ownerId: response.locals.principal.id }));
+    response.json(await listWorkflows(database, tenantOf(response)));
   });
 
   app.get("/workflows/:id", async (request: express.Request, response: express.Response) => {
@@ -296,11 +311,10 @@ export function createApp(
       from: z.coerce.date().optional(),
       to: z.coerce.date().optional(),
     }).parse(request.query);
-    response.json(await listRuns(database, {
+    response.json(await listRuns(database, tenantOf(response), {
       limit: query.limit,
       offset: query.offset,
       ...(query.cursor ? { cursor: query.cursor } : {}),
-      ownerId: response.locals.principal.id,
       ...(query.status ? { statuses: query.status.split(",") } : {}),
       ...(query.workflowId ? { workflowId: query.workflowId } : {}),
       ...(query.from ? { createdFrom: query.from } : {}),
@@ -369,7 +383,7 @@ export function createApp(
     response.json({ usage, replays, summary: { ...summarizeRunUsage(usage, replays, cache), budget } });
   });
 
-  // Owner-wide usage by UTC day; reporting only, read from persisted usage_records and replays.
+  // Environment-wide usage by UTC day; reporting only, read from persisted usage_records and replays.
   app.get("/usage", async (request: express.Request, response: express.Response) => {
     const day = 86_400_000;
     const query = z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() }).parse(request.query);
@@ -379,7 +393,7 @@ export function createApp(
       response.status(400).json({ error: "VALIDATION_ERROR", message: "from must precede to by at most 92 days" });
       return;
     }
-    response.json(await getOwnerUsageSeries(database, { ownerId: response.locals.principal.id, from, to }));
+    response.json(await getOwnerUsageSeries(database, tenantOf(response), { from, to }));
   });
 
   app.get("/runs/:id/sources",async (request: express.Request, response: express.Response) => {
@@ -402,8 +416,7 @@ export function createApp(
   app.get("/approvals", async (request: express.Request, response: express.Response) => {
     const query = z.object({ runId: z.string().uuid().optional() }).parse(request.query);
     const principal = response.locals.principal as AuthenticatedPrincipal;
-    const approvals = await listPendingApprovals(database, {
-      ownerId: principal.id,
+    const approvals = await listPendingApprovals(database, tenantOf(response), {
       roles: principal.roles,
       ...(query.runId === undefined ? {} : { runId: query.runId }),
     });

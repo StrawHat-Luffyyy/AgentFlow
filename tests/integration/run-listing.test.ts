@@ -6,7 +6,9 @@ import {
   createWorkflow,
   createWorkflowVersion,
   isTransientInfrastructureError,
-  listRuns,
+  listRuns as listRunsIn,
+  type ListRunsOptions,
+  personalTenant,
   runCursorPattern,
 } from "../../packages/runtime/src/index.ts";
 import { defaultWorkflowDefinition } from "../../packages/shared/src/index.ts";
@@ -23,11 +25,15 @@ beforeAll(async () => {
 beforeEach(() => database.query("TRUNCATE workflows CASCADE"));
 afterAll(() => database?.end());
 
+const listRuns = async ({ ownerId, ...options }: ListRunsOptions & { ownerId: string }) =>
+  listRunsIn(database, await personalTenant(database, ownerId), options);
+
 async function createVersions(ownerId: string, count: number): Promise<string[]> {
   const ids = [];
+  const tenant = await personalTenant(database, ownerId);
   for (let index = 0; index < count; index += 1) {
-    const workflow = await createWorkflow(database, { name: `w${index}`, description: "", ownerId });
-    ids.push((await createWorkflowVersion(database, { ownerId }, workflow.id, 1, defaultWorkflowDefinition)).id);
+    const workflow = await createWorkflow(database, tenant, { name: `w${index}`, description: "", ownerId });
+    ids.push((await createWorkflowVersion(database, tenant, workflow.id, 1, defaultWorkflowDefinition)).id);
   }
   return ids;
 }
@@ -47,7 +53,7 @@ async function pageThrough(ownerId: string, limit: number, filters = {}): Promis
   const ids: string[] = [];
   let cursor: string | null = null;
   do {
-    const page = await listRuns(database, { ownerId, limit, ...filters, ...(cursor === null ? {} : { cursor }) });
+    const page = await listRuns({ ownerId, limit, ...filters, ...(cursor === null ? {} : { cursor }) });
     if (page.nextCursor !== null) expect(page.nextCursor).toMatch(runCursorPattern);
     ids.push(...page.runs.map((run) => run.id));
     cursor = page.nextCursor;
@@ -66,8 +72,8 @@ describe("run listing", () => {
     expect(await pageThrough("owner", 7)).toEqual(all);
     expect(await pageThrough("owner", 35)).toEqual(all);
     // Exactly full pages: the last one must not promise another.
-    expect((await listRuns(database, { ownerId: "owner", limit: 100, offset: 5 }))).toMatchObject({ nextCursor: null, total: 105, totalCapped: false });
-    const offsetPage = await listRuns(database, { ownerId: "owner", limit: 10, offset: 20 });
+    expect((await listRuns({ ownerId: "owner", limit: 100, offset: 5 }))).toMatchObject({ nextCursor: null, total: 105, totalCapped: false });
+    const offsetPage = await listRuns({ ownerId: "owner", limit: 10, offset: 20 });
     expect(offsetPage.runs.map((run) => run.id)).toEqual(all.slice(20, 30));
 
     const failed = await pageThrough("owner", 20, { statuses: ["FAILED"] });
@@ -77,23 +83,23 @@ describe("run listing", () => {
   it("keeps a page stable while newer runs arrive", async () => {
     const [version] = await createVersions("owner", 1);
     await insertRuns(version!, 30);
-    const page = await listRuns(database, { ownerId: "owner", limit: 10 });
-    const before = await listRuns(database, { ownerId: "owner", limit: 10, cursor: page.nextCursor! });
-    await createRun(database, { ownerId: "owner" }, { workflowVersionId: version!, input: {} });
-    const after = await listRuns(database, { ownerId: "owner", limit: 10, cursor: page.nextCursor! });
+    const page = await listRuns({ ownerId: "owner", limit: 10 });
+    const before = await listRuns({ ownerId: "owner", limit: 10, cursor: page.nextCursor! });
+    await createRun(database, await personalTenant(database, "owner"), { workflowVersionId: version!, input: {} });
+    const after = await listRuns({ ownerId: "owner", limit: 10, cursor: page.nextCursor! });
     expect(after.runs.map((run) => run.id)).toEqual(before.runs.map((run) => run.id));
   });
 
   it("filters open runs by their public status", async () => {
     const [version] = await createVersions("owner", 1);
     await insertRuns(version!, 5);
-    const run = await createRun(database, { ownerId: "owner" }, { workflowVersionId: version!, input: {} });
-    const queued = await listRuns(database, { ownerId: "owner", statuses: ["QUEUED"] });
+    const run = await createRun(database, await personalTenant(database, "owner"), { workflowVersionId: version!, input: {} });
+    const queued = await listRuns({ ownerId: "owner", statuses: ["QUEUED"] });
     expect(queued).toMatchObject({ total: 1, runs: [{ id: run.id, publicStatus: "QUEUED" }] });
-    expect(await listRuns(database, { ownerId: "owner", statuses: ["RUNNING"] })).toMatchObject({ total: 0, runs: [] });
-    expect(await listRuns(database, { ownerId: "owner", statuses: ["QUEUED", "SUCCEEDED"] })).toMatchObject({ total: 6 });
+    expect(await listRuns({ ownerId: "owner", statuses: ["RUNNING"] })).toMatchObject({ total: 0, runs: [] });
+    expect(await listRuns({ ownerId: "owner", statuses: ["QUEUED", "SUCCEEDED"] })).toMatchObject({ total: 6 });
     await database.query("UPDATE workflow_steps SET status = 'RUNNING', lease_owner = 'w', lease_expires_at = now() WHERE run_id = $1", [run.id]);
-    expect(await listRuns(database, { ownerId: "owner", statuses: ["RUNNING"] }))
+    expect(await listRuns({ ownerId: "owner", statuses: ["RUNNING"] }))
       .toMatchObject({ total: 1, runs: [{ id: run.id, publicStatus: "RUNNING" }] });
   });
 
@@ -104,21 +110,21 @@ describe("run listing", () => {
     await insertRuns(theirs!, 30);
     const own = new Set(await pageThrough("owner", 2));
     expect(own.size).toBe(3);
-    const foreign = await listRuns(database, { ownerId: "other", limit: 10 });
-    const page = await listRuns(database, { ownerId: "owner", limit: 100, cursor: foreign.nextCursor! });
+    const foreign = await listRuns({ ownerId: "other", limit: 10 });
+    const page = await listRuns({ ownerId: "owner", limit: 100, cursor: foreign.nextCursor! });
     expect(page.runs.every((run) => own.has(run.id))).toBe(true);
     const newest = `${"9".repeat(16)}_${randomUUID()}`;
-    expect((await listRuns(database, { ownerId: "owner", cursor: newest })).runs).toHaveLength(3);
+    expect((await listRuns({ ownerId: "owner", cursor: newest })).runs).toHaveLength(3);
     const workflow = await database.query<{ id: string }>("SELECT id FROM workflows WHERE owner_id = 'other'");
-    expect(await listRuns(database, { ownerId: "owner", workflowId: workflow.rows[0]!.id })).toMatchObject({ total: 0, runs: [] });
+    expect(await listRuns({ ownerId: "owner", workflowId: workflow.rows[0]!.id })).toMatchObject({ total: 0, runs: [] });
   });
 
   it("stops counting at 10,000 and says so", async () => {
     const [version] = await createVersions("owner", 1);
     await insertRuns(version!, 10_000);
-    expect(await listRuns(database, { ownerId: "owner", limit: 1 })).toMatchObject({ total: 10_000, totalCapped: false });
+    expect(await listRuns({ ownerId: "owner", limit: 1 })).toMatchObject({ total: 10_000, totalCapped: false });
     await insertRuns(version!, 1, "FAILED");
-    expect(await listRuns(database, { ownerId: "owner", limit: 1 })).toMatchObject({ total: 10_000, totalCapped: true });
+    expect(await listRuns({ ownerId: "owner", limit: 1 })).toMatchObject({ total: 10_000, totalCapped: true });
   });
 });
 

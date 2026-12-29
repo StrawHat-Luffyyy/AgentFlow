@@ -1,14 +1,14 @@
 # Project status
 
-Last updated: 2026-12-29, on branch `feature/m1-dependable-at-load`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-29, on branch `feature/m2-tenants-and-identity`. Update this file in the same pull request that completes an item.
 
 ## Now
 
 | | |
 |---|---|
-| Phase | M0 complete. M1 implemented, in review |
+| Phase | M0 complete. M1 implemented, in review. M2 started, on a branch stacked on M1 |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge M1, then start M2 in [ROADMAP.md](ROADMAP.md) |
+| Next | Merge M1. In M2: API keys, roles and the audit log |
 
 ## Milestones
 
@@ -16,12 +16,25 @@ Last updated: 2026-12-29, on branch `feature/m1-dependable-at-load`. Update this
 |---|---|
 | M0 Safe foundation | Done |
 | M1 Dependable at load | Code complete, targets measured. One target missed: delay behind another tenant's backlog (M2) |
-| M2 Tenants and identity | Not started |
+| M2 Tenants and identity | In progress, see below |
 | M3 Developer platform | Not started |
 | M4 MCP server | Not started |
 | M5 Operable service | Not started |
 | M6 Console | Not started |
 | M7 Commercial readiness | Not started |
+
+### M2 progress
+
+| Item | State |
+|---|---|
+| Organisations, projects, environments, tenant columns and backfill | Done |
+| Scoped, expiring, rotatable API keys (S-08) | Not started |
+| Members, invitations and roles (S-08) | Not started |
+| Append-only audit log (S-09, S-18) | Not started |
+| Row-level security (S-11) | Not started |
+| Quotas and fair claiming per environment (S-02, P-03) | Not started. The open-run limit now counts per environment |
+| Separation of duties for approvals (S-12) | Not started |
+| Sign-up and OIDC sign-in | Not started |
 
 ## Open P0 findings
 
@@ -49,6 +62,7 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 ### Behaviour changes to know about
 
+- Migration 0020 rewrites every tenant-owned row once and locks those tables until it commits. The API applies it on start, so plan a pause on a large database. It took 38 s for 200,000 runs with 1.0 million steps and events on a laptop.
 - An approval's waiting time no longer counts towards the run's deadline. Waiting for reconciliation still does.
 - `GET /runs` counts at most 10,000 runs in `total` and returns `nextCursor`.
 - Agent tool calls stop after 30 s unless the tool sets `timeoutMs`.
@@ -78,7 +92,7 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 |---|---|
 | Typecheck | Pass |
 | Unit | 380 passed |
-| Integration | 123 passed, 6 live-provider tests skipped |
+| Integration | 130 passed, 6 live-provider tests skipped |
 | Browser | 10 passed |
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
@@ -87,6 +101,7 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 | Dependency audit (M0, not repeated for M1) | 4 moderate; was 3 critical, 5 high, 12 moderate, 1 low |
 | Secret scan of the git history (M0, not repeated for M1) | No findings (gitleaks 8.30.1) |
 | Load targets | Six met, one missed. No accepted run was lost in 10,005 crashes, but 17 used up their attempts and failed, which the harness counts as a miss. See [ARCHITECTURE.md](ARCHITECTURE.md#8-service-targets) |
+| Tenancy cost (M2) | None measurable. Three alternating 20 s trials each: M1 (`f424bcf`) 223, 234 and 237 steps per second, with migration 0020 238, 285 and 221. The same machine recorded 449 for M1 earlier that day, so compare only within this row. Too short to count against the service target |
 | Live providers | Not run, because they spend tokens |
 
 ## Log
@@ -96,3 +111,4 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-29:** M0 merged as `9df6915`. Published the audit and threat model, which were held back until the fixes were on `main`.
 - **2026-12-29:** The owner chose Apache-2.0. Added LICENSE and THIRD_PARTY_NOTICES.
 - **2026-12-29:** M1 implemented. Added the load and fault harness (`pnpm eval:load`) and recorded its first results.
+- **2026-12-29:** M2 started with the tenancy schema (migration 0020). The backfill was rehearsed on a copy of a development database: 9 workflows and 23 runs, every existing column unchanged.
