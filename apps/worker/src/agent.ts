@@ -2,6 +2,7 @@ import {
   AgentHarness,
   HarnessValidationError,
   ProviderError,
+  UnusableResponseError,
   type JsonObject,
   type LLMMessage,
   type LLMResponse,
@@ -42,6 +43,17 @@ function replayedResponse(value: Record<string, unknown>): LLMResponse {
     throw new PermanentOperationError("Persisted provider response is malformed", "INVALID_PERSISTED_PROVIDER_RESPONSE");
   }
   return response;
+}
+
+function completionOf(response: LLMResponse) {
+  return {
+    output: jsonRecord(response, "Provider response"),
+    continuationState: response.opaqueState,
+    providerRequestId: response.providerRequestId,
+    resolvedModel: response.resolvedModel,
+    finishReason: response.finishReason,
+    usage: response.usage,
+  };
 }
 
 function mapHarnessError(error: unknown): Error {
@@ -153,6 +165,10 @@ export async function executeBoundedAgentOperation(
         });
         await faultHooks?.hit("after-provider-response", operation, { turn });
       } catch (error) {
+        if (error instanceof UnusableResponseError) {
+          await recordUnacceptedHarnessLlmResponse(database, operation, llm.providerCallId, completionOf(error.response));
+          throw mapHarnessError(error);
+        }
         const providerError = error instanceof ProviderError ? error : null;
         await failHarnessLlmOperation(database, operation, llm.providerCallId, {
           code: providerError?.code ?? (error instanceof HarnessValidationError ? error.code : "HARNESS_EXECUTION_ERROR"),
@@ -163,14 +179,7 @@ export async function executeBoundedAgentOperation(
       } finally {
         clearTimeout(timer);
       }
-      const completion = {
-        output: jsonRecord(response, "Provider response"),
-        continuationState: response.opaqueState,
-        providerRequestId: response.providerRequestId,
-        resolvedModel: response.resolvedModel,
-        finishReason: response.finishReason,
-        usage: response.usage,
-      };
+      const completion = completionOf(response);
       try {
         await completeHarnessLlmOperation(database, operation, llm.providerCallId, completion);
         opaqueState = response.opaqueState ?? undefined;

@@ -1,7 +1,9 @@
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
 import type { RequestHandler } from "express";
-import type { Database } from "@agentflow/db";
+import { withTransaction, type Database } from "@agentflow/db";
 import { z } from "zod";
+import { createConcurrencyLimiter } from "./limiter.js";
 
 export const credentialSchema = z.object({
   id: z.string().min(1).max(200).refine((id) => id !== "legacy-unassigned"),
@@ -25,20 +27,30 @@ export function readCredentials(value = process.env.AGENTFLOW_AUTH_CREDENTIALS):
   return credentials;
 }
 
-export function hashPassword(password: string): string {
+const scryptAsync = promisify(scrypt) as (password: string, salt: string, length: number) => Promise<Buffer>;
+/**
+ * Password hashing is deliberately expensive and unauthenticated callers can trigger it. It runs off
+ * the event loop, on at most two of libuv's four threads, with a bounded queue.
+ */
+const withHashingSlot = createConcurrencyLimiter(2, 50);
+const deriveKey = (password: string, salt: string) => withHashingSlot(() => scryptAsync(password, salt, 64));
+
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString("hex");
-  const derivedKey = scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${derivedKey}`;
+  return `${salt}:${(await deriveKey(password, salt)).toString("hex")}`;
 }
 
-export function verifyPassword(password: string, storedHash: string): boolean {
+export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
   const [salt, key] = storedHash.split(":");
   if (!salt || !key) return false;
-  const derivedKey = scryptSync(password, salt, 64);
+  const derivedKey = await deriveKey(password, salt);
   const keyBuffer = Buffer.from(key, "hex");
   if (derivedKey.length !== keyBuffer.length) return false;
   return timingSafeEqual(derivedKey, keyBuffer);
 }
+
+/** Sessions are stored by hash, so a database copy or backup contains no usable cookie. */
+export const sessionTokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export function parseCookies(header: string | undefined): Record<string, string> {
   if (!header) return {};
@@ -80,9 +92,9 @@ export function sessionCookieOptions(secure: boolean) {
  * Verifies a password for a username that does not exist, at the same scrypt cost as a real
  * check, so response time does not reveal which usernames exist.
  */
-const absentUserHash = hashPassword(randomBytes(16).toString("hex"));
-export function verifyAbsentUserPassword(password: string): false {
-  verifyPassword(password, absentUserHash);
+const absentUserHash = `${randomBytes(16).toString("hex")}:${randomBytes(64).toString("hex")}`;
+export async function verifyAbsentUserPassword(password: string): Promise<false> {
+  await verifyPassword(password, absentUserHash);
   return false;
 }
 
@@ -95,6 +107,9 @@ export interface LoginThrottleOptions {
 }
 
 export const defaultLoginThrottle: LoginThrottleOptions = { maxFailures: 5, windowMs: 15 * 60 * 1000, maxKeys: 10_000 };
+
+/** Failures allowed per address across all usernames. High enough for an office behind one address. */
+export const addressLoginThrottle: LoginThrottleOptions = { maxFailures: 50, windowMs: 15 * 60 * 1000, maxKeys: 10_000 };
 
 /**
  * In-memory sliding-window limiter for failed logins, per API process. Keys are
@@ -130,6 +145,12 @@ export function createLoginThrottle(options: LoginThrottleOptions = defaultLogin
         failures.delete(oldest);
       }
     },
+    /** Takes back the most recent failure: attempts are counted before they are checked. */
+    forgive(key: string): void {
+      const kept = recent(key).slice(0, -1);
+      if (kept.length === 0) failures.delete(key);
+      else failures.set(key, kept);
+    },
     reset(key: string): void {
       failures.delete(key);
     },
@@ -138,45 +159,31 @@ export function createLoginThrottle(options: LoginThrottleOptions = defaultLogin
 
 export const loginThrottleKey = (ip: string | undefined, username: string) => `${ip ?? "unknown"}|${username.toLowerCase()}`;
 
+/** Provisions the console account. A changed password signs every existing session out. */
 export async function ensureAdminUser(
   database: Database,
   password?: string,
   username = "admin",
 ): Promise<void> {
   if (!password) return;
-  const passwordHash = hashPassword(password);
-  await database.query(
-    `INSERT INTO web_users (id, username, password_hash, roles, updated_at)
-     VALUES ($1, $2, $3, $4, NOW())
-     ON CONFLICT (id) DO UPDATE SET
-       username = EXCLUDED.username,
-       password_hash = EXCLUDED.password_hash,
-       roles = EXCLUDED.roles,
-       updated_at = NOW()`,
-    ["acceptance-owner", username, passwordHash, ["research-reviewer", "operator"]],
-  );
-}
-
-export function bearerAuthentication(credentials: readonly Credential[]): RequestHandler {
-  return (request, response, next) => {
-    const match = /^Bearer ([^\s]+)$/i.exec(request.header("authorization") ?? "");
-    if (!match) {
-      response.setHeader("WWW-Authenticate", "Bearer");
-      response.status(401).json({ error: "UNAUTHENTICATED" });
-      return;
-    }
-    const digest = createHash("sha256").update(match[1]!).digest();
-    const principal = credentials.find((entry) =>
-      timingSafeEqual(digest, Buffer.from(entry.tokenHash, "hex")) &&
-      (!entry.expiresAt || Date.parse(entry.expiresAt) > Date.now()),
+  const id = "acceptance-owner";
+  const current = await database.query<{ password_hash: string }>("SELECT password_hash FROM web_users WHERE id = $1", [id]);
+  const currentHash = current.rows[0]?.password_hash;
+  const unchanged = currentHash !== undefined && await verifyPassword(password, currentHash);
+  const passwordHash = unchanged ? currentHash : await hashPassword(password);
+  await withTransaction(database, async (transaction) => {
+    await transaction.query(
+      `INSERT INTO web_users (id, username, password_hash, roles, updated_at)
+       VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         username = EXCLUDED.username,
+         password_hash = EXCLUDED.password_hash,
+         roles = EXCLUDED.roles,
+         updated_at = NOW()`,
+      [id, username, passwordHash, ["research-reviewer", "operator"]],
     );
-    if (!principal) {
-      response.status(401).json({ error: "UNAUTHENTICATED" });
-      return;
-    }
-    response.locals.principal = principal;
-    next();
-  };
+    if (!unchanged) await transaction.query("DELETE FROM web_sessions WHERE user_id = $1", [id]);
+  });
 }
 
 export function authenticationMiddleware(
@@ -218,7 +225,7 @@ export function authenticationMiddleware(
          FROM web_sessions s
          JOIN web_users u ON u.id = s.user_id
          WHERE s.id = $1 AND s.expires_at > NOW()`,
-        [sessionId],
+        [sessionTokenHash(sessionId)],
       );
       if (result.rowCount && result.rows[0]) {
         const user = result.rows[0];
@@ -230,7 +237,7 @@ export function authenticationMiddleware(
         return next();
       }
       // An expired session is useless from here on; drop its row rather than leave it behind.
-      await database.query("DELETE FROM web_sessions WHERE id = $1 AND expires_at <= NOW()", [sessionId]);
+      await database.query("DELETE FROM web_sessions WHERE id = $1 AND expires_at <= NOW()", [sessionTokenHash(sessionId)]);
       response.clearCookie("agentflow_session", { path: "/" });
     }
 

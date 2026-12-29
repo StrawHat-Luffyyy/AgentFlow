@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { ZodType, ZodTypeDef } from "zod";
+import type { ZodType } from "zod";
 import { UsageError } from "./errors.js";
 import type { CliIO } from "./io.js";
 import { readStdin } from "./prompt.js";
@@ -39,7 +39,7 @@ export function applySets(base: Record<string, unknown>, sets: readonly string[]
 }
 
 /** Validates a request body with a shared schema before it is sent. */
-export function validateRequest<T>(schema: ZodType<T, ZodTypeDef, unknown>, value: unknown): T {
+export function validateRequest<T>(schema: ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (result.success) return result.data;
   const issues = result.error.issues

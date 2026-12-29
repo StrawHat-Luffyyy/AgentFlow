@@ -1,5 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
+  addressLoginThrottle,
   authenticationMiddleware,
   createLoginThrottle,
   defaultLoginThrottle,
@@ -8,21 +9,25 @@ import {
   readCredentials,
   sessionCookieOptions,
   sessionMaxAgeMs,
+  sessionTokenHash,
   verifyAbsentUserPassword,
   verifyPassword,
   type AuthenticatedPrincipal,
   type Credential,
   type LoginThrottleOptions,
 } from "./auth.js";
+import { OverloadedError, createRateLimiter, withTimeout } from "./limiter.js";
 import type { Database } from "@agentflow/db";
 import {
   ConflictError,
   NotFoundError,
+  QuotaExceededError,
   createRun,
   createWorkflow,
   createWorkflowVersion,
   decideApproval,
   controlRun,
+  getApprovalReviewerRole,
   getRun,
   getRunAttempts,
   getRunApprovals,
@@ -42,6 +47,8 @@ import {
   listWorkflows,
   reconcileToolExecution,
   summarizeRunUsage,
+  type RunLimits,
+  type TenantScope,
 } from "@agentflow/runtime";
 import {
   approvalDecisionSchema,
@@ -68,6 +75,18 @@ export interface AppOptions {
   loginThrottle?: LoginThrottleOptions;
   /** Renders GET /runs/:id/report.pdf; defaults to headless Chromium, which answers 503 without AGENTFLOW_WEB_URL. */
   reportPdf?: ReportPdfRenderer;
+  /** Ceilings on what one caller may start. main.ts always sets them; tests may leave them out. */
+  runLimits?: RunLimits;
+  /** Authenticated requests per caller and minute; absent = unlimited. */
+  requestsPerMinute?: number;
+  /** Express `trust proxy`: how many proxies, or which addresses, may set X-Forwarded-For. */
+  trustProxy?: number | string[];
+  readinessTimeoutMs?: number;
+}
+
+/** The tenant every data-access call below must be given. */
+function tenantOf(response: express.Response): TenantScope {
+  return { ownerId: (response.locals.principal as AuthenticatedPrincipal).id };
 }
 
 export function createApp(
@@ -78,17 +97,48 @@ export function createApp(
 ): express.Express {
   const app = express();
   app.disable("x-powered-by");
+  // One spelling per route. Tenant isolation does not depend on this: it is enforced in SQL.
+  app.set("case sensitive routing", true);
+  app.set("strict routing", true);
+  if (options.trustProxy !== undefined) app.set("trust proxy", options.trustProxy);
   const loginThrottle = createLoginThrottle(options.loginThrottle ?? defaultLoginThrottle);
-  app.use(express.json({ limit: "1mb" }));
+  const addressThrottle = createLoginThrottle(addressLoginThrottle);
+  const readinessTimeoutMs = options.readinessTimeoutMs ?? 2_000;
+
+  app.use((request, response, next) => {
+    response.locals.requestId = randomUUID();
+    response.set({
+      "X-Request-Id": response.locals.requestId,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store",
+      ...(request.secure ? { "Strict-Transport-Security": "max-age=31536000" } : {}),
+    });
+    next();
+  });
 
   app.get("/health", (_request: express.Request, response: express.Response) => response.json({ status: "ok" }));
   app.get("/ready", async (_request: express.Request, response: express.Response) => {
-    await database.query("SELECT 1");
-    await queue.waitUntilReady();
-    response.json({ status: "ready", database: "ok", queue: "ok" });
+    const answers = async (check: Promise<unknown>, label: string) => {
+      try {
+        await withTimeout(check, readinessTimeoutMs, label);
+        return "ok";
+      } catch {
+        return "unavailable";
+      }
+    };
+    const [databaseState, queueState] = await Promise.all([
+      answers(database.query("SELECT 1"), "PostgreSQL"),
+      // A round trip, not waitUntilReady: that stays resolved after a connection is later lost.
+      answers(queue.client.then((client) => client.info()), "Redis"),
+    ]);
+    const ready = databaseState === "ok" && queueState === "ok";
+    response.status(ready ? 200 : 503)
+      .json({ status: ready ? "ready" : "not_ready", database: databaseState, queue: queueState });
   });
 
-  app.post("/auth/login", async (request: express.Request, response: express.Response) => {
+  app.post("/auth/login", express.json({ limit: "10kb" }), async (request: express.Request, response: express.Response) => {
     const loginSchema = z.object({
       username: z.string().min(1).max(100),
       password: z.string().min(1).max(1000),
@@ -100,12 +150,16 @@ export function createApp(
     }
     const { username, password } = parsed.data;
     const throttleKey = loginThrottleKey(request.ip, username);
-    const retryAfterMs = loginThrottle.retryAfterMs(throttleKey);
+    const address = request.ip ?? "unknown";
+    const retryAfterMs = Math.max(loginThrottle.retryAfterMs(throttleKey), addressThrottle.retryAfterMs(address));
     if (retryAfterMs > 0) {
       response.setHeader("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
       response.status(429).json({ error: "TOO_MANY_LOGIN_ATTEMPTS" });
       return;
     }
+    // Counted before the slow check and forgiven on success, so parallel guesses cannot slip past.
+    loginThrottle.recordFailure(throttleKey);
+    addressThrottle.recordFailure(address);
     const userResult = await database.query<{
       id: string;
       username: string;
@@ -116,13 +170,13 @@ export function createApp(
       [username],
     );
     const user = userResult.rows[0];
-    const valid = user ? verifyPassword(password, user.password_hash) : verifyAbsentUserPassword(password);
+    const valid = await (user ? verifyPassword(password, user.password_hash) : verifyAbsentUserPassword(password));
     if (!user || !valid) {
-      loginThrottle.recordFailure(throttleKey);
       response.status(401).json({ error: "INVALID_CREDENTIALS" });
       return;
     }
     loginThrottle.reset(throttleKey);
+    addressThrottle.forgive(address);
 
     // Expired sessions are never valid again; prune them whenever a new one is created.
     await database.query("DELETE FROM web_sessions WHERE expires_at <= NOW()");
@@ -130,7 +184,7 @@ export function createApp(
     const expiresAt = new Date(Date.now() + sessionMaxAgeMs);
     await database.query(
       "INSERT INTO web_sessions (id, user_id, expires_at) VALUES ($1, $2, $3)",
-      [sessionId, user.id, expiresAt],
+      [sessionTokenHash(sessionId), user.id, expiresAt],
     );
     // Secure in production, and whenever this request itself arrived over HTTPS.
     response.cookie("agentflow_session", sessionId, sessionCookieOptions(process.env.NODE_ENV === "production" || request.secure));
@@ -147,13 +201,24 @@ export function createApp(
     const cookies = parseCookies(request.header("cookie"));
     const sessionId = cookies["agentflow_session"];
     if (sessionId) {
-      await database.query("DELETE FROM web_sessions WHERE id = $1", [sessionId]);
+      await database.query("DELETE FROM web_sessions WHERE id = $1", [sessionTokenHash(sessionId)]);
     }
     response.clearCookie("agentflow_session", { path: "/" });
     response.json({ status: "ok" });
   });
 
   app.use(authenticationMiddleware(database, credentials));
+  if (options.requestsPerMinute !== undefined) {
+    const waitFor = createRateLimiter(options.requestsPerMinute);
+    app.use((_request, response, next) => {
+      const waitMs = waitFor(tenantOf(response).ownerId);
+      if (waitMs === 0) return next();
+      response.setHeader("Retry-After", String(Math.ceil(waitMs / 1000)));
+      response.status(429).json({ error: "RATE_LIMITED", message: "Too many requests; try again shortly" });
+    });
+  }
+  // After authentication, so anonymous callers cannot make the API parse large bodies.
+  app.use(express.json({ limit: "1mb" }));
   app.get("/me", (_request, response) => {
     const principal = response.locals.principal as AuthenticatedPrincipal;
     response.json({
@@ -162,37 +227,6 @@ export function createApp(
       ...(principal.username ? { username: principal.username } : {}),
     });
   });
-  // Run ownership is inherited through its immutable workflow-version relationship.
-  app.use(async (request, response, next) => {
-    const principal = response.locals.principal as AuthenticatedPrincipal;
-    const resource = /^\/(runs|workflows|approvals|tool-executions)\/([^/]+)/.exec(request.path);
-    let sql: string | undefined;
-    let id: string | undefined;
-    if (resource) {
-      id = z.string().uuid().parse(resource[2]);
-      const kind = resource[1];
-      if (kind === "workflows") sql = "SELECT 1 FROM workflows WHERE id = $1 AND owner_id = $2";
-      else {
-        const join = kind === "approvals" ? "JOIN approvals resource ON resource.run_id = wr.id"
-          : kind === "tool-executions" ? "JOIN tool_executions resource ON resource.run_id = wr.id" : "";
-        const identity = kind === "runs" ? "wr.id" : "resource.id";
-        sql = `SELECT 1 FROM workflow_runs wr
-          JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-          JOIN workflows w ON w.id = wv.workflow_id ${join}
-          WHERE ${identity} = $1 AND w.owner_id = $2`;
-      }
-    } else if (request.method === "POST" && request.path === "/runs") {
-      id = createRunSchema.parse(request.body).workflowVersionId;
-      sql = `SELECT 1 FROM workflow_versions wv JOIN workflows w ON w.id = wv.workflow_id
-        WHERE wv.id = $1 AND w.owner_id = $2`;
-    }
-    if (sql && (await database.query(sql, [id, principal.id])).rowCount === 0) {
-      response.status(404).json({ error: "NOT_FOUND" });
-      return;
-    }
-    next();
-  });
-
   // Advisory worker/provider readiness for the operations UI; never used to gate execution.
   app.get("/runtime/providers", async (_request: express.Request, response: express.Response) => {
     response.json(await listAvailableProviders(database));
@@ -220,7 +254,7 @@ export function createApp(
 
   app.get("/workflows/:id", async (request: express.Request, response: express.Response) => {
     const workflowId = z.string().uuid().parse(request.params.id);
-    response.json(await getWorkflow(database, workflowId));
+    response.json(await getWorkflow(database, tenantOf(response), workflowId));
   });
 
   app.post("/workflows/:id/versions", async (request: express.Request, response: express.Response) => {
@@ -228,6 +262,7 @@ export function createApp(
     const body = createWorkflowVersionSchema.parse(request.body);
     const version = await createWorkflowVersion(
       database,
+      tenantOf(response),
       workflowId,
       body.version,
       body.definition,
@@ -237,13 +272,13 @@ export function createApp(
 
   app.post("/runs", async (request: express.Request, response: express.Response) => {
     const body = createRunSchema.parse(request.body);
-    const run = await createRun(database, {
+    const run = await createRun(database, tenantOf(response), {
       ...body,
       // Prevent global creation-key collisions or cross-owner replay.
       ...(body.creationKey === undefined ? {} : {
         creationKey: createHash("sha256").update(JSON.stringify([response.locals.principal.id, body.creationKey])).digest("hex"),
       }),
-    }, { modelPrices: options.modelPrices ?? {} });
+    }, { modelPrices: options.modelPrices ?? {}, limits: options.runLimits ?? {} });
     response.status(201).json(run);
   });
 
@@ -270,13 +305,12 @@ export function createApp(
 
   app.get("/runs/:id", async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    response.json(await getRun(database, runId));
+    response.json(await getRun(database, tenantOf(response), runId));
   });
 
-  // Owner-scoped by the middleware above, like every /runs/:id path.
   app.get("/runs/:id/report.pdf", async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    const run = await getRun(database, runId);
+    const run = await getRun(database, tenantOf(response), runId);
     if (!hasReport(run.steps)) {
       response.status(404).json({ error: "REPORT_NOT_FOUND" });
       return;
@@ -298,35 +332,35 @@ export function createApp(
 
   app.get("/runs/:id/history", async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    response.json({ events: await getRunHistory(database, runId) });
+    response.json({ events: await getRunHistory(database, tenantOf(response), runId) });
   });
 
   app.get("/runs/:id/attempts", async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    response.json({ attempts: await getRunAttempts(database, runId) });
+    response.json({ attempts: await getRunAttempts(database, tenantOf(response), runId) });
   });
 
   app.get("/runs/:id/approvals", async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    response.json({ approvals: await getRunApprovals(database, runId) });
+    response.json({ approvals: await getRunApprovals(database, tenantOf(response), runId) });
   });
 
   app.get("/runs/:id/tool-executions", async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    response.json({ executions: await getRunToolExecutions(database, runId) });
+    response.json({ executions: await getRunToolExecutions(database, tenantOf(response), runId) });
   });
 
   app.get("/runs/:id/harness-operations", async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    response.json({ operations: await getRunHarnessOperations(database, runId) });
+    response.json({ operations: await getRunHarnessOperations(database, tenantOf(response), runId) });
   });
 
   app.get("/runs/:id/usage", async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    const usage = await getRunUsage(database, runId);
-    const replays = await getRunReplays(database, runId);
-    const cache = await getRunCacheLookups(database, runId);
-    const budget = await getRunBudget(database, runId);
+    const usage = await getRunUsage(database, tenantOf(response), runId);
+    const replays = await getRunReplays(database, tenantOf(response), runId);
+    const cache = await getRunCacheLookups(database, tenantOf(response), runId);
+    const budget = await getRunBudget(database, tenantOf(response), runId);
     response.json({ usage, replays, summary: { ...summarizeRunUsage(usage, replays, cache), budget } });
   });
 
@@ -345,7 +379,7 @@ export function createApp(
 
   app.get("/runs/:id/sources",async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    response.json({ sources: await getRunSources(database, runId) });
+    response.json({ sources: await getRunSources(database, tenantOf(response), runId) });
   });
 
   app.post("/tool-executions/:id/reconcile", async (request: express.Request, response: express.Response) => {
@@ -355,7 +389,9 @@ export function createApp(
       return;
     }
     const body = reconciliationDecisionSchema.parse(request.body);
-    response.json(await reconcileToolExecution(database, toolExecutionId, body));
+    response.json(await reconcileToolExecution(
+      database, tenantOf(response), toolExecutionId, body, (response.locals.principal as AuthenticatedPrincipal).id,
+    ));
   });
 
   app.get("/approvals", async (request: express.Request, response: express.Response) => {
@@ -373,22 +409,19 @@ export function createApp(
     const approvalId = z.string().uuid().parse(request.params.id);
     const body = approvalDecisionSchema.parse(request.body);
     const principal = response.locals.principal as AuthenticatedPrincipal;
-    const approval = await database.query<{ reviewer_role: string }>(
-      "SELECT reviewer_role FROM approvals WHERE id = $1", [approvalId],
-    );
-    const role = approval.rows[0]?.reviewer_role;
-    if (!role || !principal.roles.includes(role)) {
+    const role = await getApprovalReviewerRole(database, tenantOf(response), approvalId);
+    if (!principal.roles.includes(role)) {
       response.status(403).json({ error: "FORBIDDEN" });
       return;
     }
     const reviewer = { id: principal.id, role };
-    response.json(await decideApproval(database, approvalId, body, reviewer));
+    response.json(await decideApproval(database, tenantOf(response), approvalId, body, reviewer));
   });
 
   for (const command of ["pause", "resume", "cancel"] as const) {
     app.post(`/runs/:id/${command}`, async (request: express.Request, response: express.Response) => {
       const runId = z.string().uuid().parse(request.params.id);
-      response.json(await controlRun(database, runId, command));
+      response.json(await controlRun(database, tenantOf(response), runId, command));
     });
   }
 
@@ -402,7 +435,16 @@ export function createApp(
         response.status(404).json({ error: "NOT_FOUND", message: error.message });
         return;
       }
-      if (error instanceof ConflictError) {
+      if (error instanceof QuotaExceededError) {
+      response.status(429).json({ error: "QUOTA_EXCEEDED", message: error.message });
+      return;
+    }
+    if (error instanceof OverloadedError) {
+      response.setHeader("Retry-After", "5");
+      response.status(503).json({ error: "OVERLOADED", message: error.message });
+      return;
+    }
+    if (error instanceof ConflictError) {
         response.status(409).json({ error: "CONFLICT", message: error.message });
         return;
       }
@@ -424,8 +466,8 @@ export function createApp(
         });
         return;
       }
-      console.error(error);
-      response.status(500).json({ error: "INTERNAL_ERROR" });
+      console.error("Request failed", { requestId: response.locals.requestId, error });
+      response.status(500).json({ error: "INTERNAL_ERROR", requestId: response.locals.requestId });
     },
   );
 

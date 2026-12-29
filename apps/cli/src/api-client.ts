@@ -5,7 +5,7 @@ import type {
   createWorkflowVersionSchema,
   reconciliationDecisionSchema,
 } from "@agentflow/shared";
-import type { z, ZodType, ZodTypeDef } from "zod";
+import type { z, ZodType } from "zod";
 import type { StoredAuth } from "./config-store.js";
 import { apiError, CliError, ExitCode } from "./errors.js";
 import type { CliIO } from "./io.js";
@@ -43,7 +43,7 @@ export interface ApiClientOptions {
 }
 
 interface RequestOptions<T> {
-  schema: ZodType<T, ZodTypeDef, unknown>;
+  schema: ZodType<T>;
   body?: unknown;
   resource?: { kind: string; id: string };
   requiredRole?: string;
@@ -114,7 +114,7 @@ export class ApiClient {
     return { response, body };
   }
 
-  private parse<T>(method: string, path: string, schema: ZodType<T, ZodTypeDef, unknown>, body: unknown): T {
+  private parse<T>(method: string, path: string, schema: ZodType<T>, body: unknown): T {
     const result = schema.safeParse(body);
     if (!result.success) {
       throw new CliError(
@@ -214,7 +214,7 @@ export class ApiClient {
     });
   }
 
-  private runResource<T>(id: string, resource: string, schema: ZodType<T, ZodTypeDef, unknown>) {
+  private runResource<T>(id: string, resource: string, schema: ZodType<T>) {
     return this.request("GET", `/runs/${id}/${resource}`, { schema, resource: { kind: "Run", id } });
   }
 }

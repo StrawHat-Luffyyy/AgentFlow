@@ -47,6 +47,16 @@ describe("evaluateRunBudget", () => {
       .toMatchObject({ exceeded: false, tokensUsed: 15, unreportedCalls: 1 });
   });
 
+  it("prices by the requested model and stops a cost-limited run that cannot be priced", () => {
+    const prices = { "gemini/latest": { inputPer1M: 1_000, outputPer1M: 1_000 } };
+    const dated = { ...record(40, 20), model: "latest-2026-01-01" };
+    const cost = { maxTokens: null, maxCostUsd: 1 };
+    expect(evaluateRunBudget("after-response", cost, [{ ...dated, requestedModel: "latest" }], prices))
+      .toMatchObject({ exceeded: false, costUsd: expect.closeTo(0.06, 9), unpricedCalls: 0 });
+    expect(evaluateRunBudget("after-response", cost, [dated], prices)).toMatchObject({ exceeded: true, unpricedCalls: 1 });
+    expect(evaluateRunBudget("after-response", cost, [], null).exceeded).toBe(true);
+  });
+
   it("enforces cost from the run's price snapshot", () => {
     const prices = { "gemini/gemini-3.5-flash": { inputPer1M: 1_000, outputPer1M: 1_000 } };
     const check = evaluateRunBudget("after-response", { maxTokens: null, maxCostUsd: 0.05 }, [record(40, 20)], prices);

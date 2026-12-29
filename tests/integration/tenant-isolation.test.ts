@@ -1,0 +1,153 @@
+// Every registered route, in every path spelling Express might accept, must refuse another
+// tenant's ids (AUDIT.md S-01). Routes are read from the app, so a new one is covered or fails here.
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createDatabase, migrate, type Database } from "@agentflow/db";
+import { Queue } from "bullmq";
+import type { Express } from "express";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "../../apps/api/src/app.ts";
+import { redisConnection } from "../../apps/api/src/redis.ts";
+
+const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgresql://agentflow:agentflow@localhost:5432/agentflow_test";
+const suffix = randomUUID().slice(0, 8);
+const tokens = { a: `tenant-a-${suffix}`, b: `tenant-b-${suffix}` };
+const roles = ["operator", "research-reviewer"];
+const credentials = (["a", "b"] as const).map((key) => ({
+  id: `tenant-${key}-${suffix}`,
+  tokenHash: createHash("sha256").update(tokens[key]).digest("hex"),
+  roles,
+}));
+
+let database: Database;
+let queue: Queue;
+let app: Express;
+let server: Server;
+let baseUrl: string;
+let versionId: string;
+let runId: string;
+const ids: Record<string, string> = {};
+
+async function call(who: "a" | "b", method: string, path: string, body?: unknown) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${tokens[who]}`, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return { status: response.status, text, json: () => JSON.parse(text) };
+}
+
+interface RouteLayer { route?: { path: string; methods: Record<string, boolean> } }
+function registeredRoutes(): Array<{ method: string; path: string }> {
+  const stack = (app as unknown as { router: { stack: RouteLayer[] } }).router.stack;
+  return stack.flatMap(({ route }) => route
+    ? Object.keys(route.methods).map((method) => ({ method: method.toUpperCase(), path: route.path }))
+    : []);
+}
+
+/** Valid bodies, so a 400 never hides a missing ownership check. */
+function bodyFor(path: string): unknown {
+  if (path.endsWith("/versions")) return { version: 77, definition: { steps: [{ key: "x", handler: "finalize" }] } };
+  if (path.endsWith("/decisions")) {
+    return { decisionRequestId: randomUUID(), decision: "APPROVE", proposalHash: ids.proposalHash, payloadHash: ids.payloadHash };
+  }
+  if (path.endsWith("/reconcile")) return { resolution: "FAIL_FINAL" };
+  return undefined;
+}
+
+const spellings = (path: string): string[] => {
+  const [, first = "", ...rest] = path.split("/");
+  const capitalised = `/${first[0]!.toUpperCase()}${first.slice(1)}`;
+  const tail = rest.length ? `/${rest.join("/")}` : "";
+  return [path, `${path}/`, `${capitalised}${tail}`, `/${first.toUpperCase()}${tail}`, `${capitalised}${tail}/`, `/%${first.charCodeAt(0).toString(16)}${first.slice(1)}${tail}`];
+};
+
+beforeAll(async () => {
+  if (!/(?:_|-)test$/.test(new URL(databaseUrl).pathname)) throw new Error("Refusing to use a non-test database");
+  database = createDatabase(databaseUrl);
+  await migrate(database);
+  queue = new Queue(`tenant-isolation-${suffix}`, { connection: redisConnection(process.env.REDIS_URL ?? "redis://localhost:6379") });
+  app = createApp(database, queue, credentials);
+  server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const workflow = (await call("a", "POST", "/workflows", { name: `isolation-${suffix}` })).json();
+  const version = (await call("a", "POST", `/workflows/${workflow.id}/versions`, {
+    version: 1,
+    definition: { steps: [
+      { key: "review", kind: "APPROVAL", handler: "approval", reviewerRole: "research-reviewer", expiresAfterMs: 60_000 },
+      { key: "publish", kind: "TOOL", handler: "publish-report", toolVersion: "1", effectClass: "UNSAFE_WRITE" },
+    ] },
+  })).json();
+  versionId = version.id;
+  const run = (await call("a", "POST", "/runs", { workflowVersionId: versionId, input: { marker: "tenant-a-secret" } })).json();
+  runId = run.id;
+  const approval = (await call("a", "GET", `/runs/${runId}/approvals`)).json().approvals[0];
+  Object.assign(ids, { workflows: workflow.id, runs: runId, approvals: approval.id, proposalHash: approval.proposalHash, payloadHash: approval.payloadHash });
+
+  // A tool execution awaiting reconciliation, written directly: only a crash produces one.
+  const step = run.steps[0].id as string;
+  const attempt = randomUUID(), record = randomUUID();
+  ids["tool-executions"] = randomUUID();
+  await database.query(
+    `INSERT INTO step_attempts (id, step_id, attempt_no, epoch, worker_id, status, deadline_at)
+     VALUES ($1, $2, 1, 1, 'isolation', 'FAILED', now())`, [attempt, step]);
+  await database.query(
+    `INSERT INTO idempotency_records (id, run_id, operation_id, scope, tool_namespace, idempotency_key, request_hash, status, receiver_account, retention_until)
+     VALUES ($1, $2, $3, 'isolation', 'publish-report', $4, repeat('0', 64), 'UNKNOWN', 'isolation', now() + interval '1 day')`,
+    [record, runId, step, `isolation-${suffix}`]);
+  await database.query(
+    `INSERT INTO tool_executions (id, run_id, step_id, attempt_id, tool_name, tool_version, effect_class, request_hash, idempotency_record_id, invocation_status)
+     VALUES ($1, $2, $3, $4, 'publish-report', '1', 'UNSAFE_WRITE', repeat('0', 64), $5, 'UNKNOWN')`,
+    [ids["tool-executions"], runId, step, attempt, record]);
+});
+
+afterAll(async () => {
+  server?.closeAllConnections();
+  server?.close();
+  await queue?.close();
+  await database?.end();
+});
+
+describe("tenant isolation", () => {
+  it("refuses another tenant's ids on every route and path spelling", async () => {
+    const byId = registeredRoutes().filter((route) => route.path.includes(":"));
+    expect(byId.length).toBeGreaterThanOrEqual(16);
+    const leaks: string[] = [];
+    for (const { method, path } of byId) {
+      const resource = path.split("/")[1]!;
+      const id = ids[resource];
+      if (!id) throw new Error(`No tenant-isolation fixture for ${method} ${path}: add one for "${resource}"`);
+      for (const url of spellings(path.replace(":id", id))) {
+        const response = await call("b", method, url, bodyFor(path));
+        if (response.status !== 404 || response.text.includes("tenant-a-secret")) leaks.push(`${method} ${url} -> ${response.status}`);
+      }
+    }
+    expect(leaks).toEqual([]);
+  });
+
+  it("refuses to start a run on another tenant's workflow version", async () => {
+    for (const url of spellings("/runs")) {
+      expect([url, (await call("b", "POST", url, { workflowVersionId: versionId, input: {} })).status]).toEqual([url, 404]);
+    }
+  });
+
+  it("omits another tenant's resources from every list", async () => {
+    for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`]) {
+      const response = await call("b", "GET", path);
+      expect(response.status).toBe(200);
+      expect(response.text).not.toContain(runId);
+      expect(response.text).not.toContain(ids.workflows);
+    }
+  });
+
+  it("leaves the owner's run untouched and still readable by the owner", async () => {
+    const run = (await call("a", "GET", `/runs/${runId}`)).json();
+    expect(run).toMatchObject({ lifecycle: "OPEN", control: "RUN", input: { marker: "tenant-a-secret" } });
+    expect((await call("a", "GET", `/workflows/${ids.workflows}`)).json().versions).toHaveLength(1);
+  });
+});

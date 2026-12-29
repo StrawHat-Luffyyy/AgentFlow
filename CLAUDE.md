@@ -67,9 +67,11 @@ Key invariants to preserve when editing:
 - **Error classes** drive retries: `TRANSIENT` (backoff + jitter), `PERMANENT`, `TIMEOUT`, and `UNKNOWN` for ambiguous external writes (`classifyOperationError`).
 - **Side-effect contracts**: `RECEIVER_IDEMPOTENT_WRITE` derives a deterministic idempotency key from the workflow envelope; `UNSAFE_WRITE` outcomes after a crash go to `UNKNOWN` with a `RECONCILIATION` wait reason (resolved via `POST /tool-executions/:id/reconcile`, operator role) — never auto-resend.
 - **Budgets** (`maxTokens` / `maxCostUsd`) are enforced by `enforceRunBudget` under the lease fence from persisted `usage_records` only. A breach terminates the run (`BUDGET_EXCEEDED`, via the shared `terminateRun`) inside that transaction; the worker then returns without `settleOperationFailure` or `completeOperation`.
+- **Pause** lets claimed work finish: worker commit paths accept `RUN` and `PAUSE_REQUESTED` (`allowsClaimedWork`), and the run parks when the step completes. `CANCEL_REQUESTED` is always rejected.
+- **Fault injection** exists only in `packages/evaluation/src/worker-main.ts` (used by the demo and e2e stacks); `apps/worker/src/main.ts` has no hooks and registers scripted providers only outside production.
 - **Approvals** park runs in `WAITING` without holding a worker; role-gated (`research-reviewer`). Several tables (approvals, side effects) are made immutable by DB triggers in migrations 0004/0006.
 - **Worker heartbeats are advisory**: `worker_heartbeats` (written by `apps/worker/src/heartbeat.ts`, read only by `GET /runtime/providers`) feeds dashboard readiness. It must never authorize, reject, claim, schedule, or otherwise alter execution; `tests/integration/runtime-providers.test.ts` enforces this.
-- **Ownership**: workflows have an immutable owner inherited by runs; API endpoints are owner-scoped. Auth is SHA-256 bearer token with constant-time compare (`apps/api/src/auth.ts`).
+- **Ownership**: workflows have an immutable owner inherited by runs. Every runtime function that takes a caller-supplied id also takes a `TenantScope` and applies it in SQL; never check ownership in middleware. `tests/integration/tenant-isolation.test.ts` enumerates the routes and fails for one it does not know. Auth is SHA-256 bearer token with constant-time compare (`apps/api/src/auth.ts`).
 
 Packages:
 
@@ -87,5 +89,6 @@ Packages:
 
 ## Repo notes
 
-- Top-level `*.md` files other than README (`AgentFlow-Research-and-Architecture.md`, `prototype_concept.md`, etc.) are early design notes; the Python prototype they describe was never implemented. Treat README + code as authoritative.
+- Production programme documents: `STATUS.md` (current milestone, start here), `ROADMAP.md`, `AUDIT.md` (findings with evidence), `ARCHITECTURE.md` (current and target design, decisions), `THREAT_MODEL.md`, `SECURITY.md` and `AGENTS.md` (working rules for any coding agent). Target sections describe planned work, not existing behaviour. Update `STATUS.md` in the change that completes an item.
+- The other top-level `*.md` files (`AgentFlow-Research-and-Architecture.md`, `prototype_concept.md`, etc.) are early design notes; the Python prototype they describe was never implemented. Treat README + code as authoritative for current behaviour.
 - Only the campaign directories cited in README §15 are tracked under `evaluation-results/`; other runs are gitignored scratch.

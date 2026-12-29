@@ -55,6 +55,7 @@ const testCredentials: Credential[] = [
   { id: "test-owner", tokenHash: createHash("sha256").update("reader-test-token").digest("hex"), roles: [] },
   { id: "other-owner", tokenHash: createHash("sha256").update("other-test-token").digest("hex"), roles: ["release-manager", "operator"] },
 ];
+const testOwner = { ownerId: "test-owner" };
 const testAuthorization = "Bearer owner-test-token";
 
 const testQueueName = "agentflow-test-operations";
@@ -1000,7 +1001,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
           },
         ],
       });
-      await controlRun(database, created.id, "cancel");
+      await controlRun(database, testOwner, created.id, "cancel");
     } finally {
       await worker.resume();
     }
@@ -1154,7 +1155,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
       expect(summaryI).toMatchObject({ billedCalls: 2, cacheHitCalls: 0, cacheScope: "off", cacheLookups: { hits: 0, misses: 0, off: 2 } });
 
       for (const run of [runA, runB, runC, runD, runE, runF, runG, runH, runI]) {
-        await controlRun(database, run.id, "cancel");
+        await controlRun(database, testOwner, run.id, "cancel");
       }
     } finally {
       await worker.resume();
@@ -1310,7 +1311,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
       expect(unpriced.status).toBe(409);
       expect(await unpriced.text()).toContain("fake/fake-model");
       // With a price snapshot, $1000 per 1M tokens makes one 60-token call cost $0.06 > $0.05.
-      const priced = await createRun(database, { workflowVersionId: version.id, input: { topic: "budget" }, maxCostUsd: 0.05 },
+      const priced = await createRun(database, testOwner, { workflowVersionId: version.id, input: { topic: "budget" }, maxCostUsd: 0.05 },
         { modelPrices: { "fake/fake-model": { inputPer1M: 1_000, outputPer1M: 1_000 } } });
       expect((await processStep(priced.id, 0)).result).toMatchObject({ budgetExceeded: true });
       expect(await events(priced.id, "RUN_BUDGET_EXCEEDED")).toEqual([expect.objectContaining({
@@ -1336,7 +1337,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
       await database.query("UPDATE workflow_steps SET lease_epoch = lease_epoch + 1 WHERE id = $1", [step.rows[0]!.id]);
       await expect(enforceRunBudget(database, stale!, "before-call")).rejects.toThrow("lease fencing");
       expect((await runState(fenced.id)).lifecycle).toBe("OPEN");
-      await controlRun(database, fenced.id, "cancel");
+      await controlRun(database, testOwner, fenced.id, "cancel");
     } finally {
       await worker.resume();
     }
@@ -1481,7 +1482,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
       const cancelled = await startRun(first.versionId);
       const other = await startRun(second.versionId);
       const foreignRun = await startRun(foreign.versionId, "Bearer other-test-token");
-      await controlRun(database, cancelled.id, "cancel");
+      await controlRun(database, testOwner, cancelled.id, "cancel");
       await repairScheduling(database, 10_000);
 
       const byWorkflow = await request<RunList>(`/runs?workflowId=${first.workflowId}`);
@@ -1503,8 +1504,8 @@ describe("durable API → outbox → BullMQ → worker path", () => {
       expect(all.runs.some((run) => run.id === foreignRun.id)).toBe(false);
       expect((await rawRequest("/runs?status=lowercase")).status).toBe(400);
 
-      for (const run of [queued, other]) await controlRun(database, run.id, "cancel");
-      await controlRun(database, foreignRun.id, "cancel");
+      for (const run of [queued, other]) await controlRun(database, testOwner, run.id, "cancel");
+      await controlRun(database, { ownerId: "other-owner" }, foreignRun.id, "cancel");
     } finally {
       await worker.resume();
     }
@@ -2118,7 +2119,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
         completeOperation(database, claim!, executeDeterministicOperation(claim!)),
       ).rejects.toThrow("lease fencing");
       // Do not leave a retry that becomes due during later tests' global repair assertions.
-      await controlRun(database, created.id, "cancel");
+      await controlRun(database, testOwner, created.id, "cancel");
     } finally {
       await worker.resume();
     }
@@ -2159,7 +2160,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
         15_000,
       );
       expect(claim).not.toBeNull();
-      await controlRun(database, created.id, "pause");
+      await controlRun(database, testOwner, created.id, "pause");
       expect(await settleOperationFailure(database, claim!, {
         code: "TEMPORARY_FAILURE",
         errorClass: "TRANSIENT",
@@ -2172,7 +2173,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
       );
 
       await Promise.all([
-        controlRun(database, created.id, "resume"),
+        controlRun(database, testOwner, created.id, "resume"),
         repairScheduling(database, 10_000),
       ]);
       await repairScheduling(database, 10_000);
@@ -2243,7 +2244,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
 
         if (mode === "cancel") {
           await Promise.all([
-            controlRun(database, created.id, "cancel"),
+            controlRun(database, testOwner, created.id, "cancel"),
             completeOperation(database, claim!, executeDeterministicOperation(claim!)),
           ]);
         } else {

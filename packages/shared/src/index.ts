@@ -343,6 +343,11 @@ export type ModelPrice = z.infer<typeof modelPriceSchema>;
 export const modelPriceTableSchema = z.record(z.string().regex(/^[^/\s]+\/.+$/, "Price keys are provider/model"), modelPriceSchema);
 export type ModelPriceTable = z.infer<typeof modelPriceTableSchema>;
 
+/** Whether `provider/model` appears in an allowlist whose entries are `provider/model` or `provider/*`. */
+export function isModelAllowed(allowed: readonly string[], provider: string, model: string): boolean {
+  return allowed.includes(`${provider}/${model}`) || allowed.includes(`${provider}/*`);
+}
+
 export interface PriceableUsage {
   inputTokens: number | null;
   outputTokens: number | null;

@@ -1,3 +1,4 @@
+# Local development only: published credentials, no TLS, everything bound to this machine.
 services:
   postgres:
     image: postgres:17-alpine
@@ -6,7 +7,7 @@ services:
       POSTGRES_PASSWORD: agentflow
       POSTGRES_DB: agentflow
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - agentflow-postgres:/var/lib/postgresql/data
       - ./infra/docker/init:/docker-entrypoint-initdb.d:ro
@@ -20,7 +21,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - agentflow-redis:/data
     healthcheck:
@@ -37,18 +38,27 @@ services:
       DATABASE_URL: postgresql://agentflow:agentflow@postgres:5432/agentflow
       REDIS_URL: redis://redis:6379
       API_PORT: 3000
+      NODE_ENV: development
       # The API starts only if one of these is set; Compose reads them from the shell or ./.env.
       AGENTFLOW_AUTH_CREDENTIALS: ${AGENTFLOW_AUTH_CREDENTIALS:-[]}
       AGENTFLOW_ADMIN_USERNAME: ${AGENTFLOW_ADMIN_USERNAME:-admin}
       AGENTFLOW_ADMIN_PASSWORD: ${AGENTFLOW_ADMIN_PASSWORD:-}
       AGENTFLOW_MODEL_PRICES: ${AGENTFLOW_MODEL_PRICES:-}
+      AGENTFLOW_ALLOWED_MODELS: ${AGENTFLOW_ALLOWED_MODELS:-}
+      AGENTFLOW_MAX_REQUESTS_PER_MINUTE: ${AGENTFLOW_MAX_REQUESTS_PER_MINUTE:-600}
+      AGENTFLOW_MAX_OPEN_RUNS: ${AGENTFLOW_MAX_OPEN_RUNS:-100}
+      AGENTFLOW_MAX_RUN_TOKENS: ${AGENTFLOW_MAX_RUN_TOKENS:-1000000}
       OUTBOX_POLL_MS: 500
       SCHEDULER_POLL_MS: 2000
       DISPATCH_RECOVERY_MS: 10000
       OTEL_SERVICE_NAME: agentflow-api
-    command: ["pnpm", "--filter", "@agentflow/api", "start"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,6 +73,7 @@ services:
       DATABASE_URL: postgresql://agentflow:agentflow@postgres:5432/agentflow
       REDIS_URL: redis://redis:6379
       WORKER_ID: worker-compose-1
+      NODE_ENV: development
       WORKER_CONCURRENCY: 2
       OPERATION_LEASE_MS: 15000
       ATTEMPT_TIMEOUT_MS: 60000
@@ -73,7 +84,7 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
-    command: ["pnpm", "--filter", "@agentflow/worker", "start"]
+    working_dir: /workspace/apps/worker
     depends_on:
       postgres:
         condition: service_healthy

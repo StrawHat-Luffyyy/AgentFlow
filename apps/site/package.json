@@ -29,7 +29,7 @@
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^5.0.4",
     "tailwindcss": "^4.3.5",
-    "vite": "^7.1.7",
-    "zod": "3.23.8"
+    "vite": "^7.3.8",
+    "zod": "^4.6.6"
   }
 }

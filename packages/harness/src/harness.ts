@@ -1,4 +1,4 @@
-import { TurnLimitError, HarnessValidationError } from "./errors.js";
+import { HarnessValidationError, TurnLimitError, UnusableResponseError } from "./errors.js";
 import { ProviderRegistry, ToolRegistry } from "./registry.js";
 import type {
   JsonObject,
@@ -91,6 +91,22 @@ export class AgentHarness {
       { ...input.request, tools: this.tools.providerTools(input.allowedTools) },
       input.context,
     );
+    try {
+      return this.validateResponse(response, input.allowedTools);
+    } catch (error) {
+      if (!(error instanceof HarnessValidationError)) throw error;
+      throw new UnusableResponseError(error.message, error.code, response, { cause: error });
+    }
+  }
+
+  private validateResponse(response: LLMResponse, allowedTools: readonly string[]): LLMResponse {
+    // An incomplete answer is not a result: later steps would build on text the model never finished.
+    if (response.finishReason === "length") {
+      throw new HarnessValidationError("Model output stopped at the token limit", "MODEL_OUTPUT_TRUNCATED");
+    }
+    if (response.finishReason === "content_filter") {
+      throw new HarnessValidationError("Model output was withheld by the provider's content filter", "MODEL_OUTPUT_FILTERED");
+    }
     if (response.toolCalls.length > 1) {
       throw new HarnessValidationError(
         "Bounded agent turns support at most one tool call",
@@ -103,7 +119,7 @@ export class AgentHarness {
         throw new HarnessValidationError(`Duplicate provider tool-call id: ${call.id}`, "DUPLICATE_TOOL_CALL_ID");
       }
       seenCallIds.add(call.id);
-      return this.tools.validateCall(call, input.allowedTools);
+      return this.tools.validateCall(call, allowedTools);
     });
     if (toolCalls.length > 0 && response.finishReason !== "tool_calls") {
       throw new HarnessValidationError(

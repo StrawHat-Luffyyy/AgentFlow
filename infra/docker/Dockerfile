@@ -8,6 +8,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 # than pnpm-lock.yaml describes.
 COPY apps/api/package.json apps/api/package.json
 COPY apps/cli/package.json apps/cli/package.json
+COPY apps/demo/package.json apps/demo/package.json
 COPY apps/site/package.json apps/site/package.json
 COPY apps/worker/package.json apps/worker/package.json
 COPY apps/web/package.json apps/web/package.json
@@ -19,9 +20,16 @@ COPY packages/research/package.json packages/research/package.json
 COPY packages/runtime/package.json packages/runtime/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/telemetry/package.json packages/telemetry/package.json
-RUN pnpm install --frozen-lockfile
+COPY packages/ui/package.json packages/ui/package.json
+# Runtime dependencies of the two services only: no test runner, evaluation or web packages.
+RUN pnpm install --frozen-lockfile --prod --filter "@agentflow/api..." --filter "@agentflow/worker..."
 
-COPY apps ./apps
+COPY apps/api ./apps/api
+COPY apps/worker ./apps/worker
 COPY packages ./packages
 
-CMD ["pnpm", "--filter", "@agentflow/api", "start"]
+ENV NODE_ENV=production
+USER node
+# Both services start the same way; the worker runs from /workspace/apps/worker.
+WORKDIR /workspace/apps/api
+CMD ["node", "--import", "tsx", "src/main.ts"]

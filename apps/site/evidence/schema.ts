@@ -24,7 +24,7 @@ export const measuredGroupSchema = z.object({
   duplicates: z.number(),
   invalidApprovals: z.number(),
   committedReexecutions: z.number(),
-  outcomes: z.record(z.number()),
+  outcomes: z.record(z.string(), z.number()),
   // Recorded by campaigns run after the LLM journal accounting landed (e.g. real-tool-research).
   journalReplays: z.number().optional(),
   tokensSavedByReplay: z.number().optional(),
@@ -79,7 +79,7 @@ export const demoTrialSchema = z.object({
       event: z.string(),
       operation: z.string().nullable(),
       at: z.string(),
-      detail: z.record(z.unknown()),
+      detail: z.record(z.string(), z.unknown()),
     }),
   ),
   effects: z.array(z.object({ idempotency_key: z.string(), receipt_json: z.object({ status: z.string() }) })),

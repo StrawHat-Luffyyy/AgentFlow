@@ -16,11 +16,24 @@ import {
   type WorkflowStepDefinition,
   type ModelPrice,
   type ModelPriceTable,
+  isModelAllowed,
   usageCostUsd,
 } from "@agentflow/shared";
 
 export class NotFoundError extends Error {}
 export class ConflictError extends Error {}
+/** The caller asked for more than this installation allows one owner. */
+export class QuotaExceededError extends Error {}
+
+/** Operator ceilings applied when a run is created. An absent field is unlimited. */
+export interface RunLimits {
+  /** Runs one owner may have open at once. */
+  maxOpenRuns?: number;
+  /** Token budget given to runs that set none, and the most a run may ask for. */
+  maxTokens?: number;
+  /** `provider/model` entries, or `provider/*`. */
+  allowedModels?: readonly string[];
+}
 
 export type ExecutionFaultBoundary =
   | "before-operation"
@@ -34,6 +47,14 @@ export type ExecutionFaultBoundary =
 export interface ExecutionFaultHooks {
   /** `detail.turn` is set at the per-LLM-call boundaries of an agent loop (1-based). */
   hit(boundary: ExecutionFaultBoundary, operation: ClaimedOperation, detail?: { turn?: number }): void | Promise<void>;
+}
+
+/**
+ * A pause takes effect when the running step finishes, so work a worker has already claimed keeps
+ * going under PAUSE_REQUESTED. Cancellation is different: its results are always discarded.
+ */
+function allowsClaimedWork(control: string): boolean {
+  return control === "RUN" || control === "PAUSE_REQUESTED";
 }
 
 function hash(value: unknown): string {
@@ -163,7 +184,7 @@ async function nextEventSequence(transaction: Transaction, runId: string): Promi
 
 export async function createWorkflow(
   database: Database,
-  input: { name: string; description: string; ownerId?: string },
+  input: { name: string; description: string; ownerId: string },
 ) {
   const id = randomUUID();
   return one<{ id: string; name: string; description: string; createdAt: Date }>(
@@ -171,18 +192,19 @@ export async function createWorkflow(
     `INSERT INTO workflows (id, name, description, owner_id)
      VALUES ($1, $2, $3, $4)
      RETURNING id, name, description, created_at AS "createdAt"`,
-    [id, input.name, input.description, input.ownerId ?? "legacy-unassigned"],
+    [id, input.name, input.description, input.ownerId],
   );
 }
 
 export async function createWorkflowVersion(
   database: Database,
+  tenant: TenantScope,
   workflowId: string,
   version: number,
   definitionInput: WorkflowDefinition,
 ) {
   const definition = workflowDefinitionSchema.parse(definitionInput);
-  const workflow = await database.query("SELECT 1 FROM workflows WHERE id = $1", [workflowId]);
+  const workflow = await database.query("SELECT 1 FROM workflows WHERE id = $1 AND owner_id = $2", [workflowId, tenant.ownerId]);
   if (workflow.rowCount === 0) throw new NotFoundError("Workflow not found");
 
   const id = randomUUID();
@@ -205,8 +227,21 @@ export async function createWorkflowVersion(
   );
 }
 
-export async function createRun(
+/** Starts a run. Concurrent requests with one creation key all receive the run the first one created. */
+export async function createRun(...args: Parameters<typeof createRunOnce>) {
+  try {
+    return await createRunOnce(...args);
+  } catch (error) {
+    const { code, constraint } = error as { code?: string; constraint?: string };
+    if (code !== "23505" || constraint !== "workflow_runs_creation_key_key") throw error;
+    // Another request committed this key between our lookup and insert; the lookup now finds it.
+    return createRunOnce(...args);
+  }
+}
+
+async function createRunOnce(
   database: Database,
+  tenant: TenantScope,
   input: {
     workflowVersionId: string;
     input: Record<string, unknown>;
@@ -216,7 +251,7 @@ export async function createRun(
     maxTokens?: number | undefined;
     maxCostUsd?: number | undefined;
   },
-  options: { modelPrices?: ModelPriceTable } = {},
+  options: { modelPrices?: ModelPriceTable; limits?: RunLimits } = {},
 ) {
   return tracer.startActiveSpan("agentflow.run.create", async (span) => {
     try {
@@ -224,6 +259,10 @@ export async function createRun(
       return await withTransaction(database, async (transaction) => {
         const retryPolicy = input.retryPolicy ?? defaultRetryPolicy;
         const deadlineMs = input.deadlineMs ?? 300_000;
+        const limits = options.limits ?? {};
+        if (limits.maxTokens !== undefined && (input.maxTokens ?? 0) > limits.maxTokens) {
+          throw new QuotaExceededError(`maxTokens may be at most ${limits.maxTokens} on this installation`);
+        }
         if (input.creationKey !== undefined) {
           const existing = await transaction.query<{
             id: string;
@@ -243,8 +282,10 @@ export async function createRun(
                wr.max_tokens, wr.max_cost_usd
              FROM workflow_runs wr
              JOIN workflow_steps ws ON ws.run_id = wr.id AND ws.position = 0
-             WHERE wr.creation_key = $1`,
-            [input.creationKey],
+             JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
+             JOIN workflows w ON w.id = wv.workflow_id
+             WHERE wr.creation_key = $1 AND w.owner_id = $2`,
+            [input.creationKey, tenant.ownerId],
           );
           const row = existing.rows[0];
           if (row) {
@@ -256,27 +297,50 @@ export async function createRun(
               row.retry_initial_ms !== retryPolicy.initialBackoffMs ||
               row.retry_multiplier !== retryPolicy.multiplier ||
               row.retry_cap_ms !== retryPolicy.maxBackoffMs ||
-              (row.max_tokens === null ? undefined : Number(row.max_tokens)) !== input.maxTokens ||
+              // A run created without a budget may carry the installation's default instead.
+              ((row.max_tokens === null ? undefined : Number(row.max_tokens)) !== input.maxTokens &&
+                !(input.maxTokens === undefined && limits.maxTokens !== undefined)) ||
               (row.max_cost_usd === null ? undefined : Number(row.max_cost_usd)) !== input.maxCostUsd
             ) {
               throw new ConflictError("Creation key is already bound to different input or policy");
             }
             setExecutionSpanAttributes(span, { runId: row.id });
-            return getRun(transaction, row.id);
+            return loadRun(transaction, row.id);
           }
         }
 
         const version = await transaction.query<{
           definition_json: WorkflowDefinition;
         }>(
-          "SELECT definition_json FROM workflow_versions WHERE id = $1",
-          [input.workflowVersionId],
+          `SELECT wv.definition_json FROM workflow_versions wv JOIN workflows w ON w.id = wv.workflow_id
+           WHERE wv.id = $1 AND w.owner_id = $2`,
+          [input.workflowVersionId, tenant.ownerId],
         );
         const versionRow = version.rows[0];
         if (!versionRow) throw new NotFoundError("Workflow version not found");
         const definition = workflowDefinitionSchema.parse(versionRow.definition_json);
         const firstDefinition = definition.steps[0];
         if (!firstDefinition) throw new ConflictError("Workflow version has no steps");
+        for (const step of definition.steps) {
+          if (step.kind !== "AGENT" || !limits.allowedModels) continue;
+          if (!isModelAllowed(limits.allowedModels, step.provider, step.model)) {
+            throw new ConflictError(`Model ${step.provider}/${step.model} is not enabled on this installation (AGENTFLOW_ALLOWED_MODELS)`);
+          }
+        }
+        if (limits.maxOpenRuns !== undefined) {
+          // Serializes run creation per owner, so concurrent requests cannot all see the last free place.
+          await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`run-quota:${tenant.ownerId}`]);
+          const open = await transaction.query<{ count: number }>(
+            `SELECT count(*)::integer AS count FROM workflow_runs wr
+             JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
+             JOIN workflows w ON w.id = wv.workflow_id
+             WHERE wr.lifecycle = 'OPEN' AND w.owner_id = $1`,
+            [tenant.ownerId],
+          );
+          if (open.rows[0]!.count >= limits.maxOpenRuns) {
+            throw new QuotaExceededError(`This account already has ${limits.maxOpenRuns} open runs, the most allowed`);
+          }
+        }
         // A cost budget needs a configured price for every model this version can call;
         // the relevant prices are snapshotted on the run so later edits never change it.
         let priceSnapshot: ModelPriceTable | null = null;
@@ -311,7 +375,7 @@ export async function createRun(
             JSON.stringify(input.input),
             hash(input.input),
             deadlineMs,
-            input.maxTokens ?? null,
+            input.maxTokens ?? limits.maxTokens ?? null,
             input.maxCostUsd ?? null,
             priceSnapshot === null ? null : JSON.stringify(priceSnapshot),
           ],
@@ -356,7 +420,7 @@ export async function createRun(
             }),
           ],
         );
-        return getRun(transaction, runId);
+        return loadRun(transaction, runId);
       });
     } finally {
       span.end();
@@ -366,10 +430,30 @@ export async function createRun(
 
 type Queryable = Pick<Database, "query"> | Pick<Transaction, "query">;
 
+/**
+ * Who a request acts for. Every exported function that takes a resource id from a caller also
+ * takes this and applies it in SQL, so a route cannot reach another tenant's data by omission.
+ */
+export interface TenantScope {
+  ownerId: string;
+}
+
+/** 404s unless the run belongs to the tenant. Workflow owners are immutable, so the answer cannot go stale. */
+async function assertRunOwned(database: Queryable, tenant: TenantScope, runId: string): Promise<void> {
+  const owned = await database.query(
+    `SELECT 1 FROM workflow_runs wr
+     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
+     JOIN workflows w ON w.id = wv.workflow_id
+     WHERE wr.id = $1 AND w.owner_id = $2`,
+    [runId, tenant.ownerId],
+  );
+  if (owned.rowCount === 0) throw new NotFoundError("Run not found");
+}
+
 export interface ListRunsOptions {
   limit?: number;
   offset?: number;
-  ownerId?: string;
+  ownerId: string;
   /** Public statuses to include (as returned in `publicStatus`); empty or absent means all. */
   statuses?: readonly string[];
   workflowId?: string;
@@ -389,7 +473,7 @@ const publicStatusSql = `CASE
   WHEN COALESCE(step_stats.has_running, false) THEN 'RUNNING'
   ELSE 'QUEUED' END`;
 
-export async function listRuns(database: Queryable, options: ListRunsOptions = {}) {
+export async function listRuns(database: Queryable, options: ListRunsOptions) {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
   const offset = Math.max(options.offset ?? 0, 0);
   const statuses = options.statuses && options.statuses.length > 0 ? [...options.statuses] : null;
@@ -435,13 +519,13 @@ export async function listRuns(database: Queryable, options: ListRunsOptions = {
              FILTER (WHERE source <> 'JOURNAL'), 0) AS cache_tokens
          FROM harness_replays WHERE run_id = wr.id
        ) saved_stats ON true
-       WHERE ($1::text IS NULL OR w.owner_id = $1)
+       WHERE w.owner_id = $1
          AND ($2::uuid IS NULL OR w.id = $2)
          AND ($3::timestamptz IS NULL OR wr.created_at >= $3)
          AND ($4::timestamptz IS NULL OR wr.created_at < $4)
     )`;
   const filters = [
-    options.ownerId ?? null,
+    options.ownerId,
     options.workflowId ?? null,
     options.createdFrom?.toISOString() ?? null,
     options.createdTo?.toISOString() ?? null,
@@ -495,7 +579,13 @@ function derivePublicStatus(
                 : "QUEUED";
 }
 
-export async function getRun(database: Queryable, runId: string) {
+export async function getRun(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
+  return loadRun(database, runId);
+}
+
+/** Unscoped: only for callers in this module that have already established ownership. */
+async function loadRun(database: Queryable, runId: string) {
   const runResult = await database.query<{
     id: string;
     workflowVersionId: string;
@@ -555,9 +645,8 @@ export async function getRun(database: Queryable, runId: string) {
   return { ...run, publicStatus, steps: steps.rows, checkpoint: checkpoint.rows[0] };
 }
 
-export async function getRunAttempts(database: Queryable, runId: string) {
-  const exists = await database.query("SELECT 1 FROM workflow_runs WHERE id = $1", [runId]);
-  if (exists.rowCount === 0) throw new NotFoundError("Run not found");
+export async function getRunAttempts(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const attempts = await database.query(
     `SELECT sa.id, sa.step_id AS "stepId", ws.node_key AS "stepKey",
        ws.position AS "stepPosition", sa.attempt_no AS "attemptNo", sa.epoch,
@@ -573,9 +662,8 @@ export async function getRunAttempts(database: Queryable, runId: string) {
   return attempts.rows;
 }
 
-export async function getRunHistory(database: Database, runId: string) {
-  const exists = await database.query("SELECT 1 FROM workflow_runs WHERE id = $1", [runId]);
-  if (exists.rowCount === 0) throw new NotFoundError("Run not found");
+export async function getRunHistory(database: Database, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const events = await database.query(
     `SELECT id, sequence, step_id AS "stepId", attempt_id AS "attemptId",
        type, payload_json AS payload, created_at AS "createdAt"
@@ -585,9 +673,8 @@ export async function getRunHistory(database: Database, runId: string) {
   return events.rows;
 }
 
-export async function getRunApprovals(database: Queryable, runId: string) {
-  const exists = await database.query("SELECT 1 FROM workflow_runs WHERE id = $1", [runId]);
-  if (exists.rowCount === 0) throw new NotFoundError("Run not found");
+export async function getRunApprovals(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const approvals = await database.query(
     `SELECT id, run_id AS "runId", step_id AS "stepId", generation, status,
        proposal_json AS proposal, proposal_hash AS "proposalHash",
@@ -687,10 +774,10 @@ export async function listWorkflows(database: Queryable, options: { ownerId: str
   return { workflows: workflows.rows };
 }
 
-export async function getWorkflow(database: Queryable, workflowId: string) {
+export async function getWorkflow(database: Queryable, tenant: TenantScope, workflowId: string) {
   const workflow = await database.query(
-    `SELECT id, name, description, created_at AS "createdAt" FROM workflows WHERE id = $1`,
-    [workflowId],
+    `SELECT id, name, description, created_at AS "createdAt" FROM workflows WHERE id = $1 AND owner_id = $2`,
+    [workflowId, tenant.ownerId],
   );
   if (workflow.rowCount === 0) throw new NotFoundError("Workflow not found");
   const versions = await database.query(
@@ -704,9 +791,8 @@ export async function getWorkflow(database: Queryable, workflowId: string) {
   return { ...workflow.rows[0], versions: versions.rows };
 }
 
-export async function getRunToolExecutions(database: Queryable, runId: string) {
-  const exists = await database.query("SELECT 1 FROM workflow_runs WHERE id = $1", [runId]);
-  if (exists.rowCount === 0) throw new NotFoundError("Run not found");
+export async function getRunToolExecutions(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const executions = await database.query(
     `SELECT te.id, te.run_id AS "runId", te.step_id AS "stepId",
        te.attempt_id AS "attemptId", te.effect_ordinal AS "effectOrdinal",
@@ -725,9 +811,8 @@ export async function getRunToolExecutions(database: Queryable, runId: string) {
   return executions.rows;
 }
 
-export async function getRunSources(database: Queryable, runId: string) {
-  const exists = await database.query("SELECT 1 FROM workflow_runs WHERE id = $1", [runId]);
-  if (exists.rowCount === 0) throw new NotFoundError("Run not found");
+export async function getRunSources(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const sources = await database.query(
     `SELECT rse.step_id AS "stepId", rse.ordinal,
        rs.id, rs.corpus_version AS "corpusVersion", rs.vendor, rs.category,
@@ -745,8 +830,10 @@ export async function getRunSources(database: Queryable, runId: string) {
 
 export async function reconcileToolExecution(
   database: Database,
+  tenant: TenantScope,
   toolExecutionId: string,
   decision: ReconciliationDecision,
+  reconciledBy: string,
 ) {
   return withTransaction(database, async (transaction) => {
     const locked = await transaction.query<{
@@ -777,8 +864,9 @@ export async function reconcileToolExecution(
        JOIN workflow_steps ws ON ws.id = te.step_id
        JOIN workflow_runs wr ON wr.id = ws.run_id
        JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-       WHERE te.id = $1 FOR UPDATE OF wr`,
-      [toolExecutionId],
+       JOIN workflows w ON w.id = wv.workflow_id
+       WHERE te.id = $1 AND w.owner_id = $2 FOR UPDATE OF wr`,
+      [toolExecutionId, tenant.ownerId],
     );
     const row = locked.rows[0];
     if (!row) throw new NotFoundError("Tool execution not found");
@@ -818,9 +906,9 @@ export async function reconcileToolExecution(
       await transaction.query(
         `INSERT INTO audit_events (id, run_id, sequence, step_id, type, payload_json)
          VALUES ($1, $2, $3, $4, 'EFFECT_RECONCILED_FAILED', $5::jsonb)`,
-        [randomUUID(), row.run_id, sequence, row.step_id, JSON.stringify(failure)],
+        [randomUUID(), row.run_id, sequence, row.step_id, JSON.stringify({ ...failure, reconciledBy })],
       );
-      return getRun(transaction, row.run_id);
+      return loadRun(transaction, row.run_id);
     }
 
     const output = {
@@ -906,15 +994,31 @@ export async function reconcileToolExecution(
         row.run_id,
         sequence,
         row.step_id,
-        JSON.stringify({ toolExecutionId, receiverId: decision.receiverId, checkpointId, successorId }),
+        JSON.stringify({ toolExecutionId, receiverId: decision.receiverId, checkpointId, successorId, reconciledBy }),
       ],
     );
-    return getRun(transaction, row.run_id);
+    return loadRun(transaction, row.run_id);
   });
+}
+
+/** The role an approval needs; 404s for another tenant's approval. */
+export async function getApprovalReviewerRole(database: Queryable, tenant: TenantScope, approvalId: string): Promise<string> {
+  const approval = await database.query<{ reviewer_role: string }>(
+    `SELECT a.reviewer_role FROM approvals a
+     JOIN workflow_runs wr ON wr.id = a.run_id
+     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
+     JOIN workflows w ON w.id = wv.workflow_id
+     WHERE a.id = $1 AND w.owner_id = $2`,
+    [approvalId, tenant.ownerId],
+  );
+  const row = approval.rows[0];
+  if (!row) throw new NotFoundError("Approval not found");
+  return row.reviewer_role;
 }
 
 export async function decideApproval(
   database: Database,
+  tenant: TenantScope,
   approvalId: string,
   decision: ApprovalDecision,
   reviewer: { id: string; role: string },
@@ -945,9 +1049,10 @@ export async function decideApproval(
        JOIN workflow_runs wr ON wr.id = a.run_id
        JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
        JOIN workflow_steps ws ON ws.id = a.step_id
-       WHERE a.id = $1
+       JOIN workflows w ON w.id = wv.workflow_id
+       WHERE a.id = $1 AND w.owner_id = $2
        FOR UPDATE OF wr`,
-      [approvalId],
+      [approvalId, tenant.ownerId],
     );
     const run = target.rows[0];
     if (!run) throw new NotFoundError("Approval not found");
@@ -1159,8 +1264,8 @@ export async function decideApproval(
   if (outcome.kind === "timedOut") throw new ConflictError("Run deadline has expired");
   return {
     replayed: outcome.replayed,
-    run: await getRun(database, outcome.runId),
-    approvals: await getRunApprovals(database, outcome.runId),
+    run: await loadRun(database, outcome.runId),
+    approvals: await getRunApprovals(database, tenant, outcome.runId),
   };
 }
 
@@ -1336,7 +1441,7 @@ export async function prepareToolExecution(
     );
     const row = locked.rows[0];
     if (
-      !row || row.lifecycle !== "OPEN" || row.control !== "RUN" || !row.deadline_valid ||
+      !row || row.lifecycle !== "OPEN" || !allowsClaimedWork(row.control) || !row.deadline_valid ||
       row.status !== "RUNNING" || row.lease_owner !== operation.workerId ||
       row.lease_epoch !== operation.leaseEpoch || !row.lease_valid ||
       row.attempt_status !== "RUNNING"
@@ -1640,6 +1745,32 @@ export class BudgetExceededError extends Error {
   }
 }
 
+const transientErrorCodes = new Set([
+  "ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "EAI_AGAIN",
+  "55P03", // lock_not_available
+  "57014", // query_canceled (statement timeout)
+  "57P01", "57P02", "57P03", // server shutting down, crashed, or starting
+]);
+/** PostgreSQL connection, transaction-rollback (deadlock, serialization) and resource classes. */
+const transientSqlStateClass = /^(?:08|40|53)[0-9A-Z]{3}$/;
+/** node-postgres reports a dropped or unavailable connection without a code. */
+const connectionLostMessage = /^(?:Connection terminated|timeout exceeded when trying to connect)/;
+
+function isTransientInfrastructureError(error: unknown): boolean {
+  let current = error;
+  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string" && (transientErrorCodes.has(code) || transientSqlStateClass.test(code))) return true;
+    if (connectionLostMessage.test(current.message)) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
+/**
+ * Ambiguous external writes never reach this function: executeToolOperation turns them into
+ * UnknownEffectError first, so retrying a transient error here cannot repeat an unsafe effect.
+ */
 export function classifyOperationError(error: unknown): OperationFailure {
   if (error instanceof RetryableOperationError) {
     return {
@@ -1664,6 +1795,14 @@ export function classifyOperationError(error: unknown): OperationFailure {
       errorClass: "PERMANENT",
       message: error.message.slice(0, 1_000),
       retryable: false,
+    };
+  }
+  if (isTransientInfrastructureError(error)) {
+    return {
+      code: "INFRASTRUCTURE_UNAVAILABLE",
+      errorClass: "TRANSIENT",
+      message: (error as Error).message.slice(0, 1_000),
+      retryable: true,
     };
   }
   return {
@@ -2016,6 +2155,7 @@ export type RunControlCommand = "pause" | "resume" | "cancel";
 
 export async function controlRun(
   database: Database,
+  tenant: TenantScope,
   runId: string,
   command: RunControlCommand,
 ) {
@@ -2028,10 +2168,13 @@ export async function controlRun(
       current_checkpoint_id: string;
       workflow_version_id: string;
     }>(
-      `SELECT lifecycle, control, wait_reason, state_revision,
-         current_checkpoint_id, workflow_version_id
-       FROM workflow_runs WHERE id = $1 FOR UPDATE`,
-      [runId],
+      `SELECT wr.lifecycle, wr.control, wr.wait_reason, wr.state_revision,
+         wr.current_checkpoint_id, wr.workflow_version_id
+       FROM workflow_runs wr
+       JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
+       JOIN workflows w ON w.id = wv.workflow_id
+       WHERE wr.id = $1 AND w.owner_id = $2 FOR UPDATE OF wr`,
+      [runId, tenant.ownerId],
     );
     const run = runResult.rows[0];
     if (!run) throw new NotFoundError("Run not found");
@@ -2147,7 +2290,7 @@ export async function controlRun(
        VALUES ($1, $2, $3, $4, $5::jsonb)`,
       [randomUUID(), runId, sequence, eventType, JSON.stringify({ previousControl: run.control, control: nextControl })],
     );
-    return getRun(transaction, runId);
+    return loadRun(transaction, runId);
   });
 }
 
@@ -2728,7 +2871,7 @@ export async function completeOperation(
         }
         if (
           row.lifecycle !== "OPEN" ||
-          (row.control !== "RUN" && row.control !== "PAUSE_REQUESTED") ||
+          !allowsClaimedWork(row.control) ||
           !row.deadline_valid ||
           row.status !== "RUNNING" ||
           row.lease_owner !== operation.workerId ||
@@ -2880,6 +3023,37 @@ export interface RunBudgetCheck {
   maxCostUsd: number | null;
   /** Billed calls with no reported counts; they cannot be charged against the budget. */
   unreportedCalls: number;
+  /**
+   * Answered calls a cost-limited run cannot price. Any such call stops the run. Calls that were
+   * rejected, timed out or were lost in a crash are only counted in unreportedCalls, so that a
+   * cost limit does not turn every retryable failure into a dead run.
+   */
+  unpricedCalls: number;
+}
+
+export interface BudgetUsage {
+  provider: string;
+  /** Model the provider reported, often a dated version of the one requested. */
+  model: string;
+  /** Model the workflow asked for; prices are configured and snapshotted under this name. */
+  requestedModel?: string;
+  /** False when no response arrived (rejected, timed out, lost). */
+  answered?: boolean;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedInputTokens: number | null;
+}
+
+async function loadBudgetUsage(database: Queryable, runId: string): Promise<BudgetUsage[]> {
+  const usage = await database.query<Required<BudgetUsage>>(
+    `SELECT ur.provider, ur.model, pc.requested_model AS "requestedModel",
+       (pc.status = 'SUCCEEDED') AS answered, ur.input_tokens AS "inputTokens", ur.output_tokens AS "outputTokens",
+       ur.cached_input_tokens AS "cachedInputTokens"
+     FROM usage_records ur JOIN provider_calls pc ON pc.id = ur.provider_call_id
+     WHERE ur.run_id = $1`,
+    [runId],
+  );
+  return usage.rows;
 }
 
 /**
@@ -2892,26 +3066,31 @@ export interface RunBudgetCheck {
 export function evaluateRunBudget(
   phase: RunBudgetCheck["phase"],
   budget: { maxTokens: number | null; maxCostUsd: number | null },
-  usage: ReadonlyArray<{ provider: string; model: string; inputTokens: number | null; outputTokens: number | null; cachedInputTokens: number | null }>,
+  usage: ReadonlyArray<BudgetUsage>,
   prices: Record<string, ModelPrice> | null,
 ): RunBudgetCheck {
   let tokensUsed = 0;
   let costUsd = prices ? 0 : null;
   let unreportedCalls = 0;
+  let unpricedCalls = 0;
   for (const record of usage) {
     if (record.inputTokens === null && record.outputTokens === null) {
       unreportedCalls += 1;
+      if (costUsd !== null && record.answered !== false) unpricedCalls += 1;
       continue;
     }
     tokensUsed += (record.inputTokens ?? 0) + (record.outputTokens ?? 0);
-    const price = prices?.[`${record.provider}/${record.model}`];
-    if (costUsd !== null && price) costUsd += usageCostUsd(record, price) ?? 0;
+    if (costUsd === null) continue;
+    const price = prices?.[`${record.provider}/${record.requestedModel ?? record.model}`];
+    const cost = price ? usageCostUsd(record, price) : null;
+    if (cost === null) unpricedCalls += 1;
+    else costUsd += cost;
   }
   const over = (used: number, max: number) => (phase === "before-call" ? used >= max : used > max);
   const exceeded =
     (budget.maxTokens !== null && over(tokensUsed, budget.maxTokens)) ||
-    (budget.maxCostUsd !== null && costUsd !== null && over(costUsd, budget.maxCostUsd));
-  return { phase, exceeded, tokensUsed, maxTokens: budget.maxTokens, costUsd, maxCostUsd: budget.maxCostUsd, unreportedCalls };
+    (budget.maxCostUsd !== null && (costUsd === null || unpricedCalls > 0 || over(costUsd, budget.maxCostUsd)));
+  return { phase, exceeded, tokensUsed, maxTokens: budget.maxTokens, costUsd, maxCostUsd: budget.maxCostUsd, unreportedCalls, unpricedCalls };
 }
 
 /**
@@ -2957,19 +3136,7 @@ export async function enforceRunBudget(
     ) {
       throw new ConflictError("Budget enforcement rejected by lease fencing");
     }
-    const usage = await transaction.query<{
-      provider: string;
-      model: string;
-      inputTokens: number | null;
-      outputTokens: number | null;
-      cachedInputTokens: number | null;
-    }>(
-      `SELECT provider, model, input_tokens AS "inputTokens", output_tokens AS "outputTokens",
-         cached_input_tokens AS "cachedInputTokens"
-       FROM usage_records WHERE run_id = $1`,
-      [operation.runId],
-    );
-    const check = evaluateRunBudget(phase, budget, usage.rows, row.price_table_json);
+    const check = evaluateRunBudget(phase, budget, await loadBudgetUsage(transaction, operation.runId), row.price_table_json);
     if (check.exceeded && unsentProviderCallId) {
       // The request was never sent, so nothing was billed: no usage record is written.
       await transaction.query(
@@ -3136,7 +3303,7 @@ async function beginHarnessLlmOperationInTransaction(
     );
     const fenced = fence.rows[0];
     if (
-      !fenced || fenced.lifecycle !== "OPEN" || fenced.control !== "RUN" ||
+      !fenced || fenced.lifecycle !== "OPEN" || !allowsClaimedWork(fenced.control) ||
       !fenced.deadline_valid || fenced.step_status !== "RUNNING" ||
       fenced.lease_owner !== operation.workerId || fenced.lease_epoch !== operation.leaseEpoch ||
       !fenced.lease_valid || fenced.attempt_status !== "RUNNING"
@@ -3532,7 +3699,7 @@ export async function completeHarnessLlmOperation(
     const row = locked.rows[0];
     if (
       !row || row.call_status !== "IN_FLIGHT" || row.operation_status !== "RUNNING" ||
-      row.lifecycle !== "OPEN" || row.control !== "RUN" || !row.deadline_valid ||
+      row.lifecycle !== "OPEN" || !allowsClaimedWork(row.control) || !row.deadline_valid ||
       row.step_status !== "RUNNING" || row.lease_owner !== operation.workerId ||
       row.lease_epoch !== operation.leaseEpoch || !row.lease_valid ||
       row.attempt_status !== "RUNNING"
@@ -3725,7 +3892,7 @@ export async function beginHarnessToolOperation(
     );
     const row = fence.rows[0];
     if (
-      !row || row.lifecycle !== "OPEN" || row.control !== "RUN" || !row.deadline_valid ||
+      !row || row.lifecycle !== "OPEN" || !allowsClaimedWork(row.control) || !row.deadline_valid ||
       row.step_status !== "RUNNING" || row.lease_owner !== operation.workerId ||
       row.lease_epoch !== operation.leaseEpoch || !row.lease_valid || row.attempt_status !== "RUNNING"
     ) {
@@ -3785,7 +3952,7 @@ export async function completeHarnessToolOperation(
        FROM workflow_steps ws, workflow_runs wr, step_attempts sa
        WHERE ho.id = $2 AND ho.step_id = $3 AND ho.kind = 'TOOL' AND ho.status = 'RUNNING'
          AND ws.id = ho.step_id AND wr.id = ws.run_id AND sa.id = $4 AND sa.step_id = ws.id
-         AND wr.lifecycle = 'OPEN' AND wr.control = 'RUN' AND wr.deadline_at > now()
+         AND wr.lifecycle = 'OPEN' AND wr.control IN ('RUN', 'PAUSE_REQUESTED') AND wr.deadline_at > now()
          AND ws.status = 'RUNNING' AND ws.lease_owner = $5 AND ws.lease_epoch = $6
          AND ws.lease_expires_at > now() AND sa.status = 'RUNNING'`,
       [
@@ -3798,9 +3965,8 @@ export async function completeHarnessToolOperation(
   });
 }
 
-export async function getRunHarnessOperations(database: Queryable, runId: string) {
-  const exists = await database.query("SELECT 1 FROM workflow_runs WHERE id = $1", [runId]);
-  if (exists.rowCount === 0) throw new NotFoundError("Run not found");
+export async function getRunHarnessOperations(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const result = await database.query(
     `SELECT ho.id, ho.step_id AS "stepId", ho.ordinal, ho.kind, ho.turn,
        ho.max_turns AS "maxTurns", ho.status, ho.output_json AS output,
@@ -3826,9 +3992,8 @@ export async function getRunHarnessOperations(database: Queryable, runId: string
   return result.rows;
 }
 
-export async function getRunUsage(database: Queryable, runId: string) {
-  const exists = await database.query("SELECT 1 FROM workflow_runs WHERE id = $1", [runId]);
-  if (exists.rowCount === 0) throw new NotFoundError("Run not found");
+export async function getRunUsage(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const result = await database.query(
     `SELECT id, step_id AS "stepId", attempt_id AS "attemptId",
        provider_call_id AS "providerCallId", provider, model, provenance,
@@ -3842,9 +4007,8 @@ export async function getRunUsage(database: Queryable, runId: string) {
 }
 
 /** Journal replays for a run: provider calls avoided and the billed tokens they would have cost. */
-export async function getRunReplays(database: Queryable, runId: string) {
-  const exists = await database.query("SELECT 1 FROM workflow_runs WHERE id = $1", [runId]);
-  if (exists.rowCount === 0) throw new NotFoundError("Run not found");
+export async function getRunReplays(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const result = await database.query(
     `SELECT id, step_id AS "stepId", attempt_id AS "attemptId",
        harness_operation_id AS "harnessOperationId",
@@ -3861,7 +4025,8 @@ export async function getRunReplays(database: Queryable, runId: string) {
 }
 
 /** The run's budget and how much of it persisted billed usage has consumed (null when unbudgeted). */
-export async function getRunBudget(database: Queryable, runId: string) {
+export async function getRunBudget(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const run = await database.query<{
     max_tokens: string | null;
     max_cost_usd: string | null;
@@ -3870,23 +4035,17 @@ export async function getRunBudget(database: Queryable, runId: string) {
   const row = run.rows[0];
   if (!row) throw new NotFoundError("Run not found");
   if (row.max_tokens === null && row.max_cost_usd === null) return null;
-  const usage = await database.query<{
-    provider: string; model: string; inputTokens: number | null; outputTokens: number | null; cachedInputTokens: number | null;
-  }>(
-    `SELECT provider, model, input_tokens AS "inputTokens", output_tokens AS "outputTokens",
-       cached_input_tokens AS "cachedInputTokens" FROM usage_records WHERE run_id = $1`,
-    [runId],
-  );
   const check = evaluateRunBudget("after-response", {
     maxTokens: row.max_tokens === null ? null : Number(row.max_tokens),
     maxCostUsd: row.max_cost_usd === null ? null : Number(row.max_cost_usd),
-  }, usage.rows, row.price_table_json);
+  }, await loadBudgetUsage(database, runId), row.price_table_json);
   const { phase: _phase, exceeded: _exceeded, ...budget } = check;
   return budget;
 }
 
 /** The run's cache scope and each LLM logical operation's cache decision (null for legacy rows). */
-export async function getRunCacheLookups(database: Queryable, runId: string) {
+export async function getRunCacheLookups(database: Queryable, tenant: TenantScope, runId: string) {
+  await assertRunOwned(database, tenant, runId);
   const run = await database.query<{ scope: string | null }>(
     `SELECT wv.definition_json->>'cacheScope' AS scope
      FROM workflow_runs wr JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
