@@ -1,0 +1,86 @@
+{
+  "kind": "load-measurement",
+  "startedAt": "2026-12-29T09:10:30.284Z",
+  "finishedAt": "2026-12-29T09:45:46.956Z",
+  "environment": {
+    "commit": "e38f231f23ffeec6641d5775938d9296450cc4e4",
+    "uncommittedChanges": true,
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12450H",
+    "logicalCpus": 12,
+    "memoryGb": 16,
+    "os": "win32 10.0.26300",
+    "node": "v24.11.1",
+    "postgres": "postgres (PostgreSQL) 17.12",
+    "redis": "Redis server v=7.4.12",
+    "setup": "One API process (with the outbox dispatcher and the recovery scheduler) and two workers at concurrency 16 with 20 database connections each. Other settings are the defaults, except in the outage, partition and crash scenarios, which use leases of 1 to 2 s and faster recovery polls. They run on this machine and reach PostgreSQL and Redis through ports that Docker publishes. Everything shares the machine."
+  },
+  "options": {
+    "tenantRuns": 1000000,
+    "crashes": 10000,
+    "crashWorkers": 6,
+    "throughputSeconds": 60,
+    "backlogRuns": 10000
+  },
+  "scenarios": [
+    "crashes"
+  ],
+  "measurements": [
+    {
+      "id": "lost-runs",
+      "target": "0 accepted runs lost in 10,000 injected crashes",
+      "measured": "0 lost, 17 not succeeded and 0 never published of 5,991 accepted runs, 10,005 crashes",
+      "met": false
+    },
+    {
+      "id": "duplicate-commits",
+      "target": "0 duplicate commits in the same campaign",
+      "measured": "0 duplicate commits, 10,005 crashes",
+      "met": true
+    }
+  ],
+  "failures": {},
+  "raw": {
+    "crashes": {
+      "settings": {
+        "OPERATION_LEASE_MS": "1000",
+        "LEASE_HEARTBEAT_MS": "300",
+        "SCHEDULER_POLL_MS": "200",
+        "DISPATCH_RECOVERY_MS": "1000",
+        "crashingWorkers": 6,
+        "workerConcurrency": 4
+      },
+      "kills": {
+        "insideAStep": 8809,
+        "atAnyMoment": 997,
+        "api": 199
+      },
+      "crashesLoggedByWorkers": 8809,
+      "consistent": true,
+      "audit": {
+        "accepted": 5991,
+        "lost": 0,
+        "notSucceeded": 17,
+        "notSucceededReasons": {
+          "FAILED: LEASE_EXPIRED": 17
+        },
+        "stepsWithTwoSucceededAttempts": 0,
+        "stepsWithTwoSuccessEvents": 0,
+        "runsWithWrongCheckpointCount": 0,
+        "publicationsAppliedTwice": 0,
+        "succeededRunsNeverPublished": 0
+      },
+      "minutes": 35.2,
+      "crashesByBoundary": {
+        "completion-start": 1820,
+        "before-checkpoint-commit": 1806,
+        "before-operation": 1783,
+        "after-checkpoint-commit": 1715,
+        "after-receiver-commit": 1685
+      },
+      "attempts": {
+        "ABANDONED": 25610,
+        "SUCCEEDED": 17939
+      }
+    }
+  }
+}

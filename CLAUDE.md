@@ -41,7 +41,7 @@ Integration tests use `TEST_DATABASE_URL` (default `.../agentflow_test`) and **t
 
 Config is read from `process.env` via zod in `packages/config`, which loads `.env` itself on import (`process.loadEnvFile`, trying `.env`, `../../.env`, `../.env`). `.env.example` lists the runtime variables plus a commented block of the evaluation, web, site and CLI ones (also in README §13.10). `LEASE_HEARTBEAT_MS` must be < `OPERATION_LEASE_MS`. `AGENTFLOW_AUTH_CREDENTIALS` is a JSON array of `{id, tokenHash (sha256 hex), roles}` — see README §13 for a generator one-liner.
 
-Evaluation: `pnpm eval:demo` (one real A1 run with crash recovery), `pnpm eval:run` / `pnpm eval:dbos` (real multi-process campaigns), `pnpm eval:simulate` (seeded simulator). Full campaign invocations are in README §14.
+Evaluation: `pnpm eval:demo` (one real A1 run with crash recovery), `pnpm eval:run` / `pnpm eval:dbos` (real multi-process campaigns), `pnpm eval:simulate` (seeded simulator). Full campaign invocations are in README §14. `pnpm eval:load` (`packages/evaluation/src/load/`) measures the service targets of ARCHITECTURE.md section 8 on containers and processes of its own; recorded results are in that section.
 
 ## Architecture
 
@@ -62,12 +62,15 @@ API (apps/api) --short txn--> Postgres (runs, operations, attempts, checkpoints,
 Key invariants to preserve when editing:
 
 - **Queue delivery never authorizes execution.** Workers must claim via `claimOperation` in Postgres; a Redis flush must be recoverable from DB state alone.
-- **Fencing epochs**: completions/renewals carry the lease epoch; stale workers' commits are rejected. Any new commit path must check it.
-- **All state transitions live in `packages/runtime/src/index.ts`** (one large file: run creation, claim, complete, failure settlement, approvals, run control, reconciliation, harness LLM/tool begin/complete). Apps are thin wrappers around these functions; put new domain logic there, not in route handlers.
+- **Fencing epochs**: completions/renewals carry the lease epoch; stale workers' commits are rejected. Any new commit path must take the claim through `lockClaim` in `fence.ts`, naming the run control values it accepts; never write the predicate by hand.
+- **All state transitions live in `packages/runtime/src/`**, one module per concern: `runs` (creation, listing), `claims`, `completion`, `failure`, `control` (pause, resume, cancel), `approvals`, `effects` (external writes, reconciliation), `harness-ops` (journalled LLM and tool calls), `repair` (scheduling recovery), `usage` (budgets), `core` and `errors`. `index.ts` only lists the public exports. Apps are thin wrappers around these functions; put new domain logic there, not in route handlers.
 - **Error classes** drive retries: `TRANSIENT` (backoff + jitter), `PERMANENT`, `TIMEOUT`, and `UNKNOWN` for ambiguous external writes (`classifyOperationError`).
 - **Side-effect contracts**: `RECEIVER_IDEMPOTENT_WRITE` derives a deterministic idempotency key from the workflow envelope; `UNSAFE_WRITE` outcomes after a crash go to `UNKNOWN` with a `RECONCILIATION` wait reason (resolved via `POST /tool-executions/:id/reconcile`, operator role) — never auto-resend.
 - **Budgets** (`maxTokens` / `maxCostUsd`) are enforced by `enforceRunBudget` under the lease fence from persisted `usage_records` only. A breach terminates the run (`BUDGET_EXCEEDED`, via the shared `terminateRun`) inside that transaction; the worker then returns without `settleOperationFailure` or `completeOperation`.
-- **Pause** lets claimed work finish: worker commit paths accept `RUN` and `PAUSE_REQUESTED` (`allowsClaimedWork`), and the run parks when the step completes. `CANCEL_REQUESTED` is always rejected.
+- **Pause** lets claimed work finish: worker commit paths accept `RUN` and `PAUSE_REQUESTED` (`claimedWork` in `fence.ts`), and the run parks when the step completes. `CANCEL_REQUESTED` is always rejected.
+- **Scheduling repair** (`repairScheduling`) uses one transaction per item and rechecks it under the row lock. A `READY` step counts as undelivered only if the queue says it no longer holds the job (`apps/api/src/deliveries.ts`); when the queue cannot answer, nothing is re-dispatched. Its candidate queries read steps first on purpose: joining from runs is quadratic in the backlog when statistics are stale.
+- **Lease loss** aborts the work in hand (`apps/worker/src/lease.ts`): provider and tool calls take that signal, and the worker records neither a result nor a failure.
+- **Approval waits** do not count towards `deadline_at`; reconciliation waits do.
 - **Fault injection** exists only in `packages/evaluation/src/worker-main.ts` (used by the demo and e2e stacks); `apps/worker/src/main.ts` has no hooks and registers scripted providers only outside production.
 - **Approvals** park runs in `WAITING` without holding a worker; role-gated (`research-reviewer`). Several tables (approvals, side effects) are made immutable by DB triggers in migrations 0004/0006.
 - **Worker heartbeats are advisory**: `worker_heartbeats` (written by `apps/worker/src/heartbeat.ts`, read only by `GET /runtime/providers`) feeds dashboard readiness. It must never authorize, reject, claim, schedule, or otherwise alter execution; `tests/integration/runtime-providers.test.ts` enforces this.
@@ -91,4 +94,4 @@ Packages:
 
 - Production programme documents: `STATUS.md` (current milestone, start here), `ROADMAP.md`, `AUDIT.md` (findings with evidence), `ARCHITECTURE.md` (current and target design, decisions), `THREAT_MODEL.md`, `SECURITY.md` and `AGENTS.md` (working rules for any coding agent). Target sections describe planned work, not existing behaviour. Update `STATUS.md` in the change that completes an item.
 - The other top-level `*.md` files (`AgentFlow-Research-and-Architecture.md`, `prototype_concept.md`, etc.) are early design notes; the Python prototype they describe was never implemented. Treat README + code as authoritative for current behaviour.
-- Only the campaign directories cited in README §15 are tracked under `evaluation-results/`; other runs are gitignored scratch.
+- Only the campaign directories cited in README §15 and the `load-m1-*` measurements cited in ARCHITECTURE.md section 8 are tracked under `evaluation-results/`; other runs are gitignored scratch.

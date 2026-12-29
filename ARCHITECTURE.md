@@ -38,7 +38,7 @@ Sections 1 to 3 describe the code as it is at `c7f3b85`. Sections 4 to 9 describ
 3. A worker claims the step in PostgreSQL. The claim takes a time-limited lease and increments the step's epoch.
 4. The worker executes, renewing the lease on a heartbeat. Each model response is journalled in its own transaction.
 5. Completion commits the result, attempt, checkpoint, next step and next outbox row together, only if the epoch still matches.
-6. The scheduler repairs what crashes leave behind: expired leases, due retries, deadlines and lost deliveries.
+6. The scheduler repairs what crashes leave behind: expired leases, due retries, deadlines and lost deliveries. Each repair is its own transaction. A delivery counts as lost only when the queue says it no longer holds the job.
 
 ## 3. Invariants
 
@@ -90,7 +90,7 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** Evolve the existing modular monolith.
 **Reason.** The core is correct under the tested crash and race conditions. The bottlenecks found (P-01, P-02, R-04) are implementation details. A rewrite would discard tested behaviour for no measured gain.
-**Revisit if.** Load tests in M1 show the M1 targets cannot be met. Because PostgreSQL already holds every ready step, replacing BullMQ with direct `SKIP LOCKED` claiming is the simplest alternative and would remove a dependency.
+**Revisit if.** Load tests in M1 show the M1 targets cannot be met. Because PostgreSQL already holds every ready step, replacing BullMQ with direct `SKIP LOCKED` claiming is the simplest alternative and would remove a dependency. M1 measured no need for it: the missed target is about order between tenants (section 8), not queue speed.
 
 ### Decision 2: Organisation, project, environment
 
@@ -187,24 +187,32 @@ Each entry records the choice, the reason, and what would change it.
 
 ## 7. Code structure
 
-`packages/runtime/src/index.ts` is split by concern with its exports unchanged: `runs`, `claims`, `completion`, `failure`, `control`, `approvals`, `effects`, `harness-ops`, `repair` and `usage`. One shared `assertFence` function replaces the repeated predicates, with the allowed control states as an explicit argument. That prevents a repeat of R-01. The split is a pure move in its own commit, with no behaviour change.
+`packages/runtime/src/index.ts` lists the package's exports. The code is split by concern: `runs`, `claims`, `completion`, `failure`, `control`, `approvals`, `effects`, `harness-ops`, `repair` and `usage`. One shared fence (`fence.ts`: `lockClaim`, `assertFence`) replaced the repeated predicates, with the allowed control states as an explicit argument. That prevents a repeat of R-01.
 
-The reference workflow and scripted providers move behind a plugin registration that the production entry points do not load by default.
+Planned: the reference workflow and scripted providers move behind a plugin registration that the production entry points do not load by default.
 
 ## 8. Service targets
 
-**These are goals, not measurements.** M1 builds the load harness that tests them. The reference setup is one API, one scheduler and two workers on 4 vCPU and 8 GB, with a separate PostgreSQL of the same size.
+The targets are goals for a reference setup: one API, one scheduler and two workers on 4 vCPU and 8 GB, with a separate PostgreSQL of the same size. That setup has not been measured. The results below are from `pnpm eval:load` on 2026-12-29 on one laptop (12 logical CPUs, 16 GB, Windows) that ran everything, PostgreSQL and Redis in Docker included. The code was commit `e38f231` plus the then uncommitted M1 changes.
 
-| Measure | Target |
-|---|---|
-| Accepted run lost after any single process crash | 0 in 10,000 injected crashes |
-| Duplicate commit for one step | 0 in the same campaign |
-| `GET /v1/runs` p95 with 1 million runs in the tenant | under 150 ms |
-| `POST /v1/runs` p95 | under 100 ms |
-| Ready step to worker claim, p95, workers idle | under 500 ms |
-| Sustained steps with no-op handlers | 200 per second |
-| Recovery after a worker is killed | within lease duration plus 5 s |
-| Work delayed in one tenant by another tenant's 10,000-run backlog | p95 claim delay under 2 s |
+| Measure | Target | On the host | In containers | Result |
+|---|---|---|---|---|
+| Accepted run lost after any single process crash | 0 in 10,000 injected crashes | 0 of 5,991 runs, 10,005 crashes; 17 failed (see below) | not run | None lost; missed by the harness's stricter rule |
+| Duplicate commit for one step | 0 in the same campaign | 0 | not run | Met |
+| `GET /v1/runs` p95 with 1 million runs in the tenant | under 150 ms | 20.9 ms | 27 ms | Met |
+| `POST /v1/runs` p95 | under 100 ms | 56.8 ms at 50 requests/s | 49.2 ms | Met |
+| Ready step to worker claim, p95, workers idle | under 500 ms | 134 ms | 113 ms | Met |
+| Sustained steps with no-op handlers | 200 per second | 449 over 60 s; slowest 10 s 373 | 462; slowest 10 s 443 | Met |
+| Recovery after a worker is killed | within lease duration plus 5 s | 18.2 s at worst, 15 s lease | not run | Met |
+| Work delayed in one tenant by another tenant's 10,000-run backlog | p95 claim delay under 2 s | 19.6 s | 23.1 s | **Missed** |
+
+Raw results: [host](evaluation-results/load-m1-host/report.md), [containers](evaluation-results/load-m1-containers/report.md), [crashes](evaluation-results/load-m1-crashes/report.md). The routes are measured without the `/v1` prefix, which does not exist yet.
+
+- **The 17 failed runs.** The harness's rule is that every accepted run must succeed. These ended as `FAILED` with `LEASE_EXPIRED`, which the runtime reports for a step that has used all its attempts, 20 here. The campaign crashes workers so often that a later run of 705 crashes lost 69% of the publish step's attempts, and the one run that failed there had used all 20.
+- **The backlog.** The queue is first in, first out across tenants. Fair claiming is Decision 10, in M2.
+- **Variation.** Shorter trials earlier the same day measured 155 steps per second on the host. The cause was not found, so treat throughput on this machine as indicative.
+- **Containers** used Node 22, the image at hand. AgentFlow supports Node 24 and later.
+- **Outages.** Flushing Redis, restarting Redis, restarting PostgreSQL, and cutting one worker off from both for 8 s each lost no accepted run and committed nothing twice.
 
 A production availability objective is set only after the system has run under observation.
 
