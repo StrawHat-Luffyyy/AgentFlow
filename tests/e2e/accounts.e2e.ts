@@ -18,12 +18,17 @@ async function linkFor(email: string, page: string): Promise<string> {
   }).not.toBe("");
   return link;
 }
+/** Asks for a link. The page's name matters: the sign-in page, which may still be showing, has a field with the same label. */
+async function askForLink(page: Page, title: string, label: string, value: string) {
+  const form = page.getByRole("region", { name: title });
+  await form.getByLabel(label).fill(value);
+  await form.getByRole("button", { name: "Send link" }).click();
+}
 async function signUp(page: Page): Promise<string> {
   const email = newEmail();
   await page.goto("/login");
   await page.getByRole("link", { name: "Create one" }).click();
-  await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Send link" }).click();
+  await askForLink(page, "Create an account", "Email", email);
   await expect(page.getByText("Check your email")).toBeVisible();
   await page.goto(await linkFor(email, "welcome"));
   await page.getByLabel("New password", { exact: true }).fill(password);
@@ -55,8 +60,7 @@ test("signs up, changes the password, and resets it by email", async ({ page }) 
   await page.getByRole("button", { name: "Sign out" }).last().click();
   await expect(page).toHaveURL(/\/login/);
   await page.getByRole("link", { name: "Forgot password?" }).click();
-  await page.getByLabel("Username or email").fill(email);
-  await page.getByRole("button", { name: "Send link" }).click();
+  await askForLink(page, "Reset your password", "Username or email", email);
   await expect(page.getByText("a link is on its way")).toBeVisible();
   const reset = await linkFor(email, "reset-password");
   await page.goto(reset);
