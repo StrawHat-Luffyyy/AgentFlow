@@ -313,7 +313,7 @@ export const createWorkflowSchema = z.object({
 /** What a caller may do. Every API route except the few that hold no tenant data names one. */
 export const apiScopes = [
   "runs:read", "runs:write", "workflows:write", "approvals:decide", "effects:reconcile", "keys:manage", "members:manage", "audit:read",
-  "steps:execute",
+  "steps:execute", "webhooks:manage",
 ] as const;
 export type ApiScope = (typeof apiScopes)[number];
 
@@ -389,6 +389,34 @@ export const createApiKeySchema = z.object({
 
 export const rotateApiKeySchema = z.object({
   /** How long the old key keeps working: a day unless given, at most a week, 0 = not at all. */
+  overlapMs: z.number().int().min(0).max(604_800_000).default(86_400_000),
+}).strict();
+
+/** What a webhook can tell. `webhook.test` is sent only when someone asks for it. */
+export const webhookEventTypes = [
+  "run.succeeded", "run.failed", "run.cancelled", "run.timed_out", "run.budget_exceeded", "run.needs_attention", "approval.requested",
+] as const;
+export type WebhookEventType = (typeof webhookEventTypes)[number];
+
+/** Where the address leads is checked when something is sent, because names can change. */
+const webhookUrlSchema = z.string().max(2_000).refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password && ["", "8443"].includes(url.port) && !url.hash;
+}, "Must be an https address on port 443 or 8443, without credentials or a fragment");
+const webhookFields = {
+  url: webhookUrlSchema,
+  description: z.string().trim().max(200),
+  /** Empty means all, later ones included. */
+  events: z.array(z.enum(webhookEventTypes)).max(50),
+  enabled: z.boolean(),
+};
+export const createWebhookEndpointSchema = z.object({
+  ...webhookFields, description: webhookFields.description.default(""), events: webhookFields.events.default([]), enabled: webhookFields.enabled.default(true),
+}).strict();
+export const changeWebhookEndpointSchema = z.object(webhookFields).partial().strict();
+export const rotateWebhookSecretSchema = z.object({
+  /** How long deliveries are signed with the old secret too: a day unless given, at most a week. */
   overlapMs: z.number().int().min(0).max(604_800_000).default(86_400_000),
 }).strict();
 

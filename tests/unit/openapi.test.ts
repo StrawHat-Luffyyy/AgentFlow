@@ -56,6 +56,7 @@ describe("breakingChanges", () => {
     ["an optional query parameter", (next) => { next.paths["/runs"].get.parameters.push({ name: "label", in: "query", schema: { type: "string" } }); }],
     ["a field in an answer", (next) => { next.components.schemas.Run.properties.label = { type: "string" }; next.components.schemas.Run.required.push("label"); }],
     ["a value of an open enum", (next) => { next.components.schemas.Step.properties.kind["x-extensible-enum"].push("CUSTOM"); }],
+    ["a field in what webhooks are sent", (next) => { next.components.schemas.WebhookEvent.properties.label = { type: "string" }; }],
     ["another failure", (next) => { next.paths["/runs"].get.responses["402"] = { description: "x" }; }],
     ["other wording", (next) => { next.paths["/runs"].get.summary = "x"; next.components.schemas.Error.properties.error.description = "x"; }],
   ])("allows %s", (_name, change) => expect(after(change)).toEqual([]));
@@ -64,6 +65,8 @@ describe("breakingChanges", () => {
     ["a removed operation", (next) => { delete next.paths["/usage"]; }, "GET /usage: removed"],
     ["a renamed operation", (next) => { next.paths["/usage"].get.operationId = "x"; }, "operationId changed"],
     ["another scope", (next) => { next.paths["/usage"].get["x-required-scope"] = "audit:read"; }, "x-required-scope changed"],
+    ["a field missing from what webhooks are sent", (next) => { delete next.components.schemas.WebhookEvent.properties.id; }, "webhook event.id: removed"],
+    ["no more webhooks", (next) => { delete next.webhooks; }, "webhook event: removed"],
     ["another base path", (next) => { next.servers = [{ url: "/v2" }]; }, "servers changed"],
     ["another way to authenticate", (next) => { next.components.securitySchemes.bearer.scheme = "basic"; }, "security scheme bearer changed"],
     ["a removed request field", (next) => { delete runBody(next).properties.maxTokens; }, "body.maxTokens: removed"],

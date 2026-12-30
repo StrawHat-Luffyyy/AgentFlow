@@ -65,7 +65,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Leaked API key | Mitigated (S-08). Keys that a leaked admin key created must be revoked separately | Expiry, rotation, last-used data, one-step revocation, recognisable prefix for secret scanners (M2) |
 | Forged approver identity in the request body | Mitigated | Identity comes from the credential; tested |
 | MCP token issued for another service | Future | Validate audience and issuer; never forward tokens (M4, M7) |
-| Forged webhook to a customer | Future | HMAC signature over id, timestamp and body (M3) |
+| Forged webhook to a customer | Mitigated, if the receiver verifies | HMAC signature over id, timestamp and body; `verifyWebhook` in the SDK; secrets derived and not stored (M3) |
 
 ### Tampering
 
@@ -148,7 +148,7 @@ Model output is untrusted input. No prompt wording is treated as a security cont
 5. Send from a network segment with no route to PostgreSQL, Redis or cloud metadata.
 6. Sign deliveries. Receivers reject timestamps more than five minutes old and deduplicate by event id.
 
-`createOutboundFetch` (`packages/harness/src/outbound.ts`) applies rules 1 to 4 for plugins' tools and writes. It refuses a host if any of its addresses is not public. Rule 5 depends on the deployment (M5), and rule 6 comes with webhooks. Trusted code can still use the global `fetch`, which has none of this. The older `createHttpTargetValidator` satisfies only the allowlist part.
+`createOutboundFetch` (`packages/harness/src/outbound.ts`) applies rules 1 to 4 for plugins' tools and writes. It refuses a host if any of its addresses is not public. Webhooks go through it too, and are signed (rule 6): `verifyWebhook` in the SDK refuses requests more than five minutes old, and receivers must skip event ids they have handled. What a delivery failed with is reported as a code, so that it does not describe the operator's network. Rule 5 depends on the deployment and is not met yet (M5): webhooks are sent by the API process, which can reach PostgreSQL and Redis. Trusted code can still use the global `fetch`, which has none of this. The older `createHttpTargetValidator` satisfies only the allowlist part.
 
 ## 7. OWASP API Security Top 10 (2023) mapping
 

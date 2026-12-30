@@ -8,11 +8,13 @@ import {
   apiScopes,
   approvalDecisionSchema,
   changeMemberSchema,
+  changeWebhookEndpointSchema,
   claimStepSchema,
   completeStepSchema,
   createApiKeySchema,
   createInvitationSchema,
   createRunSchema,
+  createWebhookEndpointSchema,
   createWorkflowSchema,
   createWorkflowVersionSchema,
   effectClasses,
@@ -21,11 +23,13 @@ import {
   memberRoles,
   reconciliationDecisionSchema,
   rotateApiKeySchema,
+  rotateWebhookSecretSchema,
   runControls,
   runLifecycles,
   runWaitReasons,
   stepKinds,
   stepStatuses,
+  webhookEventTypes,
   type ApiScope,
 } from "./index.js";
 
@@ -392,6 +396,50 @@ const activeKeys = z.array(z.object({ id: z.string(), name: z.string() }))
   .meta({ description: "API keys this person created that still work." });
 const tenant = { orgId: id, environmentId: id };
 
+const webhookEventType = openEnum([...webhookEventTypes, "webhook.test"]);
+const webhookEndpointSchema = named("WebhookEndpoint", z.object({
+  id,
+  url: z.string(),
+  description: z.string(),
+  events: z.array(openEnum(webhookEventTypes)).meta({ description: "Empty means all, later ones included." }),
+  enabled: z.boolean().meta({ description: "While false, no events are recorded for it, and what is still pending waits." }),
+  createdBy: z.string(),
+  createdAt: timestamp,
+}));
+const issuedWebhookSchema = named("IssuedWebhookEndpoint", z.object({
+  endpoint: webhookEndpointSchema,
+  secret: z.string().meta({ description: "Verifies the signatures. Shown here and never again." }),
+}));
+const webhookDeliverySchema = named("WebhookDelivery", z.object({
+  id,
+  endpointId: id,
+  eventId: id,
+  eventType: webhookEventType,
+  status: openEnum(["PENDING", "SUCCEEDED", "DEAD"]).meta({ description: "DEAD means every attempt failed. It is sent again only on request." }),
+  attemptCount: count,
+  nextAttemptAt: timestamp.nullable(),
+  lastAttemptAt: timestamp.nullable(),
+  lastStatus: count.nullable().meta({ description: "The HTTP status of the last answer, if there was one." }),
+  lastError: z.string().nullable().meta({ description: "A code such as HTTP_500, OUTBOUND_TIMEOUT or DESTINATION_NOT_ALLOWED." }),
+  createdAt: timestamp,
+  deliveredAt: timestamp.nullable(),
+}));
+/** What a receiver is sent. The triggers of migration 0028 write `data`. */
+export const webhookEventSchema = named("WebhookEvent", z.object({
+  id: id.meta({ description: "The same each time this event is sent. Use it to skip one that was handled already." }),
+  type: webhookEventType,
+  timestamp: timestamp.meta({ description: "When it happened. Events can arrive out of order." }),
+  data: z.object({
+    runId: id.optional(),
+    workflowId: id.optional(),
+    workflowVersionId: id.optional(),
+    status: publicStatus.optional().meta({ description: "The run's `publicStatus` when it happened." }),
+    approvalId: id.optional(),
+    reviewerRole: z.string().optional(),
+    expiresAt: timestamp.optional().meta({ description: "When the approval expires." }),
+  }).meta({ description: "Ids and states only: ask the API for the rest. Empty for `webhook.test`." }),
+}));
+
 const claimedStepSchema = named("ClaimedStep", z.object({
   attemptId: id.meta({ description: "Names this claim in the calls that follow." }),
   runId: id,
@@ -415,6 +463,8 @@ const settledStepSchema = named("SettledStep", z.object({
 }));
 
 const approvalListSchema = named("ApprovalList", z.object({ approvals: z.array(approvalSchema) }));
+
+const doneSchema = named("Done", z.object({ status: z.literal("ok") }));
 
 export interface Operation {
   method: "get" | "post" | "patch" | "delete";
@@ -610,6 +660,47 @@ export const operations = {
     description: "Keys it created stay valid.", id: apiKeyId, response: apiKeySchema,
   },
 
+  listWebhookEndpoints: {
+    method: "get", path: "/webhook-endpoints", scope: "webhooks:manage", summary: "List webhook endpoints, newest first",
+    response: named("WebhookEndpointList", z.object({ endpoints: z.array(webhookEndpointSchema) })),
+  },
+  createWebhookEndpoint: {
+    method: "post", path: "/webhook-endpoints", scope: "webhooks:manage", summary: "Have events sent to an address",
+    description: "The address must use https and lead to the public internet. 409 if webhooks are off on this installation, or the environment has as many endpoints as it may.",
+    body: createWebhookEndpointSchema, status: 201, response: issuedWebhookSchema,
+  },
+  changeWebhookEndpoint: {
+    method: "patch", path: "/webhook-endpoints/{id}", scope: "webhooks:manage", summary: "Change a webhook endpoint",
+    description: "What is left out stays as it is. The secret stays the same.",
+    body: changeWebhookEndpointSchema, response: webhookEndpointSchema,
+  },
+  deleteWebhookEndpoint: {
+    method: "delete", path: "/webhook-endpoints/{id}", scope: "webhooks:manage", summary: "Delete a webhook endpoint",
+    description: "What was not delivered yet is dropped.", response: doneSchema,
+  },
+  rotateWebhookSecret: {
+    method: "post", path: "/webhook-endpoints/{id}/rotate-secret", scope: "webhooks:manage", summary: "Replace the secret of a webhook endpoint",
+    description: "During the overlap, deliveries carry a signature for each secret.",
+    body: rotateWebhookSecretSchema, response: issuedWebhookSchema,
+  },
+  testWebhookEndpoint: {
+    method: "post", path: "/webhook-endpoints/{id}/test", scope: "webhooks:manage", summary: "Send a test event",
+    description: "Queues a `webhook.test`, whatever events the endpoint asked for.", status: 201, response: webhookDeliverySchema,
+  },
+  listWebhookDeliveries: {
+    method: "get", path: "/webhook-endpoints/{id}/deliveries", scope: "webhooks:manage", summary: "What was sent to an endpoint, newest first",
+    query: z.object({
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+      cursor: z.string().regex(/^\d{1,18}$/).optional().meta({ description: "`nextCursor` of the previous page." }),
+      status: z.enum(["PENDING", "SUCCEEDED", "DEAD"]).optional(),
+    }),
+    response: named("WebhookDeliveryList", z.object({ deliveries: z.array(webhookDeliverySchema), nextCursor: z.string().nullable() })),
+  },
+  redeliverWebhook: {
+    method: "post", path: "/webhook-deliveries/{id}/redeliver", scope: "webhooks:manage", summary: "Send an event again",
+    description: "With the same event id, at once, and with all its retries.", response: webhookDeliverySchema,
+  },
+
   listMembers: {
     method: "get", path: "/members", scope: "members:manage", summary: "The owner and the members",
     response: named("MemberList", z.object({ members: z.array(memberSchema) })),
@@ -644,7 +735,7 @@ export const operations = {
   },
   revokeInvitation: {
     method: "delete", path: "/invitations/{id}", scope: "members:manage", summary: "Revoke an open invitation",
-    response: named("Done", z.object({ status: z.literal("ok") })),
+    response: doneSchema,
   },
   listAuditLog: {
     method: "get", path: "/audit-log", scope: "audit:read", summary: "Access and administration, newest first",

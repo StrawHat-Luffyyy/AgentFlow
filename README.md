@@ -536,11 +536,11 @@ pnpm dev:web                        # the console still runs from Vite and proxi
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 546 unit + 278 integration. The 6 live-provider tests are skipped here,
+# Complete test suite: 559 unit + 294 integration. The 6 live-provider tests are skipped here,
 # even when a key is set, so this never spends tokens.
 pnpm test
 
-# Fast in-memory unit tests only (546 tests, no Postgres/Redis required)
+# Fast in-memory unit tests only (559 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
 
 # Real PostgreSQL + Redis integration tests only
@@ -719,7 +719,13 @@ Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing sla
 | `GET /members` | The owner and the members. Needs `members:manage`. |
 | `PATCH /members/:id` | Change a member: `{role, reviewerRoles}`, both required. If that takes something away, invitations they left open are revoked and `activeKeys` names the API keys they created that still work. Needs `members:manage`. |
 | `DELETE /members/:id` | Remove a member from the next request on, with the same answer. `?revokeKeys=true` revokes those keys as well. Needs `members:manage`. |
-| `GET /audit-log` | Sign-ins, refused requests, and changes to keys and members in the environment, newest first: `limit`, `cursor`. Needs `audit:read`. |
+| `POST /webhook-endpoints` · `GET /webhook-endpoints` | Have events sent to an address: `{url, events?, description?, enabled?}`. The answer's `secret` is shown only once. This and the routes below need `webhooks:manage`; see [Webhooks](#webhooks). |
+| `PATCH /webhook-endpoints/:id` · `DELETE /webhook-endpoints/:id` | Change or delete an endpoint. |
+| `POST /webhook-endpoints/:id/rotate-secret` | Replace the secret: during `{overlapMs?}` (default one day, at most seven) deliveries are signed with both. |
+| `POST /webhook-endpoints/:id/test` | Send a `webhook.test` event. |
+| `GET /webhook-endpoints/:id/deliveries` | What was sent and how it went, newest first: `status` (`PENDING`, `SUCCEEDED`, `DEAD`), `limit`, `cursor`. |
+| `POST /webhook-deliveries/:id/redeliver` | Send an event again. |
+| `GET /audit-log` | Sign-ins, refused requests, and changes to keys, members and webhooks in the environment, newest first: `limit`, `cursor`. Needs `audit:read`. |
 | `GET /runtime/providers` | Providers advertised by workers in the last 30 s. Advisory only. |
 | `GET /reference-corpora/cloud-comparison-v1` | The fixed corpus manifest. |
 | `POST /reference-workflows/cloud-comparison` | Ensures the reference workflow version: `{mode: "scripted"\|"live", provider?, model?, reviewerRole?, approvalExpiresAfterMs?, context: "minimal"\|"full"}`. `201` when created, `200` when it already existed. |
@@ -824,7 +830,39 @@ await new Worker({ client, workflows: [orders] }).run();
 - **Lost claims.** `signal` fires when the step is no longer this worker's, for example because the run was cancelled. Pass it on to whatever the handler waits for.
 - **Shutdown.** On SIGINT or SIGTERM a worker finishes the step in hand and takes no other. `handleSignals: false` leaves the signals to you; call `stop()`. A worker runs one step at a time, so start several to run more.
 
-[`examples/sdk-worker.ts`](examples/sdk-worker.ts) is a complete one. Webhook verification will join the SDK with webhooks, which do not exist yet.
+[`examples/sdk-worker.ts`](examples/sdk-worker.ts) is a complete one.
+
+#### Webhooks
+
+AgentFlow can tell your server when a run ends or waits for someone. The operator turns this on by setting `AGENTFLOW_WEBHOOK_KEY` to at least 32 random characters, for example from `openssl rand -hex 32`.
+
+```ts
+import { createServer } from "node:http";
+import { AgentFlowClient, verifyWebhook, WebhookVerificationError } from "@agentflow/sdk";
+
+// Once, with a login or key that holds `webhooks:manage` (role `admin`). Keep the secret.
+const client = new AgentFlowClient({ baseUrl: "http://localhost:3000", token: process.env.AGENTFLOW_TOKEN });
+const { secret } = await client.createWebhookEndpoint({ url: "https://example.com/hooks/agentflow", events: ["run.failed", "approval.requested"] });
+
+createServer(async (request, response) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk);
+  try {
+    const event = await verifyWebhook(Buffer.concat(chunks), request.headers, process.env.AGENTFLOW_WEBHOOK_SECRET!);
+    console.log(event.id, event.type, event.data.runId);
+    response.writeHead(204).end();
+  } catch (error) {
+    response.writeHead(error instanceof WebhookVerificationError ? 400 : 500).end();
+  }
+}).listen(8080);
+```
+
+- **Events.** `run.succeeded`, `run.failed`, `run.cancelled`, `run.timed_out`, `run.budget_exceeded`, `run.needs_attention` (an external write must be reconciled) and `approval.requested`. Without `events`, an endpoint gets all of them. They carry ids and states, never a run's input or output: ask the API for those.
+- **Delivery.** At least once, in no fixed order. Remember `event.id` and skip what you have handled. Answer 2xx within 10 seconds and do slow work afterwards. Anything else, a redirect included, is tried again seven times over about 28 hours; then the delivery is `DEAD` until you ask for it again.
+- **Signatures** follow [Standard Webhooks](https://www.standardwebhooks.com), so its libraries work in other languages. Verify the body as received, before parsing it.
+- **Addresses** must use https on port 443 or 8443 and lead to the public internet. To try a server on your own machine, use a tunnel.
+- **The operator's key.** Secrets are derived from it and not stored. If it changes, deliveries fail with `SIGNING_KEY_CHANGED` until each endpoint's secret is rotated.
+- An environment can have 10 endpoints. An endpoint keeps working after whoever created it has left, so check the list when an administrator leaves.
 
 ### 10. Plugins
 

@@ -156,7 +156,7 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** Format `af_<env>_<id>_<secret>`. The database stores the id and a SHA-256 of the secret. Keys belong to one environment and carry scopes, an optional expiry and a last-used time. Rotation permits two active keys.
 **Reason.** The secret is long and random, so a fast hash is appropriate. The prefix allows secret scanning. `AGENTFLOW_AUTH_CREDENTIALS` remains as a bootstrap method for self-hosting.
-**Status.** Keys exist since migration 0021. The roles below exist as named sets of scopes for keys and members. Owner is not one that can be given: it is the principal of the personal organisation. Webhooks, limits, billing and organisation deletion do not exist yet. Reviewer reads every run in its environment, not only those awaiting review, and also needs the reviewer role that the approval step names.
+**Status.** Keys exist since migration 0021. The roles below exist as named sets of scopes for keys and members. Owner is not one that can be given: it is the principal of the personal organisation. Webhooks have a scope of their own, `webhooks:manage`, since migration 0028; keys issued before that do not hold it. Billing and organisation deletion do not exist yet. Reviewer reads every run in its environment, not only those awaiting review, and also needs the reviewer role that the approval step names.
 
 | Role | Permissions |
 |---|---|
@@ -172,6 +172,12 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** Lifecycle events commit in the same transaction as the state change. The egress role delivers them at least once with backoff, a dead-letter state and manual redelivery. Signatures cover the event id, timestamp and body.
 **Reason.** This reuses a pattern the project already implements well. Outbound rules are in [THREAT_MODEL.md](THREAT_MODEL.md) section 6.
+**Status.** Exists since migration 0028. Triggers on `workflow_runs` and `approvals` write one delivery per endpoint, so no code path can change a run without it. `packages/runtime/src/webhooks.ts` holds the endpoints and the claims, and `apps/api/src/webhooks.ts` sends. For now it runs in the API process; the egress role on a network of its own comes in M5.
+**Payload.** Ids and states only. A leaked address or secret then gives away no customer data, and the triggers read nothing else.
+**Signature.** The format of Standard Webhooks, so receivers in any language have a library. The time signed is that of the attempt, because a retry may come a day after the event.
+**Secrets.** Derived with HMAC from the operator's `AGENTFLOW_WEBHOOK_KEY`, the endpoint and a number that rotation raises. Nothing to sign with is stored, so a copy of the database cannot forge a delivery. The cost: a new operator key invalidates every secret. A stored hash of each secret detects that, and the sender then sends nothing. Tenants' provider keys (M6) cannot be derived and will need encryption.
+**Fairness.** A sender takes at most five deliveries of an environment at a time, and no more until those are settled, so a slow receiver delays only its own environment.
+**Left out.** Ordered delivery. Turning off an endpoint that keeps failing. Deleting old deliveries, which comes with retention (M5). Private addresses for self-hosted installations. An event stream. Console screens (M6).
 
 ### Decision 10: Fair scheduling
 
@@ -225,7 +231,7 @@ Each entry records the choice, the reason, and what would change it.
 **Two entry points.** `@agentflow/sdk` runs in browsers too, since the console uses it. `@agentflow/sdk/worker` needs Node.
 **Workflows.** `defineWorkflow` produces the declarative definition of Decision 4 and keeps the handlers beside it. It sends no code to AgentFlow.
 **Worker.** It behaves as `examples/remote-worker.mjs`, the reference for the protocol. One addition: output that AgentFlow refuses to store fails the step for good, as `INVALID_OUTPUT`, instead of letting the lease run out and running the step again.
-**Left out.** Webhook verification, until there are webhooks. Retries in the client, because only the caller knows which requests may be repeated. Checking a handler's input at run time.
+**Left out.** Retries in the client, because only the caller knows which requests may be repeated. Checking a handler's input at run time.
 **Open.** The npm organisation and the package's name are the owner's decision. Until then the package is `private`, so it cannot be published by accident.
 
 ### Decision 16: The CLI is bundled, and runs a project's code with the project's own SDK
@@ -249,13 +255,13 @@ Each entry records the choice, the reason, and what would change it.
 | `api_keys` | Decision 8 |
 | `audit_log` | Append-only record of access and administration, separate from run events |
 | `usage_daily` | Totals derived from `usage_records`. Limits are columns of `environments` (since 0024) |
-| `webhook_endpoints`, `webhook_deliveries` | Decision 9 |
+| `webhook_endpoints`, `webhook_deliveries` | Decision 9 (exist since 0028) |
 
 `usage_records` remains the only source for billing. Aggregates can always be rebuilt from it.
 
 ## 7. Code structure
 
-`packages/runtime/src/index.ts` lists the package's exports. The code is split by concern: `runs`, `claims`, `completion`, `failure`, `control`, `approvals`, `effects`, `remote`, `harness-ops`, `repair` and `usage`. One shared fence (`fence.ts`: `lockClaim`, `assertFence`) replaced the repeated predicates, with the allowed control states as an explicit argument. That prevents a repeat of R-01.
+`packages/runtime/src/index.ts` lists the package's exports. The code is split by concern: `runs`, `claims`, `completion`, `failure`, `control`, `approvals`, `effects`, `remote`, `harness-ops`, `repair`, `usage` and `webhooks`. One shared fence (`fence.ts`: `lockClaim`, `assertFence`) replaced the repeated predicates, with the allowed control states as an explicit argument. That prevents a repeat of R-01.
 
 The reference workflow and scripted providers are a plugin, which production does not load by default (Decision 14).
 

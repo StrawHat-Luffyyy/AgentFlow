@@ -94,9 +94,9 @@ Small, independent fixes. Each begins with a failing test.
 
 - `/v1` API with an OpenAPI document generated from the schemas and checked for breaking changes in CI (Decision 5). Done. The console and the CLI use it.
 - Remote worker protocol: claim, heartbeat, complete, fail, with epochs (Decision 3). Done.
-- TypeScript SDK: typed client, `defineWorkflow`, step handlers, worker (Decision 15). Done, but not published. Webhook verification is deferred until there are webhooks.
+- TypeScript SDK: typed client, `defineWorkflow`, step handlers, worker (Decision 15). Done, but not published.
 - CLI as a compiled package with `init`, `dev`, `deploy` and `logs`, and operating-system credential storage (D-07, S-19; Decision 16). Done, but not published.
-- Webhooks with signing, retries, redelivery and outbound protections (Decision 9).
+- Webhooks with signing, retries, redelivery and outbound protections (Decision 9). Done, except the isolated network, which is part of M5.
 - Provider and tool plugin interface. Side-effect class is a required field for any tool that writes. Done (Decision 14).
 - Three templates: agent with approval, idempotent external write, scheduled-style batch started by API.
 

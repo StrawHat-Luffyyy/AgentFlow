@@ -117,6 +117,8 @@ const environmentSchema = z.object({
   AGENTFLOW_OIDC_NAME: z.preprocess((value) => (value === "" ? undefined : value), z.string().max(40).default("single sign-on")),
   // Where the provider sends people back to. Unset = AGENTFLOW_WEB_URL + /api/auth/oidc/callback.
   AGENTFLOW_OIDC_REDIRECT_URL: optionalUrl,
+  // Turns webhooks on. Every endpoint's signing secret is derived from it, so a new value invalidates them all.
+  AGENTFLOW_WEBHOOK_KEY: z.preprocess((value) => (value === "" ? undefined : value), z.string().min(32).optional()),
   AGENTFLOW_ADMIN_USERNAME: z.string().min(1).max(100).default("admin"),
   AGENTFLOW_ADMIN_PASSWORD: z.preprocess(
     (value) => (value === "" ? undefined : value),

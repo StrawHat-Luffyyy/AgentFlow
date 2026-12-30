@@ -68,6 +68,9 @@ importers:
       '@agentflow/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@agentflow/harness':
+        specifier: workspace:*
+        version: link:../../packages/harness
       '@agentflow/plugins':
         specifier: workspace:*
         version: link:../../packages/plugins

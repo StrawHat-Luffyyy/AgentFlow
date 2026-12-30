@@ -1,5 +1,5 @@
 // The OpenAPI document of /v1, generated from the table the routes are built from.
-import { errorSchema, namedSchemas, operations, type Operation } from "@agentflow/shared/contract";
+import { errorSchema, namedSchemas, operations, webhookEventSchema, type Operation } from "@agentflow/shared/contract";
 import { z } from "zod";
 
 export type JsonObject = { [key: string]: unknown };
@@ -107,6 +107,18 @@ export function openApiDocument(): JsonObject {
     servers: [{ url: "/v1" }],
     security: [{ bearer: [] }],
     paths,
+    webhooks: {
+      event: {
+        post: {
+          summary: "What happened, sent to the environment's webhook endpoints.",
+          description: "Answer 2xx within 10 seconds; anything else is tried again for about a day. The headers `webhook-id`, `webhook-timestamp` " +
+            "and `webhook-signature` follow Standard Webhooks (https://www.standardwebhooks.com). Verify them before trusting the body.",
+          security: [],
+          requestBody: { required: true, content: { "application/json": { schema: { $ref: refTo(namedSchemas.get(webhookEventSchema)!.id) } } } },
+          responses: { "2XX": { description: "Received." } },
+        },
+      },
+    },
     components: {
       securitySchemes: {
         bearer: { type: "http", scheme: "bearer", description: "An API key (`af_...`), or a credential the operator configured." },

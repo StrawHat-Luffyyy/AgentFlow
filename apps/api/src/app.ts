@@ -34,9 +34,12 @@ import {
   assertInvitationOpen,
   assertNameFree,
   changeMember,
+  changeWebhookEndpoint,
   claimRemoteStep,
   completeRemoteStep,
   createApiKey,
+  createWebhookEndpoint,
+  deleteWebhookEndpoint,
   createInvitation,
   failRemoteStep,
   findAccount,
@@ -56,6 +59,11 @@ import {
   getWorkflow,
   listApiKeys,
   listAuditLog,
+  listWebhookDeliveries,
+  listWebhookEndpoints,
+  redeliverWebhook,
+  rotateWebhookSecret,
+  testWebhookEndpoint,
   listAvailableProviders,
   getEnvironmentLimits,
   heartbeatRemoteStep,
@@ -114,6 +122,8 @@ export interface AppOptions {
   readinessTimeoutMs?: number;
   /** Sign-up, email and sign-in through a provider; each is off unless given. */
   accounts?: AccountFeatures;
+  /** What webhook secrets are derived from (AGENTFLOW_WEBHOOK_KEY). Without it no endpoint can be created. */
+  webhookKey?: string;
   /** What may be used in a workflow besides the built-in handlers. The workers must have the same. */
   plugins?: PluginRegistry;
 }
@@ -548,6 +558,21 @@ export function createApp(
   serve("rotateApiKey", ({ id, body }, request, response) =>
     rotateApiKey(database, tenantOf(response), actorOf(request, response), grantOf(response), id, body.overlapMs));
   serve("revokeApiKey", ({ id }, request, response) => revokeApiKey(database, tenantOf(response), actorOf(request, response), id));
+
+  serve("listWebhookEndpoints", async (_input, _request, response) => ({ endpoints: await listWebhookEndpoints(database, tenantOf(response)) }));
+  serve("createWebhookEndpoint", ({ body }, request, response) =>
+    createWebhookEndpoint(database, tenantOf(response), actorOf(request, response), grantOf(response), options.webhookKey, body));
+  serve("changeWebhookEndpoint", ({ id, body }, request, response) =>
+    changeWebhookEndpoint(database, tenantOf(response), actorOf(request, response), grantOf(response), id, body));
+  serve("deleteWebhookEndpoint", async ({ id }, request, response) => {
+    await deleteWebhookEndpoint(database, tenantOf(response), actorOf(request, response), grantOf(response), id);
+    return { status: "ok" };
+  });
+  serve("rotateWebhookSecret", ({ id, body }, request, response) =>
+    rotateWebhookSecret(database, tenantOf(response), actorOf(request, response), grantOf(response), options.webhookKey, id, body.overlapMs));
+  serve("testWebhookEndpoint", ({ id }, _request, response) => testWebhookEndpoint(database, tenantOf(response), id));
+  serve("listWebhookDeliveries", ({ id, query }, _request, response) => listWebhookDeliveries(database, tenantOf(response), id, query));
+  serve("redeliverWebhook", ({ id }, _request, response) => redeliverWebhook(database, tenantOf(response), id));
 
   serve("listOrganizations", async (_input, _request, response) => {
     const { id, homeEnvironmentId } = principalOf(response);

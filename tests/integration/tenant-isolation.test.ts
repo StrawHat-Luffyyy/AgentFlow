@@ -100,7 +100,7 @@ beforeAll(async () => {
   const unwrapped = await database.connect();
   unwrapped.release(true);
   queue = new Queue(`tenant-isolation-${suffix}`, { connection: redisConnection(process.env.REDIS_URL ?? "redis://localhost:6379") });
-  app = createApp(database, queue, credentials, { plugins: new PluginRegistry([researchPlugin]) });
+  app = createApp(database, queue, credentials, { plugins: new PluginRegistry([researchPlugin]), webhookKey: "k".repeat(32) });
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -121,6 +121,10 @@ beforeAll(async () => {
 
   const issued = (await call("a", "POST", "/api-keys", { name: "tenant-a-secret", role: "viewer" })).json();
   ids["api-keys"] = issued.key.id;
+
+  const webhook = (await call("a", "POST", "/webhook-endpoints", { url: "https://hooks.example.com/tenant-a-secret" })).json();
+  ids["webhook-endpoints"] = webhook.endpoint.id;
+  ids["webhook-deliveries"] = (await call("a", "POST", `/webhook-endpoints/${webhook.endpoint.id}/test`)).json().id;
 
   const invite = async () => (await call("a", "POST", "/invitations", { name: "tenant-a-secret", role: "viewer" })).json();
   ids.invitations = (await invite()).invitation.id;
@@ -204,12 +208,13 @@ describe.each([
   });
 
   it("omits another tenant's resources from every list", async () => {
-    for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`, "/api-keys", "/audit-log", "/members", "/invitations", "/organizations"].flatMap((path) => [path, `/v1${path}`])) {
+    for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`, "/api-keys", "/audit-log", "/members", "/invitations", "/organizations", "/webhook-endpoints"].flatMap((path) => [path, `/v1${path}`])) {
       const response = await call("b", "GET", path);
       expect([path, response.status]).toEqual([path, 200]);
       expect(response.text).not.toContain(runId);
       expect(response.text).not.toContain(ids.workflows);
       expect(response.text).not.toContain(ids["api-keys"]);
+      expect(response.text).not.toContain(ids["webhook-endpoints"]);
       expect(response.text).not.toContain(ids.members);
       expect(response.text).not.toContain(ids.invitations);
     }
@@ -220,6 +225,7 @@ describe.each([
     expect(run).toMatchObject({ lifecycle: "OPEN", control: "RUN", input: { marker: "tenant-a-secret" } });
     expect((await call("a", "GET", `/workflows/${ids.workflows}`)).json().versions).toHaveLength(2);
     expect((await call("a", "POST", `/v1/step-attempts/${ids["step-attempts"]}/heartbeat`, { leaseMs: 600_000 })).status).toBe(200);
+    expect((await call("a", "GET", "/webhook-endpoints")).json().endpoints).toMatchObject([{ enabled: true }]);
     expect((await call("a", "GET", "/members")).json().members).toHaveLength(2);
     expect((await call("a", "GET", "/invitations")).json().invitations).toHaveLength(1);
   });
