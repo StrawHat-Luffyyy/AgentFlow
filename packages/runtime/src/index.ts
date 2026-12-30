@@ -17,7 +17,6 @@ export {
   createRun,
   type ListRunsOptions,
   listRuns,
-  runCursorPattern,
   getRun,
   getRunAttempts,
   getRunHistory,

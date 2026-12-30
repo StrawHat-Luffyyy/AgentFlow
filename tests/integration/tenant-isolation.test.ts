@@ -65,12 +65,13 @@ function registeredRoutes(): Array<{ method: string; path: string }> {
 }
 
 /** Valid bodies, so a 400 never hides a missing ownership check. */
-function bodyFor(path: string): unknown {
+function bodyFor(method: string, path: string): unknown {
+  if (method === "DELETE") return undefined;
   if (path.endsWith("/versions")) return { version: 77, definition: { steps: [{ key: "x", handler: "finalize" }] } };
   if (path.endsWith("/decisions")) {
     return { decisionRequestId: randomUUID(), decision: "APPROVE", proposalHash: ids.proposalHash, payloadHash: ids.payloadHash };
   }
-  if (path === "/members/:id") return { role: "viewer", reviewerRoles: [] };
+  if (path.endsWith("/members/:id")) return { role: "viewer", reviewerRoles: [] };
   if (path.endsWith("/reconcile")) return { resolution: "FAIL_FINAL" };
   return undefined;
 }
@@ -161,14 +162,15 @@ describe.each([
 
   it("refuses another tenant's ids on every route and path spelling", async () => {
     const byId = registeredRoutes().filter((route) => route.path.includes(":"));
-    expect(byId.length).toBeGreaterThanOrEqual(16);
+    expect(byId.filter(({ path }) => path.startsWith("/v1/")).length).toBeGreaterThanOrEqual(16);
+    expect(byId.filter(({ path }) => !path.startsWith("/v1/")).length).toBeGreaterThanOrEqual(16);
     const leaks: string[] = [];
     for (const { method, path } of byId) {
-      const resource = path.split("/")[1]!;
+      const resource = path.replace(/^\/v1/, "").split("/")[1]!;
       const id = ids[resource];
       if (!id) throw new Error(`No tenant-isolation fixture for ${method} ${path}: add one for "${resource}"`);
       for (const url of spellings(path.replace(":id", id))) {
-        const response = await call("b", method, url, bodyFor(path));
+        const response = await call("b", method, url, bodyFor(method, path));
         if (response.status !== 404 || response.text.includes("tenant-a-secret")) leaks.push(`${method} ${url} -> ${response.status}`);
       }
     }
@@ -176,15 +178,15 @@ describe.each([
   });
 
   it("refuses to start a run on another tenant's workflow version", async () => {
-    for (const url of spellings("/runs")) {
+    for (const url of [...spellings("/runs"), ...spellings("/v1/runs")]) {
       expect([url, (await call("b", "POST", url, { workflowVersionId: versionId, input: {} })).status]).toEqual([url, 404]);
     }
   });
 
   it("omits another tenant's resources from every list", async () => {
-    for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`, "/api-keys", "/audit-log", "/members", "/invitations", "/organizations"]) {
+    for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`, "/api-keys", "/audit-log", "/members", "/invitations", "/organizations"].flatMap((path) => [path, `/v1${path}`])) {
       const response = await call("b", "GET", path);
-      expect(response.status).toBe(200);
+      expect([path, response.status]).toEqual([path, 200]);
       expect(response.text).not.toContain(runId);
       expect(response.text).not.toContain(ids.workflows);
       expect(response.text).not.toContain(ids["api-keys"]);

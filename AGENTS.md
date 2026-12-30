@@ -32,6 +32,6 @@ pnpm test:e2e            # needs Google Chrome; run for console or API changes
 ```
 
 - A bug fix includes a test that fails without it.
-- An endpoint change includes a cross-tenant denial test.
+- An endpoint change includes a cross-tenant denial test. Public endpoints belong in the `/v1` contract, see CLAUDE.md.
 - Report what you ran and what you did not. Do not present simulator output or a target as a measurement.
 - Update STATUS.md when an item lands.

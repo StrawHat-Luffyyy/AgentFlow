@@ -532,11 +532,11 @@ pnpm dev:web                        # the console still runs from Vite and proxi
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 376 unit + 97 integration. The 6 live-provider tests are skipped here,
+# Complete test suite: 428 unit + 226 integration. The 6 live-provider tests are skipped here,
 # even when a key is set, so this never spends tokens.
 pnpm test
 
-# Fast in-memory unit tests only (376 tests, no Postgres/Redis required)
+# Fast in-memory unit tests only (428 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
 
 # Real PostgreSQL + Redis integration tests only
@@ -657,9 +657,16 @@ pnpm build:site      # typecheck, static build to apps/site/dist, plus dist/404.
 
 ### 9. HTTP API Reference
 
-All routes are defined in `apps/api/src/app.ts`; request bodies are validated with the zod schemas in `packages/shared`. Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing slash. Every response carries an `X-Request-Id`, which also appears in the server log when a request fails.
+The public API is under `/v1`. Its contract is an OpenAPI 3.1 document: `GET /v1/openapi.json` on a running API, or [`apps/api/openapi.v1.json`](apps/api/openapi.v1.json) in the repository. The routes and the document both come from the table in `packages/shared/src/contract.ts`.
 
-- **Public:** `/health`, `/ready`, `/auth/login`, `/auth/logout`.
+- **Changes within `/v1` are additive.** Answers may gain fields, and values marked `x-extensible-enum` may be ones the document does not list yet, so a client must accept both. `pnpm openapi:check <git ref>` refuses other changes, and CI runs it. A field an answer holds that is not in the document is not promised.
+- **Unknown input is refused.** A field or query parameter the document does not name answers `400`, so a limit with a typo in its name does not go unnoticed.
+- **Older paths.** Every `/v1` route except `/v1/openapi.json` also answers without the prefix, as before, and there ignores fields it does not know. Those paths stay for one minor release after `/v1` ships. The console and the CLI still use them.
+- **Not in `/v1`:** `/health` and `/ready`, signing in and accounts (`/auth/...`, `/me/...`), and what belongs to the reference workflow or the installation: `/reference-corpora/...`, `/reference-workflows/...`, `/runtime/providers`, `/runs/:id/sources` and `/runs/:id/report.pdf`.
+
+Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing slash. Every response carries an `X-Request-Id`, which also appears in the server log when a request fails. The table below leaves out the prefix.
+
+- **Public:** `/health`, `/ready`, `/v1/openapi.json`, `/auth/login`, `/auth/logout`.
 - **Everything else:** needs `Authorization: Bearer <token>` or the `agentflow_session` cookie. The token is a configured credential or an API key.
 - **Scopes:** a route answers `403 FORBIDDEN` unless the caller holds the scope it needs. Configured credentials and console users hold all of them, except `effects:reconcile`, which takes the `operator` role.
 - **Tenant scoping:** workflows, runs, approvals and tool executions belong to one environment of one organisation; another tenant's resource answers `404 NOT_FOUND`. PostgreSQL row-level security enforces the same boundary beneath the application's own checks. A configured credential or the console administrator owns a personal organisation, created on first use, and can invite others into it. A member acts in someone else's by naming its environment in the `X-AgentFlow-Environment` header (`GET /organizations` lists the ids). An account made from an invitation starts in the organisation that invited it and has none of its own.
@@ -851,7 +858,7 @@ Real campaign directories contain `manifest.json` (source revision, hash of the 
 ## 16. Status
 
 - **TypeScript AgentFlow Runtime:** **IMPLEMENTED & EVALUATED (MVP scope)**  
-  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 376 unit and 97 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
+  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 428 unit and 226 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
 - **Evaluation Artifacts:** **REAL SMALL-SAMPLE CAMPAIGNS + LABELLED SIMULATIONS**  
   Real process campaigns (280 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
 - **Python Execute → Remember → Control Prototype:** **UNIMPLEMENTED / CONCEPTUAL**  
