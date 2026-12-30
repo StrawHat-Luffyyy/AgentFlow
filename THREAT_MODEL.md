@@ -59,6 +59,9 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 |---|---|---|
 | Guessing the admin password | Mitigated (S-04, S-10) | Existing throttle, plus a per-IP limit and correct proxy handling (M0) |
 | Stolen session outlives a password change | Mitigated (S-07); no idle timeout yet | Hashed tokens and revocation (M0) |
+| Account taken over through sign-up or the identity provider | Mitigated. The password is chosen by whoever reads the address's mail, and a provider identity is never matched by address | Emailed single-use links; connecting a provider needs the password; PKCE, state and nonce |
+| Finding out who has an account | Mitigated for sign-up, reset and sign-in, which answer the same either way. Accepting an invitation still tells whether a username is taken | Same answer, work done after it |
+| Password reset link in the wrong hands | Partial. Whoever reads the mail has the account, for up to an hour after a request | Single use, expiry, stored by hash, every session ended, notice to the address |
 | Leaked API key | Mitigated (S-08). Keys that a leaked admin key created must be revoked separately | Expiry, rotation, last-used data, one-step revocation, recognisable prefix for secret scanners (M2) |
 | Forged approver identity in the request body | Mitigated | Identity comes from the credential; tested |
 | MCP token issued for another service | Future | Validate audience and issuer; never forward tokens (M4, M7) |
@@ -98,6 +101,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Threat | Status | Control |
 |---|---|---|
 | Login flood blocks the event loop | Mitigated (S-04) | Asynchronous hashing with a concurrency cap (M0) |
+| Many sign-ups to multiply the token limit | Partial. Sign-up is off by default and needs a daily token limit, but that is per organisation and nothing caps the total | Domain list, emails limited per address and client; a cap for the installation is later work |
 | Unlimited runs or spend | Partial (S-02): ceilings per environment on open runs, running steps and tokens per day. The last two are unlimited until the operator sets them. Calls already in flight can pass the token limit, and requests are counted per API process | Rate limits, quotas, hard spend ceiling |
 | One tenant fills the shared queue | Mitigated (P-03): dispatch shares the queue between environments. One with very long steps can still hold every worker slot unless its running steps are limited | Fair dispatch, per-tenant concurrency |
 | Backlog amplification | Open (R-04) | Correct lost-delivery detection (M1) |
@@ -111,7 +115,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Requester approves their own request | Mitigated where the operator turns it on (S-12); off by default. It compares accounts and keys, so a second account or a key from someone else gets around it | Separate approvers per environment, following API keys to whoever issued them |
 | Broad scopes on every credential | Mitigated (S-08): keys and members are scoped. A configured credential and the console administrator still hold nearly everything, in their own organisation only | Scoped keys, member roles |
 | Access kept after leaving an organisation | Mitigated. Membership is read on every request, and removal revokes the invitations the person left open. API keys they created keep working unless the administrator asks for them to be revoked; the answer names them | Per-request membership check, `revokeKeys` |
-| Intercepted invitation | Partial. Whoever holds the token can use it, once, for up to 30 days | Single use, expiry, revocation, audit entry for whoever accepted. Email delivery with a verified address is later work |
+| Intercepted invitation | Partial. Whoever holds the token can use it, once, for up to 30 days | Single use, expiry, revocation, audit entry for whoever accepted. Emailing invitations is later work |
 | Customer code escapes into the platform | Avoided by design | Customer code runs in customer-operated workers, never in ours |
 | Container breakout as root | Partial (S-14): runs as `node` | Non-root user, read-only filesystem, dropped capabilities (M0 user, M5 rest) |
 | Crash switch through environment | Mitigated (S-05) | Remove evaluation hooks from the production entry point (M0) |

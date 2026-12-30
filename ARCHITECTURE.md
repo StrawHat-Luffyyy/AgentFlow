@@ -139,6 +139,7 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** AgentFlow validates tokens and does not issue OAuth tokens itself. Self-hosted installations configure any standards-compliant OIDC provider or use API keys only.
 **Reason.** Building an authorisation server is high-risk work that does not differentiate the product.
+**Status.** Sign-in through one provider per installation exists since migration 0026: authorization code flow with PKCE, state and nonce, through `openid-client`. An account is found by the provider's permanent subject and never by email address, because an address can change hands. Checking a provider's access tokens on API requests is later work, with MCP.
 **Open.** The provider for a hosted service may cost money and needs the owner's approval.
 
 ### Decision 8: API keys
@@ -182,6 +183,15 @@ Each entry records the choice, the reason, and what would change it.
 **API keys.** A key stands for whoever issued it and whoever held the key it replaced, back to the first. If the starter and the decider have anyone in common, the decision is refused.
 **Limit.** It compares accounts and keys, not people. Someone with a second account, or a key another person gave them, can still approve their own run.
 **Status.** Exists since migration 0025. `workflow_runs.started_by` records the starter and cannot change. Runs from before it have no known starter, so nobody can decide their approvals while the rule is on. `decideApproval` checks the rule in the transaction that records the decision, and a refusal goes to the audit log.
+
+### Decision 13: Accounts and email
+
+**Choice.** Sign-up, email and sign-in through a provider are separate switches, all off by default. Email is sent over SMTP. Someone signing up gives only an address, and chooses the password from the link sent to it.
+**Reason.** If the password were chosen first, a stranger could prepare an account under someone else's address and wait for its owner to confirm it. SMTP works with any provider, so it does not decide the one for a hosted service.
+**Spending.** An account made by sign-up owns an organisation, and its runs use the operator's provider keys. Sign-up therefore refuses to start without a daily token limit. That limit is per environment; nothing caps all accounts together.
+**Without email.** The operator prints a reset link with `pnpm reset-password`.
+**Delivery.** Emails are sent after the request is answered, so that its timing does not tell whether an account exists. One that fails is logged and not retried; the person asks again.
+**Status.** Exists since migration 0026. Limits on emails and password checks count per API process.
 
 ## 6. Data model additions
 

@@ -1,8 +1,11 @@
-import { Eye, EyeOff, Lock, User } from "lucide-react";
-import { useState, type FormEvent } from "react";
-import { Navigate, useLocation } from "react-router";
-import { ApiError } from "../api.js";
-import { BrandMark, Button, Field, IconButton, InlineAlert, Input } from "../design/index.js";
+import { User } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router";
+import { ApiError, api, type SignInMethods } from "../api.js";
+import { AuthLayout, authLinkClass } from "../components/AuthLayout.js";
+import { PasswordInput } from "../components/PasswordInput.js";
+import { Button, Field, InlineAlert, Input } from "../design/index.js";
+import { providerNotice } from "../lib/provider-notice.js";
 import { useSession } from "../lib/session.js";
 
 function signInError(cause: unknown): string {
@@ -20,9 +23,13 @@ export function LoginPage() {
   const location = useLocation();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [revealed, setRevealed] = useState(false);
+  const [methods, setMethods] = useState<SignInMethods | null>(null);
+  const [params] = useSearchParams();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Without an answer the page offers the password alone, which always works.
+  useEffect(() => { api.signInMethods().then(setMethods, () => undefined); }, []);
 
   const from = (location.state as { from?: string } | null)?.from ?? "/runs";
   if (principal) return <Navigate to={from} replace />;
@@ -41,42 +48,42 @@ export function LoginPage() {
     }
   }
 
-  const message = error ?? notice;
+  async function goToProvider() {
+    setBusy(true);
+    setError(null);
+    try {
+      window.location.assign((await api.startProviderSignIn()).url);
+    } catch (cause) {
+      setError(cause instanceof ApiError && cause.status === 429 ? signInError(cause) : "The provider could not be reached. Try again shortly.");
+      setBusy(false);
+    }
+  }
+
+  const outcome = params.get("provider");
+  const failure = error ?? (outcome && providerNotice(outcome, methods?.provider?.name ?? ""));
+  const message = failure ?? notice;
   return (
-    <main className="relative grid min-h-svh place-items-center bg-background px-6 py-12">
-      {/* A soft monochrome floor under the card, echoing the framed preview on the public site. */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-[radial-gradient(60%_80%_at_50%_100%,color-mix(in_oklab,var(--foreground)_10%,transparent),transparent)]" />
-      <div className="relative flex w-full max-w-[380px] flex-col gap-6">
-        <div className="flex items-center justify-center gap-2 text-[17px] font-semibold tracking-[-0.03em]"><BrandMark size={28} /><span className="leading-none"><span className="text-foreground">Agent</span><span className="text-muted-foreground">Flow</span></span></div>
-        <section className="flex flex-col gap-6 rounded-2xl border border-border bg-card p-7 shadow-frame" aria-labelledby="sign-in-title">
-          <header className="flex flex-col gap-1.5">
-            <h1 id="sign-in-title" className="type-display text-[28px]">Sign in</h1>
-            <p className="text-[13px] leading-relaxed text-muted-foreground">Operate durable agent workflows: inspect runs, recover failures, approve publications.</p>
-          </header>
-          <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
-            {message && <InlineAlert tone={error ? "danger" : "warning"}>{message}</InlineAlert>}
-            <Field label="Username" htmlFor="username">
-              <Input id="username" autoComplete="username" required spellCheck={false} autoCapitalize="off"
-                className="h-9" leading={<User size={16} />} value={username} disabled={busy} invalid={Boolean(error)}
-                onChange={(event) => setUsername(event.target.value)} />
-            </Field>
-            <Field label="Password" htmlFor="password">
-              <Input id="password" type={revealed ? "text" : "password"} autoComplete="current-password" required
-                className="h-9 pr-1" leading={<Lock size={16} />} value={password} disabled={busy} invalid={Boolean(error)}
-                onChange={(event) => setPassword(event.target.value)}
-                trailing={(
-                  <IconButton size="sm" label={revealed ? "Hide password" : "Show password"} onClick={() => setRevealed((value) => !value)}>
-                    {revealed ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </IconButton>
-                )} />
-            </Field>
-            <Button type="submit" variant="primary" loading={busy} disabled={!username.trim() || !password} className="mt-1 h-9 w-full">
-              {busy ? "Signing in…" : "Sign in"}
-            </Button>
-          </form>
-        </section>
-        <p className="text-center text-xs text-muted-foreground">Sessions use an HTTP-only cookie. Bearer tokens are for the CLI and integrations.</p>
-      </div>
-    </main>
+    <AuthLayout title="Sign in" description="Operate durable agent workflows: inspect runs, recover failures, approve publications."
+      footer={methods?.signUp ? <>No account yet? <Link to="/sign-up" className={authLinkClass}>Create one</Link></>
+        : "Sessions use an HTTP-only cookie. Bearer tokens are for the CLI and integrations."}>
+      <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
+        {message && <InlineAlert tone={failure ? "danger" : "warning"}>{message}</InlineAlert>}
+        <Field label={methods?.passwordReset ? "Username or email" : "Username"} htmlFor="username">
+          <Input id="username" autoComplete="username" required spellCheck={false} autoCapitalize="off"
+            className="h-9" leading={<User size={16} />} value={username} disabled={busy} invalid={Boolean(error)}
+            onChange={(event) => setUsername(event.target.value)} />
+        </Field>
+        <Field label="Password" htmlFor="password"
+          action={methods?.passwordReset && <Link to="/forgot-password" className="rounded-sm text-xs text-muted-foreground underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Forgot password?</Link>}>
+          <PasswordInput id="password" autoComplete="current-password" value={password} onChange={setPassword} disabled={busy} invalid={Boolean(error)} />
+        </Field>
+        <Button type="submit" variant="primary" loading={busy} disabled={!username.trim() || !password} className="mt-1 h-9 w-full">
+          {busy ? "Signing in…" : "Sign in"}
+        </Button>
+        {methods?.provider && (
+          <Button className="h-9 w-full" disabled={busy} onClick={() => void goToProvider()}>Continue with {methods.provider.name}</Button>
+        )}
+      </form>
+    </AuthLayout>
   );
 }

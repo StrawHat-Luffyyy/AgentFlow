@@ -358,10 +358,27 @@ export const changeMemberSchema = z.object({ role: roleSchema, reviewerRoles: re
 
 export const acceptInvitationSchema = z.object({ token: z.string().regex(/^afi_[a-f0-9]{64}$/) }).strict();
 
+const newPasswordSchema = z.string().min(12, "At least 12 characters").max(1_000);
+
 export const createAccountSchema = acceptInvitationSchema.extend({
   username: z.string().regex(/^[A-Za-z0-9._@+-]{3,100}$/, "3 to 100 letters, digits or . _ @ + -"),
-  password: z.string().min(12).max(1_000),
+  password: newPasswordSchema,
 }).strict();
+
+/** An address is also its account's username, hence the length. */
+const emailSchema = z.string().trim().toLowerCase().max(100).pipe(z.email());
+const accountTokenSchema = z.string().regex(/^aft_[a-f0-9]{64}$/, "The link is incomplete");
+const currentPasswordSchema = z.string().min(1).max(1_000);
+
+export const signUpSchema = z.object({ email: emailSchema }).strict();
+/** `login`: a username or a confirmed address. */
+export const requestPasswordResetSchema = z.object({ login: z.string().trim().min(1).max(100) }).strict();
+/** Completes a sign-up or a reset with the token from the emailed link. */
+export const choosePasswordSchema = z.object({ token: accountTokenSchema, password: newPasswordSchema }).strict();
+export const changePasswordSchema = z.object({ currentPassword: currentPasswordSchema, newPassword: newPasswordSchema }).strict();
+export const changeEmailSchema = z.object({ email: emailSchema, currentPassword: currentPasswordSchema }).strict();
+export const confirmEmailSchema = z.object({ token: accountTokenSchema }).strict();
+export const confirmPasswordSchema = z.object({ currentPassword: currentPasswordSchema }).strict();
 
 export const createApiKeySchema = z.object({
   name: z.string().trim().min(1).max(100),

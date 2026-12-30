@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 export const E2E_API_PORT = 3100;
 export const E2E_WEB_PORT = 4180;
+/** The stack's stand-ins for a mail server and an identity provider. */
+export const E2E_SMTP_PORT = 3125;
+export const E2E_OIDC_PORT = 3126;
 export const E2E_BASE_URL = `http://localhost:${E2E_WEB_PORT}`;
 export const E2E_ADMIN_USERNAME = "admin";
 
@@ -14,6 +19,9 @@ export function adminPassword(): string {
   return process.env.E2E_ADMIN_PASSWORD;
 }
 
+/** Where the stack writes the emails it receives, one JSON object a line. */
+export const mailFile = () => join(tmpdir(), "agentflow-e2e-mail.jsonl");
+
 export function e2eEnvironment(): Record<string, string> {
   return {
     NODE_ENV: "test",
@@ -23,6 +31,14 @@ export function e2eEnvironment(): Record<string, string> {
     AGENTFLOW_WEB_URL: E2E_BASE_URL,
     AGENTFLOW_ADMIN_USERNAME: E2E_ADMIN_USERNAME,
     AGENTFLOW_ADMIN_PASSWORD: adminPassword(),
+    AGENTFLOW_SIGN_UP: "password,oidc",
+    AGENTFLOW_MAX_DAILY_TOKENS: "1000000",
+    AGENTFLOW_SMTP_URL: `smtp://127.0.0.1:${E2E_SMTP_PORT}`,
+    AGENTFLOW_MAIL_FROM: "AgentFlow <no-reply@example.com>",
+    AGENTFLOW_OIDC_ISSUER: `http://127.0.0.1:${E2E_OIDC_PORT}`,
+    AGENTFLOW_OIDC_CLIENT_ID: "agentflow",
+    AGENTFLOW_OIDC_CLIENT_SECRET: "e2e",
+    AGENTFLOW_OIDC_NAME: "Test ID",
     // Short leases so a crashed worker's step is re-dispatched within seconds.
     OPERATION_LEASE_MS: "4000",
     LEASE_HEARTBEAT_MS: "1000",

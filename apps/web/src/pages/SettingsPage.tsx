@@ -1,5 +1,6 @@
 import { LogOut } from "lucide-react";
 import { Badge, Button, Card, KeyValue, SegmentedControl, useTheme, type ThemePreference } from "../design/index.js";
+import { AccountCard } from "../components/AccountCard.js";
 import { useSession } from "../lib/session.js";
 import { useBreadcrumbs } from "../shell/AppShell.js";
 import { PageHeader, pageClass } from "./common.js";
@@ -19,7 +20,7 @@ export function SettingsPage() {
 
   return (
     <div className={`${pageClass} max-w-[760px]`}>
-      <PageHeader title="Settings" description="Appearance for this browser, and the session you are signed in with." />
+      <PageHeader title="Settings" description="Appearance for this browser, your account, and the session you are signed in with." />
       <Card title="Appearance" meta="Saved in this browser">
         <SegmentedControl<ThemePreference>
           label="Theme"
@@ -32,6 +33,7 @@ export function SettingsPage() {
           ]}
         />
       </Card>
+      <AccountCard />
       <Card title="Session" actions={<Button variant="secondary" size="sm" icon={<LogOut size={16} />} onClick={signOut}>Sign out</Button>}>
         <KeyValue items={[
           { label: "Signed in as", value: principal?.username ?? principal?.id ?? "—" },

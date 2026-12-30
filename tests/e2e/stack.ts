@@ -6,11 +6,15 @@
 // dies, a normal replacement worker starts, like the evaluation supervisor. Used to capture a
 // crash-recovered run for the README screenshots.
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, rmSync } from "node:fs";
 import { createDatabase, migrate } from "@agentflow/db";
 import { queueName } from "@agentflow/shared";
 import { Queue } from "bullmq";
 import { redisConnection } from "../../apps/api/src/redis.ts";
-import { e2eEnvironment } from "./env.ts";
+import { startOidcProvider } from "../support/oidc-provider.ts";
+import { startSmtpSink } from "../support/smtp-sink.ts";
+import { E2E_OIDC_PORT, E2E_SMTP_PORT, e2eEnvironment, mailFile } from "./env.ts";
 
 const environment = e2eEnvironment();
 const databaseUrl = environment.DATABASE_URL;
@@ -67,6 +71,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { 
 process.on("exit", stopAll);
 
 await prepareDatabase();
+rmSync(mailFile(), { force: true });
+await startSmtpSink((mail) => appendFileSync(mailFile(), `${JSON.stringify(mail)}\n`), E2E_SMTP_PORT);
+(await startOidcProvider(E2E_OIDC_PORT)).next = { sub: randomUUID() };
 start("api", "apps/api/src/main.ts");
 const faultPlan = process.env.E2E_FAULT_PLAN;
 if (faultPlan) {

@@ -1,10 +1,12 @@
 import { ensureAdminUser, readCredentials } from "./auth.js";
 import { telemetry } from "./instrumentation.js";
-import { allowedModels, databaseOptions, limitDefaults, loadConfig, trustedProxies } from "@agentflow/config";
+import { accountOptions, allowedModels, databaseOptions, limitDefaults, loadConfig, trustedProxies } from "@agentflow/config";
 import { createDatabase, migrate } from "@agentflow/db";
 import { modelPriceTableSchema, queueName } from "@agentflow/shared";
 import { Queue } from "bullmq";
 import { createApp } from "./app.js";
+import { smtpMailer } from "./mailer.js";
+import { createOidcClient } from "./oidc.js";
 import { createOutboxDispatcher } from "./outbox.js";
 import { redisConnection } from "./redis.js";
 import { playwrightReportRenderer } from "./report-pdf.js";
@@ -15,6 +17,9 @@ const credentials = readCredentials();
 if (credentials.length === 0 && !config.AGENTFLOW_ADMIN_PASSWORD) {
   throw new Error("Configure AGENTFLOW_AUTH_CREDENTIALS or AGENTFLOW_ADMIN_PASSWORD before starting the API");
 }
+// Report PDFs and links in emails open the console; outside production it defaults to the Vite dev server.
+const webUrl = config.AGENTFLOW_WEB_URL ?? (config.NODE_ENV === "production" ? undefined : "http://localhost:4173");
+const accounts = accountOptions(config, webUrl);
 const database = createDatabase(config.DATABASE_URL, databaseOptions(config));
 await migrate(database);
 await ensureAdminUser(database, config.AGENTFLOW_ADMIN_PASSWORD, config.AGENTFLOW_ADMIN_USERNAME);
@@ -33,13 +38,17 @@ const scheduler = createRecoveryScheduler(
   queue,
 );
 const modelPrices = modelPriceTableSchema.parse(config.AGENTFLOW_MODEL_PRICES ?? {});
-// Report PDFs render the console's print route; outside production it defaults to the Vite dev server.
-const webUrl = config.AGENTFLOW_WEB_URL ?? (config.NODE_ENV === "production" ? undefined : "http://localhost:4173");
 const models = allowedModels(config);
 const trustProxy = trustedProxies(config);
 const app = createApp(database, queue, credentials, {
   modelPrices,
   reportPdf: playwrightReportRenderer(webUrl),
+  accounts: {
+    signUp: accounts.signUp,
+    ...(accounts.webUrl ? { webUrl: accounts.webUrl } : {}),
+    ...(accounts.smtp ? { mailer: smtpMailer(accounts.smtp) } : {}),
+    ...(accounts.oidc ? { oidc: { client: createOidcClient(accounts.oidc), name: accounts.oidc.name } } : {}),
+  },
   requestsPerMinute: config.AGENTFLOW_MAX_REQUESTS_PER_MINUTE,
   runLimits: {
     ...defaults,

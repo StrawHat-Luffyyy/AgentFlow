@@ -2,7 +2,7 @@
 
 ## Current status
 
-AgentFlow is pre-release software. **Do not expose it to the public internet or share one instance between parties who do not trust each other.** Limits are basic, one tenant's backlog can delay another's runs, and a person with an account cannot change or reset their own password. This notice will be removed when milestone M2 in [ROADMAP.md](ROADMAP.md) is complete and its security tests pass.
+AgentFlow is pre-release software. **Do not expose it to the public internet or share one instance between parties who do not trust each other.** The features of milestone M2 in [ROADMAP.md](ROADMAP.md) exist and their security tests pass, but nothing caps what all accounts together can spend, and there are no production deployment files yet. The owner decides when to remove this notice.
 
 There are no supported release versions yet. Fixes land on `main`.
 
@@ -26,7 +26,8 @@ These steps reduce risk. They do not make the current version safe for untrusted
 4. Run `apps/worker/src/main.ts`, never `packages/evaluation/src/worker-main.ts`, which can kill itself on purpose.
 5. Lower `AGENTFLOW_MAX_RUN_TOKENS`, `AGENTFLOW_MAX_OPEN_RUNS` and `AGENTFLOW_MAX_REQUESTS_PER_MINUTE` to what you need, and set a spending limit in your model provider's own console. AgentFlow does not cap total spend.
 6. Treat one instance as one trust zone. Use separate instances for separate customers.
-7. Keep `.env` out of version control and images. Changing the admin password and restarting the API signs every session out.
+7. Keep `.env` out of version control and images. Changing the admin password and restarting the API signs that account's sessions out and disconnects its single sign-on.
+8. Leave `AGENTFLOW_SIGN_UP` empty unless strangers should be able to start runs at your expense. If you turn it on, set `AGENTFLOW_SIGN_UP_DOMAINS`.
 
 ## What the design protects
 

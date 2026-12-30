@@ -2,7 +2,8 @@ import { asTenant, type Queryable, type TenantScope } from "./core.js";
 
 /** Access and administration. What a run did is in `audit_events` instead. */
 export type AuditAction =
-  | "SIGN_IN" | "SIGN_IN_FAILED" | "SIGN_OUT" | "PASSWORD_CHANGED" | "ACCESS_DENIED"
+  | "SIGN_IN" | "SIGN_IN_FAILED" | "SIGN_OUT" | "PASSWORD_CHANGED" | "PASSWORD_RESET_REQUESTED" | "ACCESS_DENIED"
+  | "ACCOUNT_CREATED" | "EMAIL_CHANGED" | "IDENTITY_CONNECTED" | "IDENTITY_DISCONNECTED"
   | "MEMBER_INVITED" | "INVITATION_REVOKED" | "MEMBER_JOINED" | "MEMBER_CHANGED" | "MEMBER_REMOVED"
   | "LIMITS_CHANGED"
   | "API_KEY_CREATED" | "API_KEY_ROTATED" | "API_KEY_REVOKED" | "API_KEY_REFUSED";
