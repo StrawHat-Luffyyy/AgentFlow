@@ -6,16 +6,16 @@ Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update th
 
 | | |
 |---|---|
-| Phase | M0 complete. M1 implemented, in review. M2 started, on a branch stacked on M1 |
+| Phase | M0 and M1 merged. M2 in progress, in review as [pull request 10](https://github.com/StrawHat-Luffyyy/AgentFlow/pull/10) |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge M1. In M2: email and password sign-up, OIDC sign-in, and changing or resetting a password |
+| Next | Merge the M2 pull request. Still to do in M2: email and password sign-up, OIDC sign-in, and changing or resetting a password |
 
 ## Milestones
 
 | Milestone | State |
 |---|---|
 | M0 Safe foundation | Done |
-| M1 Dependable at load | Code complete, targets measured. The one missed target, delay behind another tenant's backlog, is met since M2 |
+| M1 Dependable at load | Merged, targets measured. The one missed target, delay behind another tenant's backlog, is met since M2 |
 | M2 Tenants and identity | In progress, see below |
 | M3 Developer platform | Not started |
 | M4 MCP server | Not started |
@@ -122,6 +122,7 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-29:** M0 merged as `9df6915`. Published the audit and threat model, which were held back until the fixes were on `main`.
 - **2026-12-29:** The owner chose Apache-2.0. Added LICENSE and THIRD_PARTY_NOTICES.
 - **2026-12-29:** M1 implemented. Added the load and fault harness (`pnpm eval:load`) and recorded its first results.
+- **2026-12-29:** M1 merged as `237423f`.
 - **2026-12-29:** M2 started with the tenancy schema (migration 0020). The backfill was rehearsed on a copy of a development database: 9 workflows and 23 runs, every existing column unchanged.
 - **2026-12-29:** Added API keys with scopes, and the audit log (migration 0021).
 - **2026-12-29:** Added row-level security (migration 0022). Measuring it found the count behind the run list reading every counted run from the table; the index now covers that.
