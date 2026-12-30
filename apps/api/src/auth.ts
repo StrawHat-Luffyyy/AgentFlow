@@ -1,8 +1,8 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import type { RequestHandler } from "express";
-import { withTransaction, type Database } from "@agentflow/db";
-import { authenticateApiKey, isApiKeyToken, personalTenant, recordAudit, type TenantScope } from "@agentflow/runtime";
+import { withTransaction, type Database, type Transaction } from "@agentflow/db";
+import { authenticateApiKey, isApiKeyToken, membershipIn, personalTenant, recordAudit, type TenantScope } from "@agentflow/runtime";
 import { apiScopes, type ApiScope } from "@agentflow/shared";
 import { z } from "zod";
 import { createConcurrencyLimiter, createRateLimiter } from "./limiter.js";
@@ -16,14 +16,27 @@ export const credentialSchema = z.object({
 });
 export type Credential = z.infer<typeof credentialSchema>;
 
+type Queryable = Pick<Database | Transaction, "query">;
+
 export interface AuthenticatedPrincipal {
   id: string;
   /** For an API key, the reviewer roles it holds. */
   roles: string[];
   username?: string;
   scopes: readonly ApiScope[];
-  /** Set for an API key, which belongs to one environment. Anyone else acts in their personal one. */
+  /** Set for an API key, which belongs to one environment, and for a member of someone else's. */
   tenant?: TenantScope;
+  /**
+   * Set for an account made from an invitation: where it acts unless it asks for another environment.
+   * It has no personal environment, and so may do nothing where it is not a member.
+   */
+  homeEnvironmentId?: string;
+}
+
+/** Where a person's sign-ins are recorded. Null for an account whose organisation removed it. */
+export async function homeTenant(database: Queryable, user: { id: string; homeEnvironmentId: string | null }): Promise<TenantScope | null> {
+  if (!user.homeEnvironmentId) return personalTenant(database, user.id);
+  return (await membershipIn(database, user.id, user.homeEnvironmentId))?.tenant ?? null;
 }
 
 /**
@@ -256,9 +269,9 @@ export function authenticationMiddleware(
         id: string;
         username: string;
         roles: string[];
-        expires_at: Date;
+        home_environment_id: string | null;
       }>(
-        `SELECT u.id, u.username, u.roles, s.expires_at
+        `SELECT u.id, u.username, u.roles, u.home_environment_id
          FROM web_sessions s
          JOIN web_users u ON u.id = s.user_id
          WHERE s.id = $1 AND s.expires_at > NOW()`,
@@ -270,7 +283,8 @@ export function authenticationMiddleware(
           id: user.id,
           roles: user.roles,
           username: user.username,
-          scopes: ownerScopes(user.roles),
+          scopes: user.home_environment_id ? [] : ownerScopes(user.roles),
+          ...(user.home_environment_id ? { homeEnvironmentId: user.home_environment_id } : {}),
         } satisfies AuthenticatedPrincipal;
         return next();
       }

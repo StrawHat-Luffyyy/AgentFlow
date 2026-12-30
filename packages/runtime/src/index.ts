@@ -111,7 +111,6 @@ export { claimedWork, lockClaim, type ClaimIdentity } from "./fence.js";
 export {
   type ApiKey,
   type ApiKeyCheck,
-  type ApiKeyGrant,
   authenticateApiKey,
   createApiKey,
   isApiKeyToken,
@@ -119,4 +118,19 @@ export {
   revokeApiKey,
   rotateApiKey,
 } from "./api-keys.js";
+export { type Grant, type MemberRole } from "./grants.js";
+export {
+  type Invitation,
+  type Member,
+  acceptInvitation,
+  assertInvitationOpen,
+  changeMember,
+  createInvitation,
+  listInvitations,
+  listMembers,
+  listOrganizations,
+  membershipIn,
+  removeMember,
+  revokeInvitation,
+} from "./members.js";
 export { type AuditAction, type AuditActor, type AuditEntry, listAuditLog, recordAudit } from "./audit-log.js";

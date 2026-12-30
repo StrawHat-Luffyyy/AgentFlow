@@ -2,7 +2,7 @@
 
 ## Current status
 
-AgentFlow is pre-release software. **Do not expose it to the public internet or share one instance between parties who do not trust each other.** Limits are basic, one tenant's backlog can delay another's runs, and there are no per-user accounts. This notice will be removed when milestone M2 in [ROADMAP.md](ROADMAP.md) is complete and its security tests pass.
+AgentFlow is pre-release software. **Do not expose it to the public internet or share one instance between parties who do not trust each other.** Limits are basic, one tenant's backlog can delay another's runs, and a person with an account cannot change or reset their own password. This notice will be removed when milestone M2 in [ROADMAP.md](ROADMAP.md) is complete and its security tests pass.
 
 There are no supported release versions yet. Fixes land on `main`.
 

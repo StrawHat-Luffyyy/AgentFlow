@@ -647,7 +647,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 - **Public:** `/health`, `/ready`, `/auth/login`, `/auth/logout`.
 - **Everything else:** needs `Authorization: Bearer <token>` or the `agentflow_session` cookie. The token is a configured credential or an API key.
 - **Scopes:** a route answers `403 FORBIDDEN` unless the caller holds the scope it needs. Configured credentials and console users hold all of them, except `effects:reconcile`, which takes the `operator` role.
-- **Tenant scoping:** workflows, runs, approvals and tool executions belong to one environment of one organisation; another tenant's resource answers `404 NOT_FOUND`. PostgreSQL row-level security enforces the same boundary beneath the application's own checks. Today each caller acts in the single environment of a personal organisation, created on first use.
+- **Tenant scoping:** workflows, runs, approvals and tool executions belong to one environment of one organisation; another tenant's resource answers `404 NOT_FOUND`. PostgreSQL row-level security enforces the same boundary beneath the application's own checks. A configured credential or the console administrator owns a personal organisation, created on first use, and can invite others into it. A member acts in someone else's by naming its environment in the `X-AgentFlow-Environment` header (`GET /organizations` lists the ids). An account made from an invitation starts in the organisation that invited it and has none of its own.
 
 | Method & path | Purpose / notes |
 |---|---|
@@ -659,7 +659,15 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `POST /api-keys` · `GET /api-keys` | Issue a key: `{name, role or scopes, reviewerRoles?, expiresAt?}`. Roles: `viewer`, `developer`, `operator`, `reviewer`, `admin`. The answer's `token` is shown only once. Nobody can grant more than they hold · list the environment's keys, without secrets. Both need `keys:manage`. |
 | `POST /api-keys/:id/rotate` | Replace a key with one that grants the same: `{overlapMs?}` is how long the old one keeps working (default one day, at most seven, `0` = not at all). Needs `keys:manage`. |
 | `DELETE /api-keys/:id` | Revoke a key from the next request on. Keys it created stay valid. Needs `keys:manage`. |
-| `GET /audit-log` | Sign-ins, refused requests and key changes in the environment, newest first: `limit`, `cursor`. Needs `audit:read`. |
+| `GET /organizations` | Where the caller can act: each organisation with their role and its environments, and the current one. Not for API keys. |
+| `POST /invitations` · `GET /invitations` | Invite someone: `{name, role, reviewerRoles?, expiresInMs?}` (default a week, at most 30 days). `name` is a note on whom it is for. The answer's `token` is shown only once and works once; pass it on yourself, as AgentFlow sends no email. Nobody can grant more than they hold · list the open ones. Both need `members:manage`. |
+| `DELETE /invitations/:id` | Revoke an open invitation. Needs `members:manage`. |
+| `POST /auth/accept-invitation` | Create an account from an invitation: `{token, username, password}`, password of at least 12 characters. Needs no login; sign in afterwards. |
+| `POST /invitations/accept` | Accept with a login that already exists: `{token}`. Not for API keys. |
+| `GET /members` | The owner and the members. Needs `members:manage`. |
+| `PATCH /members/:id` | Change a member: `{role, reviewerRoles}`, both required. If that takes something away, invitations they left open are revoked and `activeKeys` names the API keys they created that still work. Needs `members:manage`. |
+| `DELETE /members/:id` | Remove a member from the next request on, with the same answer. `?revokeKeys=true` revokes those keys as well. Needs `members:manage`. |
+| `GET /audit-log` | Sign-ins, refused requests, and changes to keys and members in the environment, newest first: `limit`, `cursor`. Needs `audit:read`. |
 | `GET /runtime/providers` | Providers advertised by workers in the last 30 s. Advisory only. |
 | `GET /reference-corpora/cloud-comparison-v1` | The fixed corpus manifest. |
 | `POST /reference-workflows/cloud-comparison` | Ensures the reference workflow version: `{mode: "scripted"\|"live", provider?, model?, reviewerRole?, approvalExpiresAfterMs?, context: "minimal"\|"full"}`. `201` when created, `200` when it already existed. |

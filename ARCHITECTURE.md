@@ -98,7 +98,7 @@ Each entry records the choice, the reason, and what would change it.
 **Reason.** A separate workspace level between organisation and project was considered. It adds permission rules without a distinct need, so a project fills that role. The columns are repeated on child tables so that access checks and indexes do not need joins.
 **Enforcement.** Data-access functions require a `TenantContext`. PostgreSQL row-level security is the second layer: each request's transaction takes a role that cannot bypass it and names its tenant, both with `SET LOCAL`. The worker, dispatcher and scheduler work across tenants as the role that owns the tables. One login serves both, so self-hosting needs no second connection string. The cost of that choice: this layer catches a missing tenant predicate, not an attacker who can run SQL of their own, who could reset the role.
 **Migration.** Additive. Each existing `owner_id` becomes a personal organisation with one project and one environment. `owner_id` stays until a later release.
-**Status.** The three levels, the columns, the backfill and `TenantScope` (the name used in code) exist since migration 0020. A trigger copies the columns from the parent row, so no insert can name another tenant and a process of the previous version writes correct rows during an upgrade. Row-level security exists since migration 0022. Members and invitations do not exist yet: every caller still has a personal organisation of their own.
+**Status.** The three levels, the columns, the backfill and `TenantScope` (the name used in code) exist since migration 0020. A trigger copies the columns from the parent row, so no insert can name another tenant and a process of the previous version writes correct rows during an upgrade. Row-level security exists since migration 0022, members and invitations since 0023. Organisations cannot be created or renamed yet, and each has one project and one environment: people are invited into an existing personal organisation, whose principal is its owner. A request names another environment in the `X-AgentFlow-Environment` header. An account made from an invitation has no personal organisation, because in one it could start runs that the installation pays for.
 
 ### Decision 3: Customer code runs in customer workers
 
@@ -145,7 +145,7 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** Format `af_<env>_<id>_<secret>`. The database stores the id and a SHA-256 of the secret. Keys belong to one environment and carry scopes, an optional expiry and a last-used time. Rotation permits two active keys.
 **Reason.** The secret is long and random, so a fast hash is appropriate. The prefix allows secret scanning. `AGENTFLOW_AUTH_CREDENTIALS` remains as a bootstrap method for self-hosting.
-**Status.** Keys exist since migration 0021. The roles below exist as named sets of scopes for keys, except Owner. Members cannot be given a role yet. Reviewer reads every run in its environment, not only those awaiting review, and also needs the reviewer role that the approval step names.
+**Status.** Keys exist since migration 0021. The roles below exist as named sets of scopes for keys and members. Owner is not one that can be given: it is the principal of the personal organisation. Webhooks, limits, billing and organisation deletion do not exist yet. Reviewer reads every run in its environment, not only those awaiting review, and also needs the reviewer role that the approval step names.
 
 | Role | Permissions |
 |---|---|
@@ -178,7 +178,8 @@ Each entry records the choice, the reason, and what would change it.
 | Table | Purpose |
 |---|---|
 | `organizations`, `projects`, `environments` | Tenancy |
-| `users`, `memberships`, `invitations` | People and roles; `web_users` migrates in |
+| `memberships`, `invitations` | People and roles (exist since 0023) |
+| `users` | `web_users` migrates in |
 | `api_keys` | Decision 8 |
 | `audit_log` | Append-only record of access and administration, separate from run events |
 | `quotas`, `usage_daily` | Limits, and totals derived from `usage_records` |

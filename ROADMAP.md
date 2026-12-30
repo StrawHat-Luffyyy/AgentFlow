@@ -79,10 +79,10 @@ Small, independent fixes. Each begins with a failing test.
 ### M2: Tenants and identity
 
 - Organisations, projects and environments (Decision 2). Done, except that nobody can share one yet.
-- Members, invitations and roles (Decision 2).
+- Members, invitations and roles (Decision 2). Done.
 - Scoped, expiring, rotatable API keys (Decision 8). Done.
 - Row-level security as a second layer (S-11). Done.
-- Append-only audit log for sign-in, access denial, keys, members and limits (S-09, S-18). Done for the first three; the others follow with their features.
+- Append-only audit log for sign-in, access denial, keys, members and limits (S-09, S-18). Done, except for limits, which follow with their feature.
 - Per-environment quotas, concurrency and fair claiming (Decision 10, P-03).
 - Separation of duties for approvals (S-12).
 - Email and password sign-up behind a configuration switch; OIDC sign-in.

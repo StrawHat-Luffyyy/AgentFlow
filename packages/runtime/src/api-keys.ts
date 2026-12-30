@@ -3,7 +3,8 @@ import { one, withTenantTransaction, type Database } from "@agentflow/db";
 import type { ApiScope } from "@agentflow/shared";
 import { recordAudit, type AuditActor } from "./audit-log.js";
 import { asTenant, type Queryable, type TenantScope } from "./core.js";
-import { ConflictError, ForbiddenError, NotFoundError } from "./errors.js";
+import { ConflictError, NotFoundError } from "./errors.js";
+import { assertCovers, assertHolds, lockGrants, type Grant } from "./grants.js";
 
 /** `af_<environment>_<id>_<secret>`: recognisable to secret scanners, and the id is not secret. */
 const tokenPattern = /^af_[a-z0-9-]+_([a-f0-9]{16})_([a-f0-9]{64})$/;
@@ -11,12 +12,6 @@ export const isApiKeyToken = (token: string): boolean => token.startsWith("af_")
 
 /** The secret has 256 random bits, so a fast hash is enough. */
 const hashSecret = (secret: string) => createHash("sha256").update(secret).digest();
-
-export interface ApiKeyGrant {
-  scopes: readonly ApiScope[];
-  /** Roles of approval steps it may decide, given `approvals:decide`. */
-  reviewerRoles: readonly string[];
-}
 
 export interface ApiKey {
   id: string;
@@ -34,18 +29,9 @@ export interface ApiKey {
 const columns = `id, name, scopes, reviewer_roles AS "reviewerRoles", created_by AS "createdBy", created_at AS "createdAt",
   expires_at AS "expiresAt", last_used_at AS "lastUsedAt", revoked_at AS "revokedAt", rotated_from AS "rotatedFrom"`;
 
-/** Nobody hands out, by creating or rotating a key, more than they hold themselves. */
-function assertCovers(holder: ApiKeyGrant, grant: ApiKeyGrant): void {
-  const missing = [
-    ...grant.scopes.filter((scope) => !holder.scopes.includes(scope)),
-    ...grant.reviewerRoles.filter((role) => !holder.reviewerRoles.includes(role)).map((role) => `reviewer role ${role}`),
-  ];
-  if (missing.length > 0) throw new ForbiddenError(`You do not hold what this key would grant: ${missing.join(", ")}`);
-}
-
 async function insertKey(
   database: Queryable, tenant: TenantScope, createdBy: string,
-  input: ApiKeyGrant & { name: string; expiresAt: Date | null; rotatedFrom?: string },
+  input: Grant & { name: string; expiresAt: Date | null; rotatedFrom?: string },
 ): Promise<{ key: ApiKey; token: string }> {
   const environment = await one<{ name: string }>(database, "SELECT name FROM environments WHERE id = $1", [tenant.environmentId]);
   const id = randomBytes(8).toString("hex");
@@ -63,11 +49,13 @@ async function insertKey(
 
 /** Issues a key. `token` is returned here and never again. */
 export async function createApiKey(
-  database: Database, tenant: TenantScope, actor: AuditActor & { id: string }, holder: ApiKeyGrant,
-  input: ApiKeyGrant & { name: string; expiresAt: Date | null },
+  database: Database, tenant: TenantScope, actor: AuditActor & { id: string }, holder: Grant,
+  input: Grant & { name: string; expiresAt: Date | null },
 ) {
-  assertCovers(holder, input);
   return withTenantTransaction(database, tenant.environmentId, async (transaction) => {
+    const current = await lockGrants(transaction, tenant, actor.id, holder);
+    assertHolds(current, "keys:manage");
+    assertCovers(current, input);
     const issued = await insertKey(transaction, tenant, actor.id, input);
     await recordAudit(transaction, tenant, actor, {
       action: "API_KEY_CREATED", target: `key:${issued.key.id}`,
@@ -88,10 +76,12 @@ export const listApiKeys = asTenant(async (database, tenant): Promise<ApiKey[]> 
  * `overlapMs`, so that its users can switch without an interruption.
  */
 export async function rotateApiKey(
-  database: Database, tenant: TenantScope, actor: AuditActor & { id: string }, holder: ApiKeyGrant,
+  database: Database, tenant: TenantScope, actor: AuditActor & { id: string }, holder: Grant,
   keyId: string, overlapMs: number,
 ) {
   return withTenantTransaction(database, tenant.environmentId, async (transaction) => {
+    const current = await lockGrants(transaction, tenant, actor.id, holder);
+    assertHolds(current, "keys:manage");
     const found = await transaction.query<ApiKey & { usable: boolean; replaced: boolean }>(
       `SELECT ${columns}, revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AS usable,
          EXISTS (SELECT 1 FROM api_keys newer WHERE newer.rotated_from = api_keys.id) AS replaced
@@ -100,7 +90,7 @@ export async function rotateApiKey(
     if (!old) throw new NotFoundError("API key not found");
     if (!old.usable) throw new ConflictError("A revoked or expired key cannot be rotated; create a new one");
     if (old.replaced) throw new ConflictError("This key was already rotated");
-    assertCovers(holder, old);
+    assertCovers(current, old);
     const expiresAt = old.expiresAt === null ? null : new Date(Date.now() + old.expiresAt.getTime() - old.createdAt.getTime());
     const issued = await insertKey(transaction, tenant, actor.id, { ...old, expiresAt, rotatedFrom: old.id });
     await transaction.query(
@@ -130,7 +120,7 @@ export async function revokeApiKey(database: Database, tenant: TenantScope, acto
 }
 
 export type ApiKeyCheck =
-  | { outcome: "accepted"; id: string; tenant: TenantScope; grant: ApiKeyGrant }
+  | { outcome: "accepted"; id: string; tenant: TenantScope; grant: Grant }
   /** The secret is right, but the key no longer works: worth telling its owner. */
   | { outcome: "refused"; id: string; tenant: TenantScope; reason: "REVOKED" | "EXPIRED" }
   | { outcome: "unknown" };

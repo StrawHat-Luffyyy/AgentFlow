@@ -321,7 +321,7 @@ export const createWorkflowSchema = z.object({
 
 /** What a caller may do. Every API route except the few that hold no tenant data names one. */
 export const apiScopes = [
-  "runs:read", "runs:write", "workflows:write", "approvals:decide", "effects:reconcile", "keys:manage", "audit:read",
+  "runs:read", "runs:write", "workflows:write", "approvals:decide", "effects:reconcile", "keys:manage", "members:manage", "audit:read",
 ] as const;
 export type ApiScope = (typeof apiScopes)[number];
 
@@ -335,12 +335,34 @@ export const apiRoles = {
 } as const satisfies Record<string, readonly ApiScope[]>;
 export type ApiRole = keyof typeof apiRoles;
 
+const roleSchema = z.enum(Object.keys(apiRoles) as [ApiRole, ...ApiRole[]]);
+/** Roles of approval steps the holder may decide. */
+const reviewerRolesSchema = z.array(z.string().trim().min(1).max(100)).max(20).default([]);
+
+export const createInvitationSchema = z.object({
+  /** Whom it is for. A note for the list, not checked against whoever accepts. */
+  name: z.string().trim().min(1).max(100),
+  role: roleSchema,
+  reviewerRoles: reviewerRolesSchema,
+  /** A week unless given, at most 30 days. */
+  expiresInMs: z.number().int().min(60_000).max(2_592_000_000).default(604_800_000),
+}).strict();
+
+/** Both parts, so that nothing is kept or dropped by accident. */
+export const changeMemberSchema = z.object({ role: roleSchema, reviewerRoles: reviewerRolesSchema.unwrap() }).strict();
+
+export const acceptInvitationSchema = z.object({ token: z.string().regex(/^afi_[a-f0-9]{64}$/) }).strict();
+
+export const createAccountSchema = acceptInvitationSchema.extend({
+  username: z.string().regex(/^[A-Za-z0-9._@+-]{3,100}$/, "3 to 100 letters, digits or . _ @ + -"),
+  password: z.string().min(12).max(1_000),
+}).strict();
+
 export const createApiKeySchema = z.object({
   name: z.string().trim().min(1).max(100),
-  role: z.enum(Object.keys(apiRoles) as [ApiRole, ...ApiRole[]]).optional(),
+  role: roleSchema.optional(),
   scopes: z.array(z.enum(apiScopes)).min(1).optional(),
-  /** Roles of approval steps the key may decide. */
-  reviewerRoles: z.array(z.string().trim().min(1).max(100)).max(20).default([]),
+  reviewerRoles: reviewerRolesSchema,
   expiresAt: z.coerce.date().optional(),
 }).strict().superRefine((key, context) => {
   if ((key.role === undefined) === (key.scopes === undefined)) {

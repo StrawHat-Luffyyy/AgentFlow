@@ -35,11 +35,14 @@ beforeAll(async () => {
 afterAll(() => database?.end());
 
 describe("row-level security", () => {
+  /** Limited by organisation: these have no environment_id. */
+  const byOrganisation = ["invitations", "memberships", "organizations"];
+
   it("covers every table that carries a tenant, so a new one cannot be forgotten", async () => {
     const covered = (await database.query<{ name: string }>(
       `SELECT c.relname AS name FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
        WHERE c.relrowsecurity AND p.polroles = ARRAY['agentflow_tenant'::regrole::oid] ORDER BY 1`)).rows.map((row) => row.name);
-    expect(covered).toEqual([...tables, "environments"].sort());
+    expect(covered).toEqual([...tables, ...byOrganisation, "environments"].sort());
   });
 
   it("gives the role no way to delete, and nothing outside the tenant's own tables", async () => {
@@ -50,7 +53,7 @@ describe("row-level security", () => {
          AND has_table_privilege('agentflow_tenant', c.oid, p.privilege)`)).rows;
     expect(new Set(grants.map((grant) => grant.privilege))).toEqual(new Set(["SELECT", "INSERT", "UPDATE"]));
     const readable = new Set(grants.map((grant) => grant.name));
-    expect([...readable].filter((name) => !tables.includes(name)).sort()).toEqual(["environments", "research_sources"]);
+    expect([...readable].filter((name) => !tables.includes(name)).sort()).toEqual([...byOrganisation, "environments", "research_sources"].sort());
     expect(grants.filter((grant) => ["audit_log", "audit_events"].includes(grant.name) && grant.privilege === "UPDATE")).toEqual([]);
     const role = await database.query("SELECT rolsuper, rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = 'agentflow_tenant'");
     expect(role.rows).toEqual([{ rolsuper: false, rolbypassrls: false, rolcanlogin: false }]);
@@ -64,6 +67,7 @@ describe("row-level security", () => {
       }
       expect((await transaction.query("SELECT id FROM workflow_runs")).rows).toEqual([{ id: myRun }]);
       expect((await transaction.query("SELECT id FROM environments")).rows).toEqual([{ id: mine.environmentId }]);
+      expect((await transaction.query("SELECT id FROM organizations")).rows).toEqual([{ id: mine.orgId }]);
     });
   });
 

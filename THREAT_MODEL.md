@@ -109,7 +109,9 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Threat | Status | Control |
 |---|---|---|
 | Requester approves their own request | Open (S-12) | Separation-of-duties policy (M2) |
-| Broad scopes on every credential | Partial (S-08): keys are scoped; configured credentials and console users hold nearly everything in their environment | Scoped keys, member roles (M2) |
+| Broad scopes on every credential | Mitigated (S-08): keys and members are scoped. A configured credential and the console administrator still hold nearly everything, in their own organisation only | Scoped keys, member roles |
+| Access kept after leaving an organisation | Mitigated. Membership is read on every request, and removal revokes the invitations the person left open. API keys they created keep working unless the administrator asks for them to be revoked; the answer names them | Per-request membership check, `revokeKeys` |
+| Intercepted invitation | Partial. Whoever holds the token can use it, once, for up to 30 days | Single use, expiry, revocation, audit entry for whoever accepted. Email delivery with a verified address is later work |
 | Customer code escapes into the platform | Avoided by design | Customer code runs in customer-operated workers, never in ours |
 | Container breakout as root | Partial (S-14): runs as `node` | Non-root user, read-only filesystem, dropped capabilities (M0 user, M5 rest) |
 | Crash switch through environment | Mitigated (S-05) | Remove evaluation hooks from the production entry point (M0) |

@@ -15,9 +15,9 @@ import { redisConnection } from "../../apps/api/src/redis.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgresql://agentflow:agentflow@localhost:5432/agentflow_test";
 const suffix = randomUUID().slice(0, 8);
-const tokens = { a: `tenant-a-${suffix}`, b: `tenant-b-${suffix}` };
+const tokens = { a: `tenant-a-${suffix}`, b: `tenant-b-${suffix}`, c: `tenant-c-${suffix}` };
 const roles = ["operator", "research-reviewer"];
-const credentials = (["a", "b"] as const).map((key) => ({
+const credentials = (["a", "b", "c"] as const).map((key) => ({
   id: `tenant-${key}-${suffix}`,
   tokenHash: createHash("sha256").update(tokens[key]).digest("hex"),
   roles,
@@ -38,7 +38,7 @@ let predicatesRemoved = 0;
 function sabotage(sql: string): string {
   let result = sql;
   if (removed.predicates) {
-    result = result.replace(/(?:\w+\.)?environment_id = (\$\d+)/g, (_match, parameter: string) => {
+    result = result.replace(/(?:\w+\.)?(?:environment|org)_id = (\$\d+)/g, (_match, parameter: string) => {
       predicatesRemoved += 1;
       return `${parameter}::uuid IS NOT NULL`; // still uses the parameter, as PostgreSQL requires
     });
@@ -46,7 +46,7 @@ function sabotage(sql: string): string {
   return removed.role ? result.replace("SET LOCAL ROLE agentflow_tenant;", "") : result;
 }
 
-async function call(who: "a" | "b", method: string, path: string, body?: unknown) {
+async function call(who: "a" | "b" | "c", method: string, path: string, body?: unknown) {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
     headers: { authorization: `Bearer ${tokens[who]}`, "content-type": "application/json" },
@@ -70,6 +70,7 @@ function bodyFor(path: string): unknown {
   if (path.endsWith("/decisions")) {
     return { decisionRequestId: randomUUID(), decision: "APPROVE", proposalHash: ids.proposalHash, payloadHash: ids.payloadHash };
   }
+  if (path === "/members/:id") return { role: "viewer", reviewerRoles: [] };
   if (path.endsWith("/reconcile")) return { resolution: "FAIL_FINAL" };
   return undefined;
 }
@@ -115,6 +116,11 @@ beforeAll(async () => {
 
   const issued = (await call("a", "POST", "/api-keys", { name: "tenant-a-secret", role: "viewer" })).json();
   ids["api-keys"] = issued.key.id;
+
+  const invite = async () => (await call("a", "POST", "/invitations", { name: "tenant-a-secret", role: "viewer" })).json();
+  ids.invitations = (await invite()).invitation.id;
+  const joined = await call("c", "POST", "/invitations/accept", { token: (await invite()).token });
+  ids.members = joined.json().member.id;
 
   // A tool execution awaiting reconciliation, written directly: only a crash produces one.
   const step = run.steps[0].id as string;
@@ -176,12 +182,14 @@ describe.each([
   });
 
   it("omits another tenant's resources from every list", async () => {
-    for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`, "/api-keys", "/audit-log"]) {
+    for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`, "/api-keys", "/audit-log", "/members", "/invitations", "/organizations"]) {
       const response = await call("b", "GET", path);
       expect(response.status).toBe(200);
       expect(response.text).not.toContain(runId);
       expect(response.text).not.toContain(ids.workflows);
       expect(response.text).not.toContain(ids["api-keys"]);
+      expect(response.text).not.toContain(ids.members);
+      expect(response.text).not.toContain(ids.invitations);
     }
   });
 
@@ -189,6 +197,8 @@ describe.each([
     const run = (await call("a", "GET", `/runs/${runId}`)).json();
     expect(run).toMatchObject({ lifecycle: "OPEN", control: "RUN", input: { marker: "tenant-a-secret" } });
     expect((await call("a", "GET", `/workflows/${ids.workflows}`)).json().versions).toHaveLength(1);
+    expect((await call("a", "GET", "/members")).json().members).toHaveLength(2);
+    expect((await call("a", "GET", "/invitations")).json().invitations).toHaveLength(1);
   });
 });
 

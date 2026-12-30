@@ -21,7 +21,7 @@ const plain = `keys-plain-${suffix}`;
 let database: Database, queue: Queue, app: Express, server: Server, baseUrl: string;
 
 /** What each route needs. A route missing here fails the test, so a new one has to be decided on. */
-const required: Record<string, ApiScope | "public" | "any caller"> = {
+const required: Record<string, ApiScope | "public" | "any caller" | "people"> = {
   "GET /health": "public", "GET /ready": "public", "POST /auth/login": "public", "POST /auth/logout": "public",
   "GET /me": "any caller", "GET /runtime/providers": "any caller", "GET /reference-corpora/cloud-comparison-v1": "any caller",
   "POST /reference-workflows/cloud-comparison": "workflows:write",
@@ -34,6 +34,9 @@ const required: Record<string, ApiScope | "public" | "any caller"> = {
   "POST /tool-executions/:id/reconcile": "effects:reconcile", "POST /approvals/:id/decisions": "approvals:decide",
   "GET /api-keys": "keys:manage", "POST /api-keys": "keys:manage", "POST /api-keys/:id/rotate": "keys:manage", "DELETE /api-keys/:id": "keys:manage",
   "GET /audit-log": "audit:read",
+  "POST /auth/accept-invitation": "public", "POST /invitations/accept": "people", "GET /organizations": "people",
+  "GET /members": "members:manage", "PATCH /members/:id": "members:manage", "DELETE /members/:id": "members:manage",
+  "GET /invitations": "members:manage", "POST /invitations": "members:manage", "DELETE /invitations/:id": "members:manage",
 };
 
 async function call(token: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -87,7 +90,8 @@ describe("scopes", () => {
         // Nonexistent ids and an empty body: past the scope check these answer 2xx, 400 or 404, never 403.
         const id = path.startsWith("/api-keys") ? "0".repeat(16) : randomUUID();
         const { status } = await call(token, method, path.replace(":id", id), method === "POST" ? {} : undefined);
-        const allowed = need === "any caller" || (apiRoles[role] as readonly string[]).includes(need);
+        const allowed = need === "any caller" || // "people": never a key
+           (apiRoles[role] as readonly string[]).includes(need);
         if (status === 401 || status >= 500 || (status === 403) === allowed) wrong.push(`${role}: ${route} -> ${status}`);
       }
     }

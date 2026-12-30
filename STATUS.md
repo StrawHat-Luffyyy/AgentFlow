@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-12-29, on branch `feature/m2-tenants-and-identity`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update this file in the same pull request that completes an item.
 
 ## Now
 
@@ -8,7 +8,7 @@ Last updated: 2026-12-29, on branch `feature/m2-tenants-and-identity`. Update th
 |---|---|
 | Phase | M0 complete. M1 implemented, in review. M2 started, on a branch stacked on M1 |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge M1. In M2: members and invitations |
+| Next | Merge M1. In M2: quotas and fair claiming per environment |
 
 ## Milestones
 
@@ -29,12 +29,12 @@ Last updated: 2026-12-29, on branch `feature/m2-tenants-and-identity`. Update th
 |---|---|
 | Organisations, projects, environments, tenant columns and backfill | Done |
 | Scoped, expiring, rotatable API keys (S-08) | Done in the API. The CLI and console cannot manage keys yet |
-| Members, invitations and roles (S-08) | Roles exist for API keys. Members and invitations not started |
-| Append-only audit log (S-09, S-18) | Done for sign-in, refused access and keys. No retention limit yet (M5) |
+| Members, invitations and roles (S-08) | Done in the API. No console screens yet (M6), no email, and no way to create a second organisation |
+| Append-only audit log (S-09, S-18) | Done for sign-in, refused access, keys and members. No retention limit yet (M5) |
 | Row-level security (S-11) | Done for everything a request does. The worker and scheduler work across tenants and are not restricted by it |
 | Quotas and fair claiming per environment (S-02, P-03) | Not started. The open-run limit now counts per environment |
 | Separation of duties for approvals (S-12) | Not started |
-| Sign-up and OIDC sign-in | Not started |
+| Sign-up and OIDC sign-in | Not started. Accounts come only from invitations, and a person cannot change or reset their password yet |
 
 ## Open P0 findings
 
@@ -63,6 +63,8 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 ### Behaviour changes to know about
 
 - Migration 0022 creates the PostgreSQL role `agentflow_tenant`, so the login needs `CREATEROLE` or an administrator's help once (README §13.3). It also rebuilds the index behind the run list, which blocks writes to runs while it builds (0.7 s for 200,000 runs).
+- Requests may name an environment in `X-AgentFlow-Environment`. Without it nothing changes for existing credentials and the console administrator.
+- Usernames are unique whatever their case. Migration 0023 stops if two existing ones differ only in case.
 - The request limit counts per environment, so issuing more API keys does not raise it.
 - Refused requests, dead keys and sign-ins are written to `audit_log` with the client's address. `audit_events` and `audit_log` refuse changes.
 - Migration 0020 rewrites every tenant-owned row once and locks those tables until it commits. The API applies it on start, so plan a pause on a large database. It took 38 s for 200,000 runs with 1.0 million steps and events on a laptop.
@@ -91,11 +93,11 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 ## Last verification
 
-| Check | Result on 2026-12-29 |
+| Check | Result (suites and rehearsal on 2026-12-30, the rest on 2026-12-29) |
 |---|---|
 | Typecheck | Pass |
 | Unit | 380 passed |
-| Integration | 154 passed, 6 live-provider tests skipped |
+| Integration | 169 passed, 6 live-provider tests skipped |
 | Browser | 10 passed |
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
@@ -118,3 +120,4 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-29:** M2 started with the tenancy schema (migration 0020). The backfill was rehearsed on a copy of a development database: 9 workflows and 23 runs, every existing column unchanged.
 - **2026-12-29:** Added API keys with scopes, and the audit log (migration 0021).
 - **2026-12-29:** Added row-level security (migration 0022). Measuring it found the count behind the run list reading every counted run from the table; the index now covers that.
+- **2026-12-30:** Added members and invitations (migration 0023). Accounts made from an invitation have no personal organisation, so an invited or removed person cannot start runs at the installation's expense.

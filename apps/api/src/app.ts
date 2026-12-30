@@ -3,6 +3,8 @@ import {
   addressLoginThrottle,
   authenticationMiddleware,
   createLoginThrottle,
+  hashPassword,
+  homeTenant,
   defaultLoginThrottle,
   loginThrottleKey,
   parseCookies,
@@ -30,7 +32,11 @@ import {
   runCursorPattern,
   decideApproval,
   controlRun,
+  acceptInvitation,
+  assertInvitationOpen,
+  changeMember,
   createApiKey,
+  createInvitation,
   getApprovalReviewerRole,
   getRun,
   getRunAttempts,
@@ -48,13 +54,19 @@ import {
   listApiKeys,
   listAuditLog,
   listAvailableProviders,
+  listInvitations,
+  listMembers,
+  listOrganizations,
   listPendingApprovals,
   listRuns,
   listWorkflows,
+  membershipIn,
   personalTenant,
   reconcileToolExecution,
   recordAudit,
+  removeMember,
   revokeApiKey,
+  revokeInvitation,
   rotateApiKey,
   summarizeRunUsage,
   type AuditActor,
@@ -62,8 +74,12 @@ import {
   type TenantScope,
 } from "@agentflow/runtime";
 import {
+  acceptInvitationSchema,
   approvalDecisionSchema,
+  changeMemberSchema,
+  createAccountSchema,
   createApiKeySchema,
+  createInvitationSchema,
   createRunSchema,
   createWorkflowSchema,
   createWorkflowVersionSchema,
@@ -98,10 +114,14 @@ export interface AppOptions {
   readinessTimeoutMs?: number;
 }
 
-/** The tenant every data-access call below must be given. */
+/** The tenant every data-access call below must be given. Behind `requires`, there always is one. */
 function tenantOf(response: express.Response): TenantScope {
   return response.locals.tenant as TenantScope;
 }
+
+/** Whom to count a request against. An account that belongs to no organisation counts for itself. */
+const callerOf = (response: express.Response) =>
+  (response.locals.tenant as TenantScope | undefined)?.environmentId ?? principalOf(response).id;
 
 const apiKeyId = z.string().regex(/^[a-f0-9]{16}$/);
 
@@ -190,14 +210,15 @@ export function createApp(
       username: string;
       password_hash: string;
       roles: string[];
+      homeEnvironmentId: string | null;
     }>(
-      "SELECT id, username, password_hash, roles FROM web_users WHERE LOWER(username) = LOWER($1)",
+      "SELECT id, username, password_hash, roles, home_environment_id AS \"homeEnvironmentId\" FROM web_users WHERE LOWER(username) = LOWER($1)",
       [username],
     );
     const user = userResult.rows[0];
     const valid = await (user ? verifyPassword(password, user.password_hash) : verifyAbsentUserPassword(password));
     const actor = { id: user?.id ?? null, address: request.ip, requestId: response.locals.requestId };
-    const tenant = user ? await personalTenant(database, user.id) : null;
+    const tenant = user ? await homeTenant(database, user) : null;
     if (!user || !valid) {
       await recordAudit(database, tenant, actor, { action: "SIGN_IN_FAILED" });
       response.status(401).json({ error: "INVALID_CREDENTIALS" });
@@ -232,55 +253,102 @@ export function createApp(
     const cookies = parseCookies(request.header("cookie"));
     const sessionId = cookies["agentflow_session"];
     if (sessionId) {
-      const ended = await database.query<{ user_id: string }>(
-        "DELETE FROM web_sessions WHERE id = $1 RETURNING user_id", [sessionTokenHash(sessionId)]);
-      const userId = ended.rows[0]?.user_id;
-      if (userId) {
-        await recordAudit(database, await personalTenant(database, userId),
-          { id: userId, address: request.ip, requestId: response.locals.requestId }, { action: "SIGN_OUT" });
+      const ended = await database.query<{ id: string; homeEnvironmentId: string | null }>(
+        `DELETE FROM web_sessions s USING web_users u WHERE s.id = $1 AND u.id = s.user_id
+         RETURNING u.id, u.home_environment_id AS "homeEnvironmentId"`, [sessionTokenHash(sessionId)]);
+      const user = ended.rows[0];
+      if (user) {
+        await recordAudit(database, await homeTenant(database, user),
+          { id: user.id, address: request.ip, requestId: response.locals.requestId }, { action: "SIGN_OUT" });
       }
     }
     response.clearCookie("agentflow_session", { path: "/" });
     response.json({ status: "ok" });
   });
 
-  app.use(authenticationMiddleware(database, credentials));
-  // An API key names its environment. Anyone else acts in a personal one, which never changes, so one
-  // lookup per principal is enough. Only principals that can sign in reach this, so the map stays
-  // small. A failed lookup is not kept.
-  const tenants = new Map<string, Promise<TenantScope>>();
-  app.use(async (_request, response, next) => {
-    const { id, tenant: keyTenant } = principalOf(response);
-    if (keyTenant) {
-      response.locals.tenant = keyTenant;
-      return next();
+  // Creates an account for someone who has none. The invitation is what permits it, so this is not
+  // open sign-up. Someone with a login accepts at /invitations/accept instead.
+  app.post("/auth/accept-invitation", express.json({ limit: "10kb" }), async (request, response) => {
+    const address = request.ip ?? "unknown";
+    const retryAfterMs = addressThrottle.retryAfterMs(address);
+    if (retryAfterMs > 0) {
+      response.setHeader("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
+      response.status(429).json({ error: "TOO_MANY_LOGIN_ATTEMPTS" });
+      return;
     }
+    const { token, username, password } = createAccountSchema.parse(request.body);
+    addressThrottle.recordFailure(address);
+    await assertInvitationOpen(database, token); // before hashing, which is expensive
+    const id = `user:${randomUUID()}`;
+    const passwordHash = await hashPassword(password);
+    const { member, tenant } = await acceptInvitation(
+      database, token, { id, name: username, address: request.ip, requestId: response.locals.requestId },
+      async (transaction, { environmentId }) => {
+        const created = await transaction.query(
+          `INSERT INTO web_users (id, username, password_hash, roles, home_environment_id) VALUES ($1, $2, $3, '{}', $4)
+           ON CONFLICT DO NOTHING`, [id, username, passwordHash, environmentId]);
+        if (created.rowCount === 0) throw new ConflictError("This username is taken");
+      });
+    addressThrottle.forgive(address);
+    response.status(201).json({ user: { id, username }, member, ...tenant });
+  });
+
+  app.use(authenticationMiddleware(database, credentials));
+  // Where the request acts: for an API key, its environment; for anyone else the one they ask for with
+  // this header, or by default the one that invited them, or their personal one. A personal one never
+  // changes, so one lookup per principal is enough; only principals that can sign in reach this, so
+  // the map stays small. A failed lookup is not kept. A membership is read every time.
+  const tenants = new Map<string, Promise<TenantScope>>();
+  function personalTenantOf(id: string): Promise<TenantScope> {
     let tenant = tenants.get(id);
     if (!tenant) {
       tenant = personalTenant(database, id);
       tenants.set(id, tenant);
       tenant.catch(() => tenants.delete(id));
     }
-    response.locals.tenant = await tenant;
+    return tenant;
+  }
+  app.use(async (request, response, next) => {
+    const principal = principalOf(response);
+    const asked = z.string().uuid().toLowerCase().optional().parse(request.header("x-agentflow-environment"));
+    const own = principal.tenant ?? (principal.homeEnvironmentId ? undefined : await personalTenantOf(principal.id));
+    response.locals.tenant = own;
+    const target = asked ?? own?.environmentId ?? principal.homeEnvironmentId!;
+    if (target === own?.environmentId) return next();
+    const membership = principal.tenant ? null : await membershipIn(database, principal.id, target);
+    if (membership) {
+      response.locals.tenant = membership.tenant;
+      // Only what the membership grants: a person's own roles do not count in someone else's organisation.
+      response.locals.principal = {
+        ...principal, tenant: membership.tenant, scopes: membership.grant.scopes, roles: [...membership.grant.reviewerRoles],
+      } satisfies AuthenticatedPrincipal;
+    }
+    response.locals.wrongEnvironment = !membership && asked !== undefined;
     next();
   });
   if (options.requestsPerMinute !== undefined) {
     const waitFor = createRateLimiter(options.requestsPerMinute);
     app.use((_request, response, next) => {
-      const waitMs = waitFor(tenantOf(response).environmentId);
+      const waitMs = waitFor(callerOf(response));
       if (waitMs === 0) return next();
       response.setHeader("Retry-After", String(Math.ceil(waitMs / 1000)));
       response.status(429).json({ error: "RATE_LIMITED", message: "Too many requests; try again shortly" });
     });
   }
 
+  // After the limiter, so guessing ids is limited too.
+  app.use((_request, response, next) => {
+    if (!response.locals.wrongEnvironment) return next();
+    response.status(404).json({ error: "NOT_FOUND", message: "Environment not found" });
+  });
+
   const denialReported = createRateLimiter(1);
   /** Answers 403, and records it once a minute per caller and route. */
   async function deny(request: express.Request, response: express.Response, required: string, message?: string) {
     const route = `${request.method} ${(request.route as { path: string }).path}`;
     const actor = actorOf(request, response);
-    if (denialReported(`${tenantOf(response).environmentId} ${actor.id} ${route}`) === 0) {
-      await recordAudit(database, tenantOf(response), actor, { action: "ACCESS_DENIED", target: route, detail: { required } });
+    if (denialReported(`${callerOf(response)} ${actor.id} ${route}`) === 0) {
+      await recordAudit(database, tenantOf(response) ?? null, actor, { action: "ACCESS_DENIED", target: route, detail: { required } });
     }
     response.status(403).json({ error: "FORBIDDEN", message: message ?? `This needs ${required}` });
   }
@@ -292,7 +360,7 @@ export function createApp(
   // After authentication, so anonymous callers cannot make the API parse large bodies.
   app.use(express.json({ limit: "1mb" }));
   app.get("/me", (_request, response) => {
-    const principal = response.locals.principal as AuthenticatedPrincipal;
+    const principal = principalOf(response);
     response.json({
       id: principal.id,
       roles: principal.roles,
@@ -347,8 +415,8 @@ export function createApp(
     const body = createRunSchema.parse(request.body);
     const run = await createRun(database, tenantOf(response), {
       ...body,
-      // Prevent global creation-key collisions or cross-owner replay. API keys share their environment's
-      // creation keys, so a request repeated after a rotation still finds its run.
+      // Prevent global creation-key collisions or cross-owner replay. API keys and members share their
+      // environment's creation keys, so a request repeated after a rotation still finds its run.
       ...(body.creationKey === undefined ? {} : {
         creationKey: createHash("sha256").update(JSON.stringify([principalOf(response).tenant?.environmentId ?? principalOf(response).id, body.creationKey])).digest("hex"),
       }),
@@ -394,7 +462,7 @@ export function createApp(
     const render = options.reportPdf ?? playwrightReportRenderer(undefined);
     let pdf: Buffer;
     try {
-      pdf = await render({ runId, cookie: request.header("cookie"), authorization: request.header("authorization") });
+      pdf = await render({ runId, cookie: request.header("cookie"), authorization: request.header("authorization"), environmentId: tenantOf(response).environmentId });
     } catch (error) {
       if (!(error instanceof PdfRendererUnavailableError)) throw error;
       response.status(503).json({ error: "PDF_RENDERER_UNAVAILABLE", message: error.message });
@@ -513,6 +581,56 @@ export function createApp(
 
   app.delete("/api-keys/:id", requires("keys:manage"), async (request, response) => {
     response.json(await revokeApiKey(database, tenantOf(response), actorOf(request, response), apiKeyId.parse(request.params.id)));
+  });
+
+  app.get("/organizations", async (_request, response) => {
+    const { id, homeEnvironmentId } = principalOf(response);
+    if (id.startsWith("key:")) throw new ForbiddenError("An API key belongs to one environment");
+    response.json({
+      organizations: await listOrganizations(database, id, { personal: homeEnvironmentId === undefined }),
+      current: tenantOf(response) ?? null,
+    });
+  });
+
+  app.get("/members", requires("members:manage"), async (_request, response) => {
+    response.json({ members: await listMembers(database, tenantOf(response)) });
+  });
+
+  app.patch("/members/:id", requires("members:manage"), async (request, response) => {
+    const memberId = z.string().uuid().parse(request.params.id);
+    const body = changeMemberSchema.parse(request.body);
+    response.json(await changeMember(database, tenantOf(response), actorOf(request, response), grantOf(response), memberId, body));
+  });
+
+  app.delete("/members/:id", requires("members:manage"), async (request, response) => {
+    const memberId = z.string().uuid().parse(request.params.id);
+    const { revokeKeys } = z.object({ revokeKeys: z.enum(["true", "false"]).default("false") }).parse(request.query);
+    response.json(await removeMember(
+      database, tenantOf(response), actorOf(request, response), grantOf(response), memberId, { revokeKeys: revokeKeys === "true" }));
+  });
+
+  app.get("/invitations", requires("members:manage"), async (_request, response) => {
+    response.json({ invitations: await listInvitations(database, tenantOf(response)) });
+  });
+
+  app.post("/invitations", requires("members:manage"), async (request, response) => {
+    const body = createInvitationSchema.parse(request.body);
+    response.status(201).json(await createInvitation(database, tenantOf(response), actorOf(request, response), grantOf(response), body));
+  });
+
+  // For someone who can already sign in. Their membership adds to what they have; it moves nothing.
+  app.post("/invitations/accept", async (request, response) => {
+    const principal = principalOf(response);
+    if (principal.id.startsWith("key:")) throw new ForbiddenError("Only a person can accept an invitation");
+    const { token } = acceptInvitationSchema.parse(request.body);
+    const { member, tenant } = await acceptInvitation(
+      database, token, { ...actorOf(request, response), name: principal.username ?? principal.id });
+    response.json({ member, ...tenant });
+  });
+
+  app.delete("/invitations/:id", requires("members:manage"), async (request, response) => {
+    await revokeInvitation(database, tenantOf(response), actorOf(request, response), z.string().uuid().parse(request.params.id));
+    response.json({ status: "ok" });
   });
 
   app.get("/audit-log", requires("audit:read"), async (request, response) => {
