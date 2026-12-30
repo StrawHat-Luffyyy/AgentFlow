@@ -1,0 +1,3 @@
+# Findings that are not secrets, one fingerprint each. Say why.
+# The example secret that Standard Webhooks publishes with its own tests. Nothing is signed with it.
+06802d304646382c138c80812950ecfad3f8d24e:tests/unit/sdk-webhooks.test.ts:generic-api-key:5
