@@ -307,9 +307,6 @@ export interface ListRunsOptions {
   createdTo?: Date;
 }
 
-/** Creation time in microseconds and id of the last run of a page: its place in the listing order. */
-export const runCursorPattern = /^\d{1,16}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
 /** Counting stops here, so listing a tenant's runs does not cost more as its history grows. */
 const maxCountedRuns = 10_000;
 

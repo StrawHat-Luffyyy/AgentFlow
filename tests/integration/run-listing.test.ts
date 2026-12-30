@@ -9,8 +9,8 @@ import {
   listRuns as listRunsIn,
   type ListRunsOptions,
   personalTenant,
-  runCursorPattern,
 } from "../../packages/runtime/src/index.ts";
+import { runCursorPattern } from "../../packages/shared/src/contract.ts";
 import { defaultWorkflowDefinition } from "../../packages/shared/src/index.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgresql://agentflow:agentflow@localhost:5432/agentflow_test";

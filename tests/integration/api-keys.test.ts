@@ -5,6 +5,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createDatabase, migrate, type Database } from "@agentflow/db";
 import { apiRoles, type ApiRole, type ApiScope } from "@agentflow/shared";
+import { operations } from "../../packages/shared/src/contract.ts";
 import { Queue } from "bullmq";
 import type { Express } from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -42,7 +43,14 @@ const required: Record<string, ApiScope | "public" | "any caller" | "people"> = 
   "GET /me/account": "people", "POST /me/password": "people", "POST /me/email": "people", "POST /me/email/confirm": "people",
   "POST /me/provider/connect": "people", "POST /me/provider/disconnect": "people",
   "GET /invitations": "members:manage", "POST /invitations": "members:manage", "DELETE /invitations/:id": "members:manage",
+  "GET /v1/openapi.json": "public",
 };
+// Under /v1 an operation needs what it needs at its older path. One without an older path has to be listed above.
+for (const { method, path } of Object.values(operations)) {
+  const route = `${method.toUpperCase()} ${path.replace("{id}", ":id")}`;
+  const need = required[route];
+  if (need) required[route.replace(" ", " /v1")] = need;
+}
 
 async function call(token: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
   const response = await fetch(`${baseUrl}${path}`, {
@@ -93,7 +101,7 @@ describe("scopes", () => {
         if (need === "public") continue;
         const [method, path] = route.split(" ") as [string, string];
         // Nonexistent ids and an empty body: past the scope check these answer 2xx, 400 or 404, never 403.
-        const id = path.startsWith("/api-keys") ? "0".repeat(16) : randomUUID();
+        const id = path.includes("/api-keys") ? "0".repeat(16) : randomUUID();
         const { status } = await call(token, method, path.replace(":id", id), method === "POST" ? {} : undefined);
         const allowed = need === "any caller" || // "people": never a key
            (apiRoles[role] as readonly string[]).includes(need);

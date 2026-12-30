@@ -28,7 +28,6 @@ import {
   createWorkflow,
   createWorkflowVersion,
   isTransientInfrastructureError,
-  runCursorPattern,
   decideApproval,
   controlRun,
   acceptInvitation,
@@ -77,17 +76,14 @@ import {
   type TenantScope,
 } from "@agentflow/runtime";
 import {
-  acceptInvitationSchema,
-  approvalDecisionSchema,
-  changeMemberSchema,
+  operations,
+  unknownFields,
+  type Operation,
+  type OperationInput,
+  type OperationName,
+} from "@agentflow/shared/contract";
+import {
   createAccountSchema,
-  createApiKeySchema,
-  createInvitationSchema,
-  createRunSchema,
-  createWorkflowSchema,
-  createWorkflowVersionSchema,
-  reconciliationDecisionSchema,
-  rotateApiKeySchema,
   type ApiScope,
   type ModelPriceTable,
 } from "@agentflow/shared";
@@ -97,6 +93,7 @@ import {
   ensureCloudComparisonWorkflow,
 } from "@agentflow/research";
 import type { Queue } from "bullmq";
+import { openApiDocument } from "./openapi.js";
 import { PdfRendererUnavailableError, hasReport, playwrightReportRenderer, type ReportPdfRenderer } from "./report-pdf.js";
 import express from "express";
 import { z } from "zod";
@@ -127,8 +124,6 @@ function tenantOf(response: express.Response): TenantScope {
 /** Whom to count a request against. An account that belongs to no organisation counts for itself. */
 const callerOf = (response: express.Response) =>
   (response.locals.tenant as TenantScope | undefined)?.environmentId ?? principalOf(response).id;
-
-const apiKeyId = z.string().regex(/^[a-f0-9]{16}$/);
 
 const principalOf = (response: express.Response) => response.locals.principal as AuthenticatedPrincipal;
 
@@ -280,6 +275,10 @@ export function createApp(
 
   accounts.open(app);
 
+  // Says what the source already does, so it needs no credential.
+  const openApi = openApiDocument();
+  app.get("/v1/openapi.json", (_request, response) => { response.json(openApi); });
+
   app.use(authenticationMiddleware(database, credentials));
   // Where the request acts: for an API key, its environment; for anyone else the one they ask for with
   // this header, or by default the one that invited them, or their personal one. A personal one never
@@ -345,14 +344,44 @@ export function createApp(
 
   // After authentication, so anonymous callers cannot make the API parse large bodies.
   app.use(express.json({ limit: "1mb" }));
-  app.get("/me", (_request, response) => {
+  /**
+   * Serves an operation of the contract at its /v1 path, and at the older path without the prefix, which
+   * stays for one minor release after /v1 ships. The older one still ignores fields it does not know.
+   */
+  function serve<Name extends OperationName>(
+    name: Name, handler: (input: OperationInput<Name>, request: express.Request, response: express.Response) => unknown,
+  ): void {
+    const { method, path, scope, peopleOnly, id = z.string().uuid(), query, body, status }: Operation = operations[name];
+    const nothing = z.object({});
+    for (const prefix of ["/v1", ""]) {
+      const parse = (schema: z.ZodType, given: unknown) => {
+        const parsed = schema.parse(given);
+        // Schemas that reshape what they are given refuse unknown fields themselves.
+        const unknown = prefix && schema instanceof z.ZodObject ? unknownFields(given, parsed) : [];
+        if (unknown.length > 0) throw new z.ZodError(unknown);
+        return parsed;
+      };
+      app[method](prefix + path.replace("{id}", ":id"), ...(scope ? [requires(scope)] : []), async (request: express.Request, response: express.Response) => {
+        if (peopleOnly && principalOf(response).id.startsWith("key:")) throw new ForbiddenError("This is for people, not for API keys");
+        const input = {
+          id: path.includes("{id}") ? id.parse(request.params.id) : "",
+          query: query || prefix ? parse(query ?? nothing, request.query) : undefined,
+          body: body || prefix ? parse(body ?? nothing, request.body ?? {}) : undefined,
+        } as OperationInput<Name>;
+        const answer = await handler(input, request, response);
+        if (!response.headersSent) response.status(status ?? 200).json(answer);
+      });
+    }
+  }
+
+  serve("getCaller", (_input, _request, response) => {
     const principal = principalOf(response);
-    response.json({
+    return {
       id: principal.id,
       roles: principal.roles,
       scopes: principal.scopes,
       ...(principal.username ? { username: principal.username } : {}),
-    });
+    };
   });
   accounts.own(app);
   // Advisory worker/provider readiness for the operations UI; never used to gate execution.
@@ -370,74 +399,10 @@ export function createApp(
     response.status(result.created ? 201 : 200).json(result);
   });
 
-  app.post("/workflows", requires("workflows:write"), async (request: express.Request, response: express.Response) => {
-    const body = createWorkflowSchema.parse(request.body);
-    const workflow = await createWorkflow(database, tenantOf(response), { ...body, ownerId: response.locals.principal.id });
-    response.status(201).json(workflow);
-  });
-
-  app.get("/workflows", requires("runs:read"), async (_request: express.Request, response: express.Response) => {
-    response.json(await listWorkflows(database, tenantOf(response)));
-  });
-
-  app.get("/workflows/:id", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const workflowId = z.string().uuid().parse(request.params.id);
-    response.json(await getWorkflow(database, tenantOf(response), workflowId));
-  });
-
-  app.post("/workflows/:id/versions", requires("workflows:write"), async (request: express.Request, response: express.Response) => {
-    const workflowId = z.string().uuid().parse(request.params.id);
-    const body = createWorkflowVersionSchema.parse(request.body);
-    const version = await createWorkflowVersion(
-      database,
-      tenantOf(response),
-      workflowId,
-      body.version,
-      body.definition,
-    );
-    response.status(201).json(version);
-  });
-
-  app.post("/runs", requires("runs:write"), async (request: express.Request, response: express.Response) => {
-    const body = createRunSchema.parse(request.body);
-    const run = await createRun(database, tenantOf(response), {
-      ...body,
-      startedBy: principalOf(response).id,
-      // Prevent global creation-key collisions or cross-owner replay. API keys and members share their
-      // environment's creation keys, so a request repeated after a rotation still finds its run.
-      ...(body.creationKey === undefined ? {} : {
-        creationKey: createHash("sha256").update(JSON.stringify([principalOf(response).tenant?.environmentId ?? principalOf(response).id, body.creationKey])).digest("hex"),
-      }),
-    }, { modelPrices: options.modelPrices ?? {}, limits: options.runLimits ?? {} });
-    response.status(201).json(run);
-  });
-
-  app.get("/runs", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const query = z.object({
-      limit: z.coerce.number().int().min(1).max(100).default(50),
-      offset: z.coerce.number().int().min(0).default(0),
-      // `nextCursor` of the previous page.
-      cursor: z.string().regex(runCursorPattern).optional(),
-      // Comma-separated public statuses, e.g. status=RUNNING,WAITING_APPROVAL.
-      status: z.string().regex(/^[A-Z_]+(,[A-Z_]+)*$/).optional(),
-      workflowId: z.string().uuid().optional(),
-      from: z.coerce.date().optional(),
-      to: z.coerce.date().optional(),
-    }).parse(request.query);
-    response.json(await listRuns(database, tenantOf(response), {
-      limit: query.limit,
-      offset: query.offset,
-      ...(query.cursor ? { cursor: query.cursor } : {}),
-      ...(query.status ? { statuses: query.status.split(",") } : {}),
-      ...(query.workflowId ? { workflowId: query.workflowId } : {}),
-      ...(query.from ? { createdFrom: query.from } : {}),
-      ...(query.to ? { createdTo: query.to } : {}),
-    }));
-  });
-
-  app.get("/runs/:id", requires("runs:read"), async (request: express.Request, response: express.Response) => {
+  // Part of the reference workflow, not of the contract.
+  app.get("/runs/:id/sources", requires("runs:read"), async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    response.json(await getRun(database, tenantOf(response), runId));
+    response.json({ sources: await getRunSources(database, tenantOf(response), runId) });
   });
 
   app.get("/runs/:id/report.pdf", requires("runs:read"), async (request: express.Request, response: express.Response) => {
@@ -462,192 +427,142 @@ export function createApp(
     response.send(pdf);
   });
 
-  app.get("/runs/:id/history", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const runId = z.string().uuid().parse(request.params.id);
-    response.json({ events: await getRunHistory(database, tenantOf(response), runId) });
-  });
+  serve("createWorkflow", ({ body }, _request, response) =>
+    createWorkflow(database, tenantOf(response), { ...body, ownerId: principalOf(response).id }));
+  serve("listWorkflows", (_input, _request, response) => listWorkflows(database, tenantOf(response)));
+  serve("getWorkflow", ({ id }, _request, response) => getWorkflow(database, tenantOf(response), id));
+  serve("createWorkflowVersion", ({ id, body }, _request, response) =>
+    createWorkflowVersion(database, tenantOf(response), id, body.version, body.definition));
 
-  app.get("/runs/:id/attempts", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const runId = z.string().uuid().parse(request.params.id);
-    response.json({ attempts: await getRunAttempts(database, tenantOf(response), runId) });
-  });
+  serve("createRun", ({ body }, _request, response) => createRun(database, tenantOf(response), {
+    ...body,
+    startedBy: principalOf(response).id,
+    // Prevent global creation-key collisions or cross-owner replay. API keys and members share their
+    // environment's creation keys, so a request repeated after a rotation still finds its run.
+    ...(body.creationKey === undefined ? {} : {
+      creationKey: createHash("sha256").update(JSON.stringify([principalOf(response).tenant?.environmentId ?? principalOf(response).id, body.creationKey])).digest("hex"),
+    }),
+  }, { modelPrices: options.modelPrices ?? {}, limits: options.runLimits ?? {} }));
 
-  app.get("/runs/:id/approvals", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const runId = z.string().uuid().parse(request.params.id);
-    response.json({ approvals: await getRunApprovals(database, tenantOf(response), runId, principalOf(response).id) });
-  });
+  serve("listRuns", ({ query }, _request, response) => listRuns(database, tenantOf(response), {
+    limit: query.limit,
+    offset: query.offset,
+    ...(query.cursor ? { cursor: query.cursor } : {}),
+    ...(query.status ? { statuses: query.status.split(",") } : {}),
+    ...(query.workflowId ? { workflowId: query.workflowId } : {}),
+    ...(query.from ? { createdFrom: query.from } : {}),
+    ...(query.to ? { createdTo: query.to } : {}),
+  }));
 
-  app.get("/runs/:id/tool-executions", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const runId = z.string().uuid().parse(request.params.id);
-    response.json({ executions: await getRunToolExecutions(database, tenantOf(response), runId) });
-  });
+  serve("getRun", ({ id }, _request, response) => getRun(database, tenantOf(response), id));
+  serve("pauseRun", ({ id }, _request, response) => controlRun(database, tenantOf(response), id, "pause"));
+  serve("resumeRun", ({ id }, _request, response) => controlRun(database, tenantOf(response), id, "resume"));
+  serve("cancelRun", ({ id }, _request, response) => controlRun(database, tenantOf(response), id, "cancel"));
 
-  app.get("/runs/:id/harness-operations", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const runId = z.string().uuid().parse(request.params.id);
-    response.json({ operations: await getRunHarnessOperations(database, tenantOf(response), runId) });
-  });
+  serve("listRunEvents", async ({ id }, _request, response) => ({ events: await getRunHistory(database, tenantOf(response), id) }));
+  serve("listRunAttempts", async ({ id }, _request, response) => ({ attempts: await getRunAttempts(database, tenantOf(response), id) }));
+  serve("listRunApprovals", async ({ id }, _request, response) =>
+    ({ approvals: await getRunApprovals(database, tenantOf(response), id, principalOf(response).id) }));
+  serve("listRunToolExecutions", async ({ id }, _request, response) =>
+    ({ executions: await getRunToolExecutions(database, tenantOf(response), id) }));
+  serve("listRunHarnessOperations", async ({ id }, _request, response) =>
+    ({ operations: await getRunHarnessOperations(database, tenantOf(response), id) }));
 
-  app.get("/runs/:id/usage", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const runId = z.string().uuid().parse(request.params.id);
-    const usage = await getRunUsage(database, tenantOf(response), runId);
-    const replays = await getRunReplays(database, tenantOf(response), runId);
-    const cache = await getRunCacheLookups(database, tenantOf(response), runId);
-    const budget = await getRunBudget(database, tenantOf(response), runId);
-    response.json({ usage, replays, summary: { ...summarizeRunUsage(usage, replays, cache), budget } });
+  serve("getRunUsage", async ({ id }, _request, response) => {
+    const usage = await getRunUsage(database, tenantOf(response), id);
+    const replays = await getRunReplays(database, tenantOf(response), id);
+    const cache = await getRunCacheLookups(database, tenantOf(response), id);
+    const budget = await getRunBudget(database, tenantOf(response), id);
+    return { usage, replays, summary: { ...summarizeRunUsage(usage, replays, cache), budget } };
   });
 
   // Read-only: only the operator of the installation changes limits (`pnpm limits`).
-  app.get("/limits", requires("runs:read"), async (_request, response) => {
+  serve("getLimits", async (_input, _request, response) => {
     const { limits, separateApprovers, inUse } = await getEnvironmentLimits(database, tenantOf(response), options.runLimits ?? {});
-    response.json({
+    return {
       limits: { ...limits, maxTokensPerRun: options.runLimits?.maxTokens ?? null, requestsPerMinute: options.requestsPerMinute ?? null },
       separateApprovers,
       inUse,
-    });
+    };
   });
 
   // Environment-wide usage by UTC day; reporting only, read from persisted usage_records and replays.
-  app.get("/usage", requires("runs:read"), async (request: express.Request, response: express.Response) => {
+  serve("getUsage", ({ query }, _request, response) => {
     const day = 86_400_000;
-    const query = z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() }).parse(request.query);
     const to = query.to ?? new Date();
     const from = query.from ?? new Date(to.getTime() - 30 * day);
     if (from >= to || to.getTime() - from.getTime() > 92 * day) {
       response.status(400).json({ error: "VALIDATION_ERROR", message: "from must precede to by at most 92 days" });
       return;
     }
-    response.json(await getOwnerUsageSeries(database, tenantOf(response), { from, to }));
+    return getOwnerUsageSeries(database, tenantOf(response), { from, to });
   });
 
-  app.get("/runs/:id/sources", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const runId = z.string().uuid().parse(request.params.id);
-    response.json({ sources: await getRunSources(database, tenantOf(response), runId) });
+  serve("reconcileToolExecution", ({ id, body }, _request, response) =>
+    reconcileToolExecution(database, tenantOf(response), id, body, principalOf(response).id));
+
+  serve("listPendingApprovals", async ({ query }, _request, response) => {
+    const principal = principalOf(response);
+    return {
+      approvals: await listPendingApprovals(database, tenantOf(response), {
+        roles: principal.roles,
+        viewerId: principal.id,
+        ...(query.runId === undefined ? {} : { runId: query.runId }),
+      }),
+    };
   });
 
-  app.post("/tool-executions/:id/reconcile", requires("effects:reconcile"), async (request: express.Request, response: express.Response) => {
-    const toolExecutionId = z.string().uuid().parse(request.params.id);
-    const body = reconciliationDecisionSchema.parse(request.body);
-    response.json(await reconcileToolExecution(
-      database, tenantOf(response), toolExecutionId, body, (response.locals.principal as AuthenticatedPrincipal).id,
-    ));
-  });
-
-  app.get("/approvals", requires("runs:read"), async (request: express.Request, response: express.Response) => {
-    const query = z.object({ runId: z.string().uuid().optional() }).parse(request.query);
-    const principal = response.locals.principal as AuthenticatedPrincipal;
-    const approvals = await listPendingApprovals(database, tenantOf(response), {
-      roles: principal.roles,
-      viewerId: principal.id,
-      ...(query.runId === undefined ? {} : { runId: query.runId }),
-    });
-    response.json({ approvals });
-  });
-
-  app.post("/approvals/:id/decisions", requires("approvals:decide"), async (request: express.Request, response: express.Response) => {
-    const approvalId = z.string().uuid().parse(request.params.id);
-    const body = approvalDecisionSchema.parse(request.body);
-    const principal = response.locals.principal as AuthenticatedPrincipal;
-    const role = await getApprovalReviewerRole(database, tenantOf(response), approvalId);
+  serve("decideApproval", async ({ id, body }, request, response) => {
+    const principal = principalOf(response);
+    const role = await getApprovalReviewerRole(database, tenantOf(response), id);
     if (!principal.roles.includes(role)) return deny(request, response, `reviewer role ${role}`);
-    const reviewer = { id: principal.id, role };
-    let decided;
     try {
-      decided = await decideApproval(database, tenantOf(response), approvalId, body, reviewer);
+      return await decideApproval(database, tenantOf(response), id, body, { id: principal.id, role });
     } catch (error) {
       if (!(error instanceof ForbiddenError)) throw error;
-      return deny(request, response, "someone other than who started the run", { message: error.message, detail: { approvalId } });
+      return deny(request, response, "someone other than who started the run", { message: error.message, detail: { approvalId: id } });
     }
-    response.json(decided);
   });
 
-  for (const command of ["pause", "resume", "cancel"] as const) {
-    app.post(`/runs/:id/${command}`, requires("runs:write"), async (request: express.Request, response: express.Response) => {
-      const runId = z.string().uuid().parse(request.params.id);
-      response.json(await controlRun(database, tenantOf(response), runId, command));
-    });
-  }
+  serve("listApiKeys", async (_input, _request, response) => ({ keys: await listApiKeys(database, tenantOf(response)) }));
+  serve("createApiKey", ({ body: { expiresAt, ...key } }, request, response) => createApiKey(
+    database, tenantOf(response), actorOf(request, response), grantOf(response), { ...key, expiresAt: expiresAt ?? null }));
+  serve("rotateApiKey", ({ id, body }, request, response) =>
+    rotateApiKey(database, tenantOf(response), actorOf(request, response), grantOf(response), id, body.overlapMs));
+  serve("revokeApiKey", ({ id }, request, response) => revokeApiKey(database, tenantOf(response), actorOf(request, response), id));
 
-  app.get("/api-keys", requires("keys:manage"), async (_request, response) => {
-    response.json({ keys: await listApiKeys(database, tenantOf(response)) });
-  });
-
-  app.post("/api-keys", requires("keys:manage"), async (request, response) => {
-    const { expiresAt, ...key } = createApiKeySchema.parse(request.body);
-    response.status(201).json(await createApiKey(
-      database, tenantOf(response), actorOf(request, response), grantOf(response), { ...key, expiresAt: expiresAt ?? null },
-    ));
-  });
-
-  app.post("/api-keys/:id/rotate", requires("keys:manage"), async (request, response) => {
-    const { overlapMs } = rotateApiKeySchema.parse(request.body ?? {});
-    response.status(201).json(await rotateApiKey(
-      database, tenantOf(response), actorOf(request, response), grantOf(response), apiKeyId.parse(request.params.id), overlapMs,
-    ));
-  });
-
-  app.delete("/api-keys/:id", requires("keys:manage"), async (request, response) => {
-    response.json(await revokeApiKey(database, tenantOf(response), actorOf(request, response), apiKeyId.parse(request.params.id)));
-  });
-
-  app.get("/organizations", async (_request, response) => {
+  serve("listOrganizations", async (_input, _request, response) => {
     const { id, homeEnvironmentId } = principalOf(response);
-    if (id.startsWith("key:")) throw new ForbiddenError("An API key belongs to one environment");
-    response.json({
+    return {
       organizations: await listOrganizations(database, id, { personal: homeEnvironmentId === undefined }),
       current: tenantOf(response) ?? null,
-    });
+    };
   });
 
-  app.get("/members", requires("members:manage"), async (_request, response) => {
-    response.json({ members: await listMembers(database, tenantOf(response)) });
-  });
+  serve("listMembers", async (_input, _request, response) => ({ members: await listMembers(database, tenantOf(response)) }));
+  serve("changeMember", ({ id, body }, request, response) =>
+    changeMember(database, tenantOf(response), actorOf(request, response), grantOf(response), id, body));
+  serve("removeMember", ({ id, query }, request, response) => removeMember(
+    database, tenantOf(response), actorOf(request, response), grantOf(response), id, { revokeKeys: query.revokeKeys === "true" }));
 
-  app.patch("/members/:id", requires("members:manage"), async (request, response) => {
-    const memberId = z.string().uuid().parse(request.params.id);
-    const body = changeMemberSchema.parse(request.body);
-    response.json(await changeMember(database, tenantOf(response), actorOf(request, response), grantOf(response), memberId, body));
-  });
-
-  app.delete("/members/:id", requires("members:manage"), async (request, response) => {
-    const memberId = z.string().uuid().parse(request.params.id);
-    const { revokeKeys } = z.object({ revokeKeys: z.enum(["true", "false"]).default("false") }).parse(request.query);
-    response.json(await removeMember(
-      database, tenantOf(response), actorOf(request, response), grantOf(response), memberId, { revokeKeys: revokeKeys === "true" }));
-  });
-
-  app.get("/invitations", requires("members:manage"), async (_request, response) => {
-    response.json({ invitations: await listInvitations(database, tenantOf(response)) });
-  });
-
-  app.post("/invitations", requires("members:manage"), async (request, response) => {
-    const body = createInvitationSchema.parse(request.body);
-    response.status(201).json(await createInvitation(database, tenantOf(response), actorOf(request, response), grantOf(response), body));
-  });
-
+  serve("listInvitations", async (_input, _request, response) => ({ invitations: await listInvitations(database, tenantOf(response)) }));
+  serve("createInvitation", ({ body }, request, response) =>
+    createInvitation(database, tenantOf(response), actorOf(request, response), grantOf(response), body));
   // For someone who can already sign in. Their membership adds to what they have; it moves nothing.
-  app.post("/invitations/accept", async (request, response) => {
+  serve("acceptInvitation", async ({ body }, request, response) => {
     const principal = principalOf(response);
-    if (principal.id.startsWith("key:")) throw new ForbiddenError("Only a person can accept an invitation");
-    const { token } = acceptInvitationSchema.parse(request.body);
     const { member, tenant } = await acceptInvitation(
-      database, token, { ...actorOf(request, response), name: principal.username ?? principal.id });
-    response.json({ member, ...tenant });
+      database, body.token, { ...actorOf(request, response), name: principal.username ?? principal.id });
+    return { member, ...tenant };
+  });
+  serve("revokeInvitation", async ({ id }, request, response) => {
+    await revokeInvitation(database, tenantOf(response), actorOf(request, response), id);
+    return { status: "ok" };
   });
 
-  app.delete("/invitations/:id", requires("members:manage"), async (request, response) => {
-    await revokeInvitation(database, tenantOf(response), actorOf(request, response), z.string().uuid().parse(request.params.id));
-    response.json({ status: "ok" });
-  });
-
-  app.get("/audit-log", requires("audit:read"), async (request, response) => {
-    const query = z.object({
-      limit: z.coerce.number().int().min(1).max(100).default(50),
-      cursor: z.string().regex(/^\d{1,18}$/).optional(),
-    }).parse(request.query);
-    response.json(await listAuditLog(database, tenantOf(response), {
-      limit: query.limit, ...(query.cursor ? { cursor: query.cursor } : {}),
-    }));
-  });
+  serve("listAuditLog", ({ query }, _request, response) => listAuditLog(database, tenantOf(response), {
+    limit: query.limit, ...(query.cursor ? { cursor: query.cursor } : {}),
+  }));
 
   app.use(
     (error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
