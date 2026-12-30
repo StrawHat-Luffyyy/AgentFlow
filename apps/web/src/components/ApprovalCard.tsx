@@ -11,7 +11,8 @@ export function ApprovalCard({ approval, onDecided, title = "Approval required",
   const toast = useToast();
   const [confirm, setConfirm] = useState<"APPROVE" | "REJECT" | null>(null);
   const [busy, setBusy] = useState(false);
-  const canDecide = principal?.roles.includes(approval.reviewerRole) ?? false;
+  const hasRole = principal?.roles.includes(approval.reviewerRole) ?? false;
+  const canDecide = hasRole && !approval.decisionBlocked;
   async function decide(decision: "APPROVE" | "REJECT") {
     setBusy(true);
     try {
@@ -38,7 +39,11 @@ export function ApprovalCard({ approval, onDecided, title = "Approval required",
       ]} />
       <CodeBlock value={approval.proposal} label="Proposal" maxHeight={260} />
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {!canDecide && <span className="mr-auto text-xs text-muted-foreground">You need the <code>{approval.reviewerRole}</code> role to decide.</span>}
+        {!canDecide && (
+          <span className="mr-auto text-xs text-muted-foreground">
+            {hasRole ? approval.decisionBlocked : <>You need the <code>{approval.reviewerRole}</code> role to decide.</>}
+          </span>
+        )}
         <Button variant="danger" icon={<X size={16} />} disabled={!canDecide || busy} onClick={() => setConfirm("REJECT")}>Reject</Button>
         <Button variant="primary" icon={<Check size={16} />} disabled={!canDecide || busy} onClick={() => setConfirm("APPROVE")}>Approve</Button>
       </div>

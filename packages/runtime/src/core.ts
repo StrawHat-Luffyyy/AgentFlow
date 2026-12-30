@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Database, Transaction } from "@agentflow/db";
+import { one, withTenantTransaction, type Database, type Transaction } from "@agentflow/db";
 import { canonicalJson, type OperationJob, type WorkflowStepDefinition } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
 import { NotFoundError } from "./errors.js";
@@ -146,21 +146,84 @@ export async function nextEventSequence(transaction: Transaction, runId: string)
 export type Queryable = Pick<Database, "query"> | Pick<Transaction, "query">;
 
 /**
- * Who a request acts for. Every exported function that takes a resource id from a caller also
- * takes this and applies it in SQL, so a route cannot reach another tenant's data by omission.
+ * The environment a request acts in, and the organisation that has it. Every exported function that
+ * takes a resource id from a caller also takes this and applies it in SQL, so a route cannot reach
+ * another tenant's data by omission.
  */
 export interface TenantScope {
-  ownerId: string;
+  orgId: string;
+  environmentId: string;
 }
 
-/** 404s unless the run belongs to the tenant. Workflow owners are immutable, so the answer cannot go stale. */
+/**
+ * Makes a function run inside its tenant, so that row-level security backs the tenant predicate in
+ * its SQL. Every exported function that takes a TenantScope is one of these, or opens its own
+ * transaction with `withTenantTransaction`.
+ */
+export function asTenant<Rest extends unknown[], Result>(
+  work: (database: Transaction, tenant: TenantScope, ...rest: Rest) => Promise<Result>,
+) {
+  return (database: Database, tenant: TenantScope, ...rest: Rest): Promise<Result> =>
+    withTenantTransaction(database, tenant.environmentId, (transaction) => work(transaction, tenant, ...rest));
+}
+
+/** The environment of a principal's personal organisation, created the first time it is asked for. */
+export async function personalTenant(database: Queryable, principalId: string): Promise<TenantScope> {
+  const { id } = await one<{ id: string }>(database, "SELECT agentflow_personal_environment($1) AS id", [principalId]);
+  // A second statement: the first one's snapshot does not include an environment it created.
+  return one<TenantScope>(database, `SELECT org_id AS "orgId", id AS "environmentId" FROM environments WHERE id = $1`, [id]);
+}
+
+/** 404s unless the run belongs to the tenant. A run's tenant is immutable, so the answer cannot go stale. */
 export async function assertRunOwned(database: Queryable, tenant: TenantScope, runId: string): Promise<void> {
   const owned = await database.query(
-    `SELECT 1 FROM workflow_runs wr
-     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-     JOIN workflows w ON w.id = wv.workflow_id
-     WHERE wr.id = $1 AND w.owner_id = $2`,
-    [runId, tenant.ownerId],
+    "SELECT 1 FROM workflow_runs WHERE id = $1 AND environment_id = $2",
+    [runId, tenant.environmentId],
   );
   if (owned.rowCount === 0) throw new NotFoundError("Run not found");
+}
+
+export interface DispatchRow {
+  id: string;
+  run_id: string;
+  workflow_version_id: string;
+  dispatch_generation: number;
+}
+
+export function operationJob(row: DispatchRow): OperationJob {
+  return {
+    runId: row.run_id,
+    operationId: row.id,
+    workflowVersionId: row.workflow_version_id,
+    dispatchGeneration: row.dispatch_generation,
+  };
+}
+
+/** Replaces a step's delivery. The queue ignores a second job with one id, so a new delivery needs a new generation. */
+export async function dispatchNextGeneration(
+  transaction: Transaction, row: DispatchRow, eventType: string, options: { delayMs?: number } = {},
+): Promise<void> {
+  const job = operationJob({ ...row, dispatch_generation: row.dispatch_generation + 1 });
+  await transaction.query(
+    "UPDATE workflow_steps SET dispatch_generation = $1 WHERE id = $2",
+    [job.dispatchGeneration, row.id],
+  );
+  await transaction.query(
+    `INSERT INTO outbox (id, run_id, step_id, generation, kind, payload_json, available_at)
+     VALUES ($1, $2, $3, $4, 'DISPATCH_OPERATION', $5::jsonb, now() + $6 * interval '1 millisecond')`,
+    [randomUUID(), row.run_id, row.id, job.dispatchGeneration, JSON.stringify(job), options.delayMs ?? 0],
+  );
+  const sequence = await nextEventSequence(transaction, row.run_id);
+  await transaction.query(
+    `INSERT INTO audit_events (id, run_id, sequence, step_id, type, payload_json)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+    [
+      randomUUID(),
+      row.run_id,
+      sequence,
+      row.id,
+      eventType,
+      JSON.stringify({ dispatchGeneration: job.dispatchGeneration }),
+    ],
+  );
 }

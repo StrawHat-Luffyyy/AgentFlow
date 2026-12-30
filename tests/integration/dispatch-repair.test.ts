@@ -15,14 +15,16 @@ import {
   executeDeterministicOperation,
   getRunApprovals,
   getRun,
+  personalTenant,
   repairScheduling,
+  type TenantScope,
 } from "../../packages/runtime/src/index.ts";
 import { defaultWorkflowDefinition, operationDeliveryId, type WorkflowDefinition } from "../../packages/shared/src/index.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgresql://agentflow:agentflow@localhost:5432/agentflow_test";
 if (!/[-_]test$/.test(new URL(databaseUrl).pathname)) throw new Error("Integration tests need a database named *_test");
 const connection = redisConnection(process.env.REDIS_URL ?? "redis://localhost:6379");
-const tenant = { ownerId: "dispatch-repair" };
+let tenant: TenantScope;
 
 let database: Database;
 let queue: Queue;
@@ -30,6 +32,7 @@ let queue: Queue;
 beforeAll(async () => {
   database = createDatabase(databaseUrl);
   await migrate(database);
+  tenant = await personalTenant(database, "dispatch-repair");
   // A queue of its own: nothing consumes it, so jobs stay where a test puts them.
   queue = new Queue(`dispatch-repair-${randomUUID()}`, { connection });
   await queue.waitUntilReady();
@@ -47,7 +50,7 @@ afterAll(async () => {
 });
 
 async function createVersion(definition: WorkflowDefinition = defaultWorkflowDefinition): Promise<string> {
-  const workflow = await createWorkflow(database, { name: "dispatch", description: "", ownerId: tenant.ownerId });
+  const workflow = await createWorkflow(database, tenant, { name: "dispatch", description: "", ownerId: "dispatch-repair" });
   const version = await createWorkflowVersion(database, tenant, workflow.id, 1, definition);
   return version.id;
 }
@@ -56,12 +59,13 @@ async function createRuns(count: number, options: { deadlineMs?: number; version
   const workflowVersionId = options.versionId ?? await createVersion();
   const runs = [];
   for (let index = 0; index < count; index += 1) {
-    runs.push(await createRun(database, tenant, { workflowVersionId, input: { index }, deadlineMs: options.deadlineMs }));
+    runs.push(await createRun(database, tenant, { workflowVersionId, input: { index }, startedBy: "owner", deadlineMs: options.deadlineMs }));
   }
   return runs;
 }
 
-const dispatcher = () => createOutboxDispatcher(database, queue, 1_000);
+// Nothing takes jobs from the queue here, so it is allowed to hold more than workers have shown they need.
+const dispatcher = () => createOutboxDispatcher(database, queue, 1_000, { minDepth: 200 });
 const askQueue = { pendingDeliveries: (jobs: Parameters<typeof pendingDeliveries>[1]) => pendingDeliveries(queue, jobs, 1_000) };
 
 async function ageDeliveries(): Promise<void> {
@@ -84,7 +88,7 @@ async function generations(): Promise<number[]> {
 }
 
 describe("outbox dispatch", () => {
-  it("drains a backlog larger than one batch in one pass", async () => {
+  it("publishes as much in one pass as the queue may hold", async () => {
     await createRuns(130);
     expect(await dispatcher().dispatchOnce()).toBe(130);
     expect(await queue.getWaitingCount()).toBe(130);
@@ -228,7 +232,7 @@ describe("approval waits and the run deadline", () => {
 
   it("does not time a run out while a person decides, and gives the time back", async () => {
     const versionId = await createVersion(withApproval);
-    const input = { workflowVersionId: versionId, input: { index: 0 }, deadlineMs: 60_000, creationKey: "approval-wait" };
+    const input = { workflowVersionId: versionId, input: { index: 0 }, startedBy: "owner", deadlineMs: 60_000, creationKey: "approval-wait" };
     const run = await createRun(database, tenant, input);
     // Ten minutes pass, ten times the run's deadline.
     await database.query("UPDATE workflow_runs SET created_at = created_at - interval '10 minutes', deadline_at = deadline_at - interval '10 minutes'");
@@ -239,7 +243,7 @@ describe("approval waits and the run deadline", () => {
     expect(waiting.lifecycle).toBe("OPEN");
     expect(waiting.deadlineAt.getTime()).toBeGreaterThan(Date.now() + 50_000);
 
-    const [approval] = await getRunApprovals(database, tenant, run.id) as Array<{ id: string; proposalHash: string; payloadHash: string }>;
+    const [approval] = await getRunApprovals(database, tenant, run.id, "reviewer") as Array<{ id: string; proposalHash: string; payloadHash: string }>;
     await decideApproval(database, tenant, approval!.id, {
       decision: "APPROVE",
       proposalHash: approval!.proposalHash,
@@ -262,7 +266,7 @@ describe("approval waits and the run deadline", () => {
 
   it("still ends the run when the approval itself expires after the original deadline", async () => {
     const versionId = await createVersion(withApproval);
-    const run = await createRun(database, tenant, { workflowVersionId: versionId, input: {}, deadlineMs: 60_000 });
+    const run = await createRun(database, tenant, { workflowVersionId: versionId, input: {}, startedBy: "owner", deadlineMs: 60_000 });
     await database.query("UPDATE workflow_runs SET deadline_at = now() - interval '1 minute'");
     await changeApprovalClock("expires_at = now() - interval '1 second'");
     expect(await repairScheduling(database, 60_000)).toMatchObject({ expiredApprovals: 1, timedOutRuns: 0 });

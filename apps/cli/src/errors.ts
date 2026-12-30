@@ -89,6 +89,7 @@ export function apiError(status: number, body: unknown, context: ApiErrorContext
     );
   }
   if (status === 403) {
+    if (serverMessage) return make(`Forbidden: ${serverMessage}`, ExitCode.AUTH);
     return make(
       context.requiredRole ? `Forbidden — this action requires role \`${context.requiredRole}\`` : "Forbidden",
       ExitCode.AUTH,

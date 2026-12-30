@@ -96,8 +96,9 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** Three levels. An organisation has members and billing. A project groups workflows. An environment (for example development and production) isolates runs, keys and limits. Every tenant-owned table carries `org_id` and `environment_id`.
 **Reason.** A separate workspace level between organisation and project was considered. It adds permission rules without a distinct need, so a project fills that role. The columns are repeated on child tables so that access checks and indexes do not need joins.
-**Enforcement.** Data-access functions require a `TenantContext`. PostgreSQL row-level security is the second layer: the application connects as a role that cannot bypass it and sets the tenant with `SET LOCAL` in each transaction. The scheduler uses a separate role for cross-tenant work.
+**Enforcement.** Data-access functions require a `TenantContext`. PostgreSQL row-level security is the second layer: each request's transaction takes a role that cannot bypass it and names its tenant, both with `SET LOCAL`. The worker, dispatcher and scheduler work across tenants as the role that owns the tables. One login serves both, so self-hosting needs no second connection string. The cost of that choice: this layer catches a missing tenant predicate, not an attacker who can run SQL of their own, who could reset the role.
 **Migration.** Additive. Each existing `owner_id` becomes a personal organisation with one project and one environment. `owner_id` stays until a later release.
+**Status.** The three levels, the columns, the backfill and `TenantScope` (the name used in code) exist since migration 0020. A trigger copies the columns from the parent row, so no insert can name another tenant and a process of the previous version writes correct rows during an upgrade. Row-level security exists since migration 0022, members and invitations since 0023. Organisations cannot be created or renamed yet, and each has one project and one environment: people are invited into an existing personal organisation, whose principal is its owner. A request names another environment in the `X-AgentFlow-Environment` header. An account made from an invitation has no personal organisation, because in one it could start runs that the installation pays for.
 
 ### Decision 3: Customer code runs in customer workers
 
@@ -144,6 +145,7 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** Format `af_<env>_<id>_<secret>`. The database stores the id and a SHA-256 of the secret. Keys belong to one environment and carry scopes, an optional expiry and a last-used time. Rotation permits two active keys.
 **Reason.** The secret is long and random, so a fast hash is appropriate. The prefix allows secret scanning. `AGENTFLOW_AUTH_CREDENTIALS` remains as a bootstrap method for self-hosting.
+**Status.** Keys exist since migration 0021. The roles below exist as named sets of scopes for keys and members. Owner is not one that can be given: it is the principal of the personal organisation. Webhooks, limits, billing and organisation deletion do not exist yet. Reviewer reads every run in its environment, not only those awaiting review, and also needs the reviewer role that the approval step names.
 
 | Role | Permissions |
 |---|---|
@@ -163,6 +165,7 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** Enforce per-environment concurrency when a step is claimed, in PostgreSQL. Dispatch takes ready steps round-robin across environments.
 **Reason.** Limits checked only at the queue would break invariant 1.
+**Status.** Exists since migration 0024. The queue is first in, first out, so the dispatcher keeps it only as long as the workers can empty it between two passes, and the rest waits in the outbox. Each free place goes to the environment with the least work running or queued, and a delivery goes to the front of the queue if its turn comes before that of the one there. `claimOperation` counts an environment's running steps under a lock before it commits; a refused step gets a new delivery. Limits are columns of `environments`, where NULL means the installation's default, and only the operator can set them (`pnpm limits`). Fairness is between environments, not between the members or workflows of one.
 
 ### Decision 11: Licence
 
@@ -171,15 +174,25 @@ Each entry records the choice, the reason, and what would change it.
 **Context.** GitHub reports MIT for Temporal, DBOS Transact (TypeScript) and Hatchet, and Apache-2.0 for Trigger.dev. Inngest and Restate use licences GitHub does not classify.
 **Decided** by the owner on 2026-12-29. Code already published under Apache-2.0 cannot be withdrawn from it later.
 
+### Decision 12: Separation of duties for approvals
+
+**Choice.** An environment can require that whoever started a run does not decide its approvals. The rule covers approving and rejecting; the starter can still cancel. It is off by default, and only the operator can set it (`pnpm limits <environment id> --separate-approvers on`).
+**Reason.** On by default, it would leave a person working alone unable to finish a run with an approval. There is no API route for it, because an administrator it restricts could switch it off.
+**Alternative.** A policy on each approval step. Rejected: a developer could publish a version without it.
+**API keys.** A key stands for whoever issued it and whoever held the key it replaced, back to the first. If the starter and the decider have anyone in common, the decision is refused.
+**Limit.** It compares accounts and keys, not people. Someone with a second account, or a key another person gave them, can still approve their own run.
+**Status.** Exists since migration 0025. `workflow_runs.started_by` records the starter and cannot change. Runs from before it have no known starter, so nobody can decide their approvals while the rule is on. `decideApproval` checks the rule in the transaction that records the decision, and a refusal goes to the audit log.
+
 ## 6. Data model additions
 
 | Table | Purpose |
 |---|---|
 | `organizations`, `projects`, `environments` | Tenancy |
-| `users`, `memberships`, `invitations` | People and roles; `web_users` migrates in |
+| `memberships`, `invitations` | People and roles (exist since 0023) |
+| `users` | `web_users` migrates in |
 | `api_keys` | Decision 8 |
 | `audit_log` | Append-only record of access and administration, separate from run events |
-| `quotas`, `usage_daily` | Limits, and totals derived from `usage_records` |
+| `usage_daily` | Totals derived from `usage_records`. Limits are columns of `environments` (since 0024) |
 | `webhook_endpoints`, `webhook_deliveries` | Decision 9 |
 | `worker_tokens`, `handler_registrations` | Decision 3 |
 
@@ -204,15 +217,21 @@ The targets are goals for a reference setup: one API, one scheduler and two work
 | Ready step to worker claim, p95, workers idle | under 500 ms | 134 ms | 113 ms | Met |
 | Sustained steps with no-op handlers | 200 per second | 449 over 60 s; slowest 10 s 373 | 462; slowest 10 s 443 | Met |
 | Recovery after a worker is killed | within lease duration plus 5 s | 18.2 s at worst, 15 s lease | not run | Met |
-| Work delayed in one tenant by another tenant's 10,000-run backlog | p95 claim delay under 2 s | 19.6 s | 23.1 s | **Missed** |
+| Work delayed in one tenant by another tenant's 10,000-run backlog | p95 claim delay under 2 s | 19.6 s | 23.1 s | **Missed**; met since M2, see below |
 
 Raw results: [host](evaluation-results/load-m1-host/report.md), [containers](evaluation-results/load-m1-containers/report.md), [crashes](evaluation-results/load-m1-crashes/report.md). The routes are measured without the `/v1` prefix, which does not exist yet.
 
 - **The 17 failed runs.** The harness's rule is that every accepted run must succeed. These ended as `FAILED` with `LEASE_EXPIRED`, which the runtime reports for a step that has used all its attempts, 20 here. The campaign crashes workers so often that a later run of 705 crashes lost 69% of the publish step's attempts, and the one run that failed there had used all 20.
-- **The backlog.** The queue is first in, first out across tenants. Fair claiming is Decision 10, in M2.
+- **The backlog.** The queue was first in, first out across tenants. Decision 10 fixed that; see the M2 results below.
 - **Variation.** Shorter trials earlier the same day measured 155 steps per second on the host. The cause was not found, so treat throughput on this machine as indicative.
 - **Containers** used Node 22, the image at hand. AgentFlow supports Node 24 and later.
 - **Outages.** Flushing Redis, restarting Redis, restarting PostgreSQL, and cutting one worker off from both for 8 s each lost no accepted run and committed nothing twice.
+
+**M2 results** ([host](evaluation-results/load-m2-host/report.md)), measured on 2026-12-30 on the same laptop while it was also busy with other work, after fair dispatch (Decision 10) was added:
+
+- **Backlog of another tenant.** p95 claim delay 0.5 s behind 10,000 runs of no-op steps, and 0.9 s when each of those steps takes 1 s, which is the time until a worker slot becomes free. Met.
+- **Throughput.** 178 steps per second, slowest 10 s 153. Missed in this campaign. The previous commit was as slow on the machine in that state. To separate the two, both versions ran at the same moment, four rounds of 30 s: the previous commit did 86, 88, 127 and 103 steps per second and this one 84, 84, 114 and 100, so fair dispatch costs about 5% with no-op steps. The target needs measuring again on a quiet machine.
+- **Faults.** The outage and partition scenarios lost nothing and committed nothing twice, and neither did 205 worker and API crashes. That is far fewer crashes than the 10,000 the target names, so the M1 campaign remains the evidence for it.
 
 A production availability objective is set only after the system has run under observation.
 

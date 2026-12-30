@@ -10,6 +10,7 @@ import {
   settleUnknownToolOutcome,
   UnknownEffectError,
   BudgetExceededError,
+  type EnvironmentLimitDefaults,
   type ExecutionFaultHooks,
 } from "@agentflow/runtime";
 import {
@@ -36,6 +37,7 @@ export async function processOperationJob(
   harness?: AgentHarness,
   faultHooks?: ExecutionFaultHooks,
   agentOptions: AgentExecutionOptions = {},
+  limits: EnvironmentLimitDefaults = {},
 ) {
   return tracer.startActiveSpan("agentflow.operation.execute", async (span) => {
     const message = operationJobSchema.parse(job.data);
@@ -45,7 +47,7 @@ export async function processOperationJob(
       stepId: message.operationId,
     });
     const claimedAt = performance.now();
-    const operation = await claimOperation(database, message, workerId, leaseMs, attemptTimeoutMs);
+    const operation = await claimOperation(database, message, workerId, leaseMs, attemptTimeoutMs, limits);
     if (!operation) {
       span.setAttribute("agentflow.operation.skipped", true);
       span.end();
@@ -124,6 +126,8 @@ export function createOperationWorker(options: {
   queueName?: string;
   harness?: AgentHarness;
   faultHooks?: ExecutionFaultHooks;
+  /** For environments without limits of their own. */
+  limits?: EnvironmentLimitDefaults;
 }) {
   return new Worker(
     options.queueName ?? queueName,
@@ -136,6 +140,8 @@ export function createOperationWorker(options: {
       options.attemptTimeoutMs ?? 60_000,
       options.harness,
       options.faultHooks,
+      {},
+      options.limits,
     ),
     {
       connection: options.connection,

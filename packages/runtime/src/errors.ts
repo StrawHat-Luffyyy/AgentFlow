@@ -4,6 +4,9 @@ export class NotFoundError extends Error {}
 
 export class ConflictError extends Error {}
 
+/** The caller is known but may not do this. */
+export class ForbiddenError extends Error {}
+
 /** The caller asked for more than this installation allows one owner. */
 export class QuotaExceededError extends Error {}
 

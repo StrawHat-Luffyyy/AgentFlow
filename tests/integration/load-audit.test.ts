@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createDatabase, migrate, type Database } from "../../packages/db/src/index.ts";
 import { auditLedger, duplicatesIn, nothingMissing } from "../../packages/evaluation/src/load/scenarios.js";
-import { claimOperation, completeOperation, createRun, createWorkflow, createWorkflowVersion } from "../../packages/runtime/src/index.ts";
+import { claimOperation, completeOperation, createRun, createWorkflow, createWorkflowVersion, personalTenant } from "../../packages/runtime/src/index.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? "postgresql://agentflow:agentflow@localhost:5432/agentflow_test";
 if (!/[-_]test$/.test(new URL(databaseUrl).pathname)) throw new Error("Integration tests need a database named *_test");
@@ -21,12 +21,13 @@ afterAll(() => database?.end());
 /** A run that finished properly and whose publication the receiver applied once. */
 async function finishedRun(): Promise<{ id: string; key: string; stepId: string }> {
   const ownerId = "audited";
-  const workflow = await createWorkflow(database, { name: `audited-${randomUUID()}`, description: "", ownerId });
-  const version = await createWorkflowVersion(database, { ownerId }, workflow.id, 1, {
+  const tenant = await personalTenant(database, ownerId);
+  const workflow = await createWorkflow(database, tenant, { name: `audited-${randomUUID()}`, description: "", ownerId });
+  const version = await createWorkflowVersion(database, tenant, workflow.id, 1, {
     steps: [{ key: "only", kind: "DETERMINISTIC", handler: "finalize" }],
   });
   const key = randomUUID();
-  const run = await createRun(database, { ownerId }, { workflowVersionId: version.id, input: { key } });
+  const run = await createRun(database, tenant, { workflowVersionId: version.id, input: { key }, startedBy: ownerId });
   const step = (await database.query<{ id: string }>("SELECT id FROM workflow_steps WHERE run_id = $1", [run.id])).rows[0]!;
   const operation = await claimOperation(
     database, { runId: run.id, operationId: step.id, workflowVersionId: version.id, dispatchGeneration: 1 }, "w1", 60_000,

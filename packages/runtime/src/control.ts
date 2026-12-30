@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type Database, withTransaction } from "@agentflow/db";
+import { type Database, withTenantTransaction } from "@agentflow/db";
 import type { OperationJob } from "@agentflow/shared";
 import { nextEventSequence, type TenantScope } from "./core.js";
 import { ConflictError, NotFoundError } from "./errors.js";
@@ -13,7 +13,7 @@ export async function controlRun(
   runId: string,
   command: RunControlCommand,
 ) {
-  return withTransaction(database, async (transaction) => {
+  return withTenantTransaction(database, tenant.environmentId, async (transaction) => {
     const runResult = await transaction.query<{
       lifecycle: string;
       control: string;
@@ -25,10 +25,8 @@ export async function controlRun(
       `SELECT wr.lifecycle, wr.control, wr.wait_reason, wr.state_revision,
          wr.current_checkpoint_id, wr.workflow_version_id
        FROM workflow_runs wr
-       JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-       JOIN workflows w ON w.id = wv.workflow_id
-       WHERE wr.id = $1 AND w.owner_id = $2 FOR UPDATE OF wr`,
-      [runId, tenant.ownerId],
+       WHERE wr.id = $1 AND wr.environment_id = $2 FOR UPDATE`,
+      [runId, tenant.environmentId],
     );
     const run = runResult.rows[0];
     if (!run) throw new NotFoundError("Run not found");

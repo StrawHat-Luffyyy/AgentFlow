@@ -1,5 +1,5 @@
 import { telemetry } from "./instrumentation.js";
-import { databaseOptions, loadConfig } from "@agentflow/config";
+import { databaseOptions, limitDefaults, loadConfig } from "@agentflow/config";
 import { createDatabase, migrate } from "@agentflow/db";
 import {
   AgentHarness,
@@ -63,6 +63,7 @@ export async function startWorkerProcess(options: { faultHooks?: ExecutionFaultH
     heartbeatMs: config.LEASE_HEARTBEAT_MS,
     concurrency: config.WORKER_CONCURRENCY,
     harness,
+    limits: limitDefaults(config),
     ...(options.faultHooks ? { faultHooks: options.faultHooks } : {}),
   });
 

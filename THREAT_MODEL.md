@@ -59,7 +59,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 |---|---|---|
 | Guessing the admin password | Mitigated (S-04, S-10) | Existing throttle, plus a per-IP limit and correct proxy handling (M0) |
 | Stolen session outlives a password change | Mitigated (S-07); no idle timeout yet | Hashed tokens and revocation (M0) |
-| Leaked API key | Open (S-08) | Expiry, rotation, last-used data, one-step revocation, recognisable prefix for secret scanners (M2) |
+| Leaked API key | Mitigated (S-08). Keys that a leaked admin key created must be revoked separately | Expiry, rotation, last-used data, one-step revocation, recognisable prefix for secret scanners (M2) |
 | Forged approver identity in the request body | Mitigated | Identity comes from the credential; tested |
 | MCP token issued for another service | Future | Validate audience and issuer; never forward tokens (M4, M7) |
 | Forged webhook to a customer | Future | HMAC signature over id, timestamp and body (M3) |
@@ -68,11 +68,11 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 
 | Threat | Status | Control |
 |---|---|---|
-| Cross-tenant modification through URL variants | Mitigated in one layer (S-01) | Tenant predicate in every query, route test matrix (M0); row-level security (M2) |
+| Cross-tenant modification through URL variants | Mitigated in two layers (S-01, S-11) | Tenant predicate in every query, row-level security, and a route test matrix that also passes with the predicates removed |
 | Stale worker commits after losing its lease | Mitigated | Fencing epochs |
 | Forged queue message | Mitigated | Claim is re-checked in PostgreSQL. Redis still needs authentication (S-06) |
 | Changing an approved payload | Mitigated | Hash match and immutability triggers |
-| Rewriting history | Partial (S-18) | Append-only trigger on `audit_events` (M2) |
+| Rewriting history | Mitigated against the application (S-18). The login owns the tables, so whoever holds it can still turn triggers off | Append-only triggers on `audit_events` and `audit_log`; the role that requests run as may only read and add |
 | Malicious dependency | Partial (S-13) | CI audit, lockfile policy, pinned actions, SBOM, provenance (M0, M5) |
 
 ### Repudiation
@@ -81,13 +81,13 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 |---|---|---|
 | A reviewer denies an approval | Mitigated | `decided_by` and decision id are stored |
 | An operator denies a reconciliation | Partial (S-17): actor recorded, reason not | Record actor and reason (M0) |
-| No trace of access or key changes | Open (S-09) | Tenant audit log (M2) |
+| No trace of access or key changes | Mitigated (S-09). Unknown tokens and ids of other tenants are refused but not recorded | Tenant audit log |
 
 ### Information disclosure
 
 | Threat | Status | Control |
 |---|---|---|
-| Cross-tenant reads | Mitigated in one layer (S-01) | As under tampering |
+| Cross-tenant reads | Mitigated in two layers (S-01, S-11). SQL injection could leave the second one, because the login may reset its role | As under tampering |
 | Usable sessions in a database backup | Mitigated (S-07) | Store hashes only (M0) |
 | Secrets in prompts, logs or traces | Partial | Structured logs with an allowlist of fields; payload capture off by default (M5) |
 | Response cache shared across tenants | Mitigated | Cache scope is run or workflow version, both owner-bound. Covered by a cross-tenant test |
@@ -98,8 +98,8 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Threat | Status | Control |
 |---|---|---|
 | Login flood blocks the event loop | Mitigated (S-04) | Asynchronous hashing with a concurrency cap (M0) |
-| Unlimited runs or spend | Partial (S-02): per-caller ceilings, counted per API process, no total spend cap | Rate limits, quotas, hard spend ceiling (basic in M0, per tenant in M2) |
-| One tenant fills the shared queue | Open (P-03) | Per-tenant concurrency and fair claiming (M2) |
+| Unlimited runs or spend | Partial (S-02): ceilings per environment on open runs, running steps and tokens per day. The last two are unlimited until the operator sets them. Calls already in flight can pass the token limit, and requests are counted per API process | Rate limits, quotas, hard spend ceiling |
+| One tenant fills the shared queue | Mitigated (P-03): dispatch shares the queue between environments. One with very long steps can still hold every worker slot unless its running steps are limited | Fair dispatch, per-tenant concurrency |
 | Backlog amplification | Open (R-04) | Correct lost-delivery detection (M1) |
 | Expensive list queries | Open (P-01) | Keyset pagination and indexes (M1) |
 | PDF rendering exhausts memory | Partial (P-08) | Concurrency cap, separate role (M0 cap, M5 role) |
@@ -108,8 +108,10 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 
 | Threat | Status | Control |
 |---|---|---|
-| Requester approves their own request | Open (S-12) | Separation-of-duties policy (M2) |
-| Broad scopes on every credential | Open (S-08) | Scoped keys per project and environment (M2) |
+| Requester approves their own request | Mitigated where the operator turns it on (S-12); off by default. It compares accounts and keys, so a second account or a key from someone else gets around it | Separate approvers per environment, following API keys to whoever issued them |
+| Broad scopes on every credential | Mitigated (S-08): keys and members are scoped. A configured credential and the console administrator still hold nearly everything, in their own organisation only | Scoped keys, member roles |
+| Access kept after leaving an organisation | Mitigated. Membership is read on every request, and removal revokes the invitations the person left open. API keys they created keep working unless the administrator asks for them to be revoked; the answer names them | Per-request membership check, `revokeKeys` |
+| Intercepted invitation | Partial. Whoever holds the token can use it, once, for up to 30 days | Single use, expiry, revocation, audit entry for whoever accepted. Email delivery with a verified address is later work |
 | Customer code escapes into the platform | Avoided by design | Customer code runs in customer-operated workers, never in ours |
 | Container breakout as root | Partial (S-14): runs as `node` | Non-root user, read-only filesystem, dropped capabilities (M0 user, M5 rest) |
 | Crash switch through environment | Mitigated (S-05) | Remove evaluation hooks from the production entry point (M0) |
@@ -143,11 +145,11 @@ The existing `createHttpTargetValidator` satisfies only the allowlist part of th
 
 | Risk | State today |
 |---|---|
-| API1 Broken object level authorization | Passes the route test matrix; single layer until M2 (S-01, S-11) |
+| API1 Broken object level authorization | Passes the route test matrix, also with the application's own predicates removed (S-01, S-11) |
 | API2 Broken authentication | Partial (S-08) |
 | API3 Broken object property level authorization | No finding; schemas are explicit |
 | API4 Unrestricted resource consumption | Partial (S-02) |
-| API5 Broken function level authorization | Partial: two roles, self-approval (S-12) |
+| API5 Broken function level authorization | Partial: self-approval is possible unless the operator turns on separate approvers (S-12) |
 | API6 Unrestricted access to sensitive business flows | Partial (S-02) |
 | API7 Server side request forgery | No exposure today; required design above |
 | API8 Security misconfiguration | Partial: no production deployment files yet (M5) |
@@ -160,4 +162,4 @@ The existing `createHttpTargetValidator` satisfies only the allowlist part of th
 |---|---|
 | A person with write access to PostgreSQL can alter state | PostgreSQL is the trust root. Mitigated by access control, backups and later an external audit export |
 | Prompts are visible to the configured model provider | Inherent to the product; must be stated in customer terms |
-| A workflow author can approve in a single-person organisation | Separation of duties is a policy that organisations can enable |
+| A workflow author can approve in a single-person organisation | Separation of duties is off by default. The operator can turn it on for an environment |

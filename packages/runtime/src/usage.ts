@@ -1,10 +1,11 @@
 import { type Database, one, withTransaction } from "@agentflow/db";
 import { type ModelPrice, usageCostUsd } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
-import { assertRunOwned, type Queryable, type TenantScope } from "./core.js";
+import { asTenant, assertRunOwned, type Queryable, type TenantScope } from "./core.js";
 import { NotFoundError } from "./errors.js";
 import { terminateRun } from "./failure.js";
 import { claimedSettlement, lockClaim } from "./fence.js";
+import { tokensUsedToday } from "./limits.js";
 import type { HarnessCacheLookup } from "./harness-ops.js";
 
 export interface RunBudgetCheck {
@@ -22,6 +23,8 @@ export interface RunBudgetCheck {
    * cost limit does not turn every retryable failure into a dead run.
    */
   unpricedCalls: number;
+  /** Set when the environment's limit for the day stopped the run, and not its own budget. */
+  environment?: { tokensToday: number; maxTokensPerDay: number };
 }
 
 export interface BudgetUsage {
@@ -90,7 +93,10 @@ export function evaluateRunBudget(
  * Enforces the run budget from persisted usage_records (brief §2.5), under the lease
  * fence, before each LLM call and after each response. On a breach the run is moved to
  * BUDGET_EXCEEDED in this transaction; the caller then throws BudgetExceededError.
- * Unbudgeted runs return immediately without touching the database.
+ * Runs without any limit return immediately without touching the database.
+ *
+ * The environment's daily limit is checked the same way, but only before a call: stopping a run whose
+ * answer is already paid for would save nothing. Calls made at the same moment can pass it together.
  */
 export async function enforceRunBudget(
   database: Database,
@@ -99,24 +105,30 @@ export async function enforceRunBudget(
   /** before-call: the just-begun provider call, closed as never sent on a breach. */
   unsentProviderCallId?: string,
 ): Promise<RunBudgetCheck | null> {
-  const budget = operation.budget;
-  if (!budget || (budget.maxTokens === null && budget.maxCostUsd === null)) return null;
+  const budget = operation.budget ?? { maxTokens: null, maxCostUsd: null };
+  const maxTokensPerDay = phase === "before-call" ? operation.maxTokensPerDay ?? null : null;
+  if (budget.maxTokens === null && budget.maxCostUsd === null && maxTokensPerDay === null) return null;
   return withTransaction(database, async (transaction) => {
     await lockClaim(transaction, operation, claimedSettlement, "Budget enforcement");
-    const run = await one<{ price_table_json: Record<string, ModelPrice> | null }>(
-      transaction, "SELECT price_table_json FROM workflow_runs WHERE id = $1", [operation.runId]);
+    const run = await one<{ price_table_json: Record<string, ModelPrice> | null; environment_id: string }>(
+      transaction, "SELECT price_table_json, environment_id FROM workflow_runs WHERE id = $1", [operation.runId]);
     const check = evaluateRunBudget(phase, budget, await loadBudgetUsage(transaction, operation.runId), run.price_table_json);
+    if (!check.exceeded && maxTokensPerDay !== null) {
+      const tokensToday = await tokensUsedToday(transaction, run.environment_id);
+      if (tokensToday >= maxTokensPerDay) Object.assign(check, { exceeded: true, environment: { tokensToday, maxTokensPerDay } });
+    }
+    const code = check.environment ? "ENVIRONMENT_TOKEN_LIMIT_REACHED" : "RUN_BUDGET_EXCEEDED";
     if (check.exceeded && unsentProviderCallId) {
       // The request was never sent, so nothing was billed: no usage record is written.
       await transaction.query(
         `UPDATE provider_calls SET status = 'FAILED', finished_at = now(),
-           error_json = '{"code":"RUN_BUDGET_EXCEEDED","sent":false}'::jsonb
+           error_json = jsonb_build_object('code', $3::text, 'sent', false)
          WHERE id = $1 AND attempt_id = $2 AND status = 'IN_FLIGHT'`,
-        [unsentProviderCallId, operation.attemptId],
+        [unsentProviderCallId, operation.attemptId, code],
       );
     }
     if (check.exceeded) {
-      const failure = { code: "RUN_BUDGET_EXCEEDED" };
+      const failure = { code };
       const detail = { ...failure, ...check, stepId: operation.operationId, stepKey: operation.nodeKey };
       await terminateRun(transaction, operation.runId, {
         lifecycle: "BUDGET_EXCEEDED",
@@ -133,7 +145,7 @@ export async function enforceRunBudget(
   });
 }
 
-export async function getRunUsage(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunUsage = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const result = await database.query(
     `SELECT id, step_id AS "stepId", attempt_id AS "attemptId",
@@ -145,10 +157,10 @@ export async function getRunUsage(database: Queryable, tenant: TenantScope, runI
     [runId],
   );
   return result.rows;
-}
+});
 
 /** Journal replays for a run: provider calls avoided and the billed tokens they would have cost. */
-export async function getRunReplays(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunReplays = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const result = await database.query(
     `SELECT id, step_id AS "stepId", attempt_id AS "attemptId",
@@ -163,10 +175,10 @@ export async function getRunReplays(database: Queryable, tenant: TenantScope, ru
     [runId],
   );
   return result.rows;
-}
+});
 
 /** The run's budget and how much of it persisted billed usage has consumed (null when unbudgeted). */
-export async function getRunBudget(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunBudget = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const run = await database.query<{
     max_tokens: string | null;
@@ -182,10 +194,10 @@ export async function getRunBudget(database: Queryable, tenant: TenantScope, run
   }, await loadBudgetUsage(database, runId), row.price_table_json);
   const { phase: _phase, exceeded: _exceeded, ...budget } = check;
   return budget;
-}
+});
 
 /** The run's cache scope and each LLM logical operation's cache decision (null for legacy rows). */
-export async function getRunCacheLookups(database: Queryable, tenant: TenantScope, runId: string) {
+export const getRunCacheLookups = asTenant(async (database, tenant, runId: string) => {
   await assertRunOwned(database, tenant, runId);
   const run = await database.query<{ scope: string | null }>(
     `SELECT wv.definition_json->>'cacheScope' AS scope
@@ -202,7 +214,7 @@ export async function getRunCacheLookups(database: Queryable, tenant: TenantScop
     [runId],
   );
   return { scope, lookups: lookups.rows };
-}
+});
 
 /** Token totals for one slice of a run (whole run, one step, or one provider/model). */
 export interface UsageTotals {
@@ -343,35 +355,31 @@ export interface OwnerUsageSeries {
 }
 
 /**
- * Billed usage and avoided calls across every run the owner can see, bucketed by UTC day.
+ * Billed usage and avoided calls across every run in the environment, bucketed by UTC day.
  * Read-only reporting over persisted usage_records and harness_replays; billed and saved
  * figures stay separate exactly as in summarizeRunUsage.
  */
-export async function getOwnerUsageSeries(
-  database: Queryable,
-  options: { ownerId: string; from: Date; to: Date },
-): Promise<OwnerUsageSeries> {
-  const scope = `JOIN workflow_runs wr ON wr.id = t.run_id
-     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-     JOIN workflows w ON w.id = wv.workflow_id
-     WHERE w.owner_id = $1 AND t.created_at >= $2 AND t.created_at < $3`;
-  const params = [options.ownerId, options.from.toISOString(), options.to.toISOString()];
+export const getOwnerUsageSeries = asTenant(async (
+  database,
+  tenant,
+  options: { from: Date; to: Date },
+): Promise<OwnerUsageSeries> => {
+  const scope = `WHERE t.environment_id = $1 AND t.created_at >= $2 AND t.created_at < $3`;
+  const params = [tenant.environmentId, options.from.toISOString(), options.to.toISOString()];
   const day = `to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day`;
-  const [usage, replays] = await Promise.all([
-    database.query<SummarizableUsage & { day: string }>(
-      `SELECT t.step_id AS "stepId", t.provider, t.model, t.provenance,
-         t.input_tokens AS "inputTokens", t.output_tokens AS "outputTokens",
-         t.cached_input_tokens AS "cachedInputTokens", t.reasoning_tokens AS "reasoningTokens", ${day}
-       FROM usage_records t ${scope}`,
-      params,
-    ),
-    database.query<SummarizableReplay & { day: string }>(
-      `SELECT t.step_id AS "stepId", t.provider, t.model, t.source,
-         t.saved_input_tokens AS "savedInputTokens", t.saved_output_tokens AS "savedOutputTokens", ${day}
-       FROM harness_replays t ${scope}`,
-      params,
-    ),
-  ]);
+  const usage = await database.query<SummarizableUsage & { day: string }>(
+    `SELECT t.step_id AS "stepId", t.provider, t.model, t.provenance,
+       t.input_tokens AS "inputTokens", t.output_tokens AS "outputTokens",
+       t.cached_input_tokens AS "cachedInputTokens", t.reasoning_tokens AS "reasoningTokens", ${day}
+     FROM usage_records t ${scope}`,
+    params,
+  );
+  const replays = await database.query<SummarizableReplay & { day: string }>(
+    `SELECT t.step_id AS "stepId", t.provider, t.model, t.source,
+       t.saved_input_tokens AS "savedInputTokens", t.saved_output_tokens AS "savedOutputTokens", ${day}
+     FROM harness_replays t ${scope}`,
+    params,
+  );
   const provenance = { reported: 0, estimated: 0, unknown: 0 };
   for (const record of usage.rows) {
     if (record.provenance === "reported" || record.provenance === "estimated" || record.provenance === "unknown") {
@@ -404,4 +412,4 @@ export async function getOwnerUsageSeries(
       };
     }),
   };
-}
+});

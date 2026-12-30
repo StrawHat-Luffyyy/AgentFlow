@@ -78,7 +78,7 @@ const recoveryTypes: Record<string, { label: string; tone: Tone; describe: Descr
   RUN_BUDGET_EXCEEDED: {
     label: "Budget exceeded",
     tone: "danger",
-    describe: (p) => `Billed usage reached the run budget${num(p.tokensUsed) !== null && num(p.maxTokens) !== null ? ` (${p.tokensUsed} of ${p.maxTokens} tokens)` : ""}; the run was stopped.`,
+    describe: (p) => p.code === "ENVIRONMENT_TOKEN_LIMIT_REACHED" ? "The environment has used its tokens for today; the run was stopped." : `Billed usage reached the run budget${num(p.tokensUsed) !== null && num(p.maxTokens) !== null ? ` (${p.tokensUsed} of ${p.maxTokens} tokens)` : ""}; the run was stopped.`,
   },
   RUN_TIMED_OUT: { label: "Deadline exceeded", tone: "danger", describe: () => "The run passed its deadline and was stopped." },
 };

@@ -9,6 +9,8 @@ export interface ReportPdfRequest {
   /** The caller's own credentials, forwarded only to the configured web origin. */
   cookie?: string | undefined;
   authorization?: string | undefined;
+  /** The environment the run is in, which the page has to ask for as well. */
+  environmentId?: string | undefined;
 }
 
 export type ReportPdfRenderer = (request: ReportPdfRequest) => Promise<Buffer>;
@@ -48,7 +50,7 @@ export function playwrightReportRenderer(webUrl: string | undefined): ReportPdfR
   return (input) => withBrowserSlot(() => render(webUrl, input));
 }
 
-async function render(webUrl: string | undefined, { runId, cookie, authorization }: ReportPdfRequest): Promise<Buffer> {
+async function render(webUrl: string | undefined, { runId, cookie, authorization, environmentId }: ReportPdfRequest): Promise<Buffer> {
   if (!webUrl) throw new PdfRendererUnavailableError("AGENTFLOW_WEB_URL is not configured");
   const origin = new URL(webUrl).origin;
   let chromium: Chromium;
@@ -71,7 +73,11 @@ async function render(webUrl: string | undefined, { runId, cookie, authorization
     await context.route("**/*", (route) => {
       const request = route.request();
       if (new URL(request.url()).origin !== origin) return route.abort();
-      return authorization ? route.continue({ headers: { ...request.headers(), authorization } }) : route.continue();
+      return route.continue({ headers: {
+        ...request.headers(),
+        ...(authorization ? { authorization } : {}),
+        ...(environmentId ? { "x-agentflow-environment": environmentId } : {}),
+      } });
     });
     const page = await context.newPage();
     await page.goto(`${origin}/runs/${runId}/report`, { waitUntil: "domcontentloaded", timeout: 30_000 });

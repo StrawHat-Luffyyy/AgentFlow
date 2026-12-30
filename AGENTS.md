@@ -10,7 +10,7 @@
 
 ## Rules that prevent serious bugs
 
-- **Tenant scope goes in the SQL.** Pass the tenant to every data-access function. Never rely on middleware or a URL pattern for isolation.
+- **Tenant scope goes in the SQL.** Pass the tenant to every data-access function. Never rely on middleware or a URL pattern for isolation. Row-level security is the backstop, not a reason to leave the predicate out.
 - **Fence every worker commit** by lease owner, epoch and expiry. State explicitly which control values are allowed. `PAUSE_REQUESTED` is normally allowed for work already in flight.
 - **Never resend an external write with an unknown outcome.**
 - **Limits fail closed.** If a cost or quota cannot be determined, stop.

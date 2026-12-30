@@ -107,6 +107,7 @@ export const approvalSchema = z.object({
   payload: z.unknown(),
   payloadHash: z.string(),
   reviewerRole: z.string(),
+  decisionBlocked: z.string().nullish(),
   expiresAt: timestamp,
   createdAt: timestamp,
 }).passthrough();

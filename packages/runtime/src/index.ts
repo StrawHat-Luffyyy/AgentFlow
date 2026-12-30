@@ -2,6 +2,7 @@
 export {
   NotFoundError,
   ConflictError,
+  ForbiddenError,
   QuotaExceededError,
   RetryableOperationError,
   PermanentOperationError,
@@ -31,6 +32,7 @@ export {
   type ExecutionFaultBoundary,
   type ExecutionFaultHooks,
   type TenantScope,
+  personalTenant,
 } from "./core.js";
 export {
   getRunApprovals,
@@ -105,4 +107,38 @@ export {
   completeHarnessToolOperation,
   getRunHarnessOperations,
 } from "./harness-ops.js";
+export {
+  type EnvironmentLimitDefaults,
+  type EnvironmentLimits,
+  type EnvironmentSettings,
+  getEnvironmentLimits,
+  readEnvironmentSettings,
+  setEnvironmentSettings,
+} from "./limits.js";
 export { claimedWork, lockClaim, type ClaimIdentity } from "./fence.js";
+export {
+  type ApiKey,
+  type ApiKeyCheck,
+  authenticateApiKey,
+  createApiKey,
+  isApiKeyToken,
+  listApiKeys,
+  revokeApiKey,
+  rotateApiKey,
+} from "./api-keys.js";
+export { type Grant, type MemberRole } from "./grants.js";
+export {
+  type Invitation,
+  type Member,
+  acceptInvitation,
+  assertInvitationOpen,
+  changeMember,
+  createInvitation,
+  listInvitations,
+  listMembers,
+  listOrganizations,
+  membershipIn,
+  removeMember,
+  revokeInvitation,
+} from "./members.js";
+export { type AuditAction, type AuditActor, type AuditEntry, listAuditLog, recordAudit } from "./audit-log.js";

@@ -17,6 +17,7 @@ evaluation-results/*
 !evaluation-results/load-m1-host/
 !evaluation-results/load-m1-containers/
 !evaluation-results/load-m1-crashes/
+!evaluation-results/load-m2-host/
 !evaluation-results/*/process.log
 .DS_Store
 # Playwright console tests

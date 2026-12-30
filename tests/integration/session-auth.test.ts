@@ -7,6 +7,7 @@ import { createApp } from "../../apps/api/src/app.js";
 import { ensureAdminUser, sessionTokenHash, type Credential } from "../../apps/api/src/auth.js";
 import { redisConnection } from "../../apps/api/src/redis.js";
 import { createDatabase, migrate, type Database } from "@agentflow/db";
+import { apiScopes } from "@agentflow/shared";
 import { createHash, randomUUID } from "node:crypto";
 
 const databaseUrl =
@@ -134,7 +135,7 @@ describe("Session-cookie web authentication & API compatibility", () => {
     const meBody = await meRes.json();
     expect(meBody).toEqual({
       id: "acceptance-owner",
-      roles: ["research-reviewer", "operator"],
+      roles: ["research-reviewer", "operator"], scopes: [...apiScopes],
       username: "admin",
     });
 
@@ -155,7 +156,7 @@ describe("Session-cookie web authentication & API compatibility", () => {
     const body = await response.json();
     expect(body).toEqual({
       id: "acceptance-owner",
-      roles: ["research-reviewer", "operator"],
+      roles: ["research-reviewer", "operator"], scopes: [...apiScopes],
     });
   });
 

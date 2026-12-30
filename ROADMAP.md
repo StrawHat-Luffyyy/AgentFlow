@@ -78,12 +78,13 @@ Small, independent fixes. Each begins with a failing test.
 
 ### M2: Tenants and identity
 
-- Organisations, projects, environments, members, invitations and roles (Decision 2).
-- Scoped, expiring, rotatable API keys (Decision 8).
-- Row-level security as a second layer (S-11).
-- Append-only audit log for sign-in, access denial, keys, members and limits (S-09, S-18).
-- Per-environment quotas, concurrency and fair claiming (Decision 10, P-03).
-- Separation of duties for approvals (S-12).
+- Organisations, projects and environments (Decision 2). Done, except that nobody can share one yet.
+- Members, invitations and roles (Decision 2). Done.
+- Scoped, expiring, rotatable API keys (Decision 8). Done.
+- Row-level security as a second layer (S-11). Done.
+- Append-only audit log for sign-in, access denial, keys, members and limits (S-09, S-18). Done.
+- Per-environment quotas, concurrency and fair claiming (Decision 10, P-03). Done. Requests per minute stay the same for every environment.
+- Separation of duties for approvals (Decision 12, S-12). Done, per environment and off by default.
 - Email and password sign-up behind a configuration switch; OIDC sign-in.
 
 **Done when:** a generated test tries every endpoint with another tenant's ids and with every role; the row-level security tests pass with the application predicate deliberately removed; one tenant's backlog does not breach the isolation target for another.

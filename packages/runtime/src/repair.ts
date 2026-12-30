@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Database, type Transaction, withTransaction } from "@agentflow/db";
 import { operationDeliveryId, type OperationJob } from "@agentflow/shared";
-import { nextEventSequence } from "./core.js";
+import { dispatchNextGeneration, nextEventSequence, operationJob, type DispatchRow } from "./core.js";
 import { retryDelayMs, terminateRun } from "./failure.js";
 
 export interface SchedulingRepairResult {
@@ -443,13 +443,6 @@ async function recoverExpiredLease(transaction: Transaction, id: string): Promis
   return canRetry ? counted : { ...counted, failedOperations: 1 };
 }
 
-interface DispatchRow {
-  id: string;
-  run_id: string;
-  workflow_version_id: string;
-  dispatch_generation: number;
-}
-
 async function releaseDueRetry(transaction: Transaction, id: string): Promise<Counts | null> {
   const locked = await transaction.query<DispatchRow>(
     `SELECT ws.id, ws.run_id, wr.workflow_version_id, ws.dispatch_generation
@@ -509,39 +502,4 @@ async function redispatch(
   if (locked.rowCount === 0) return null;
   await dispatchNextGeneration(transaction, lost, "DISPATCH_RECOVERED");
   return { recoveredDispatches: 1 };
-}
-
-function operationJob(row: DispatchRow): OperationJob {
-  return {
-    runId: row.run_id,
-    operationId: row.id,
-    workflowVersionId: row.workflow_version_id,
-    dispatchGeneration: row.dispatch_generation,
-  };
-}
-
-async function dispatchNextGeneration(transaction: Transaction, row: DispatchRow, eventType: string): Promise<void> {
-  const job = operationJob({ ...row, dispatch_generation: row.dispatch_generation + 1 });
-  await transaction.query(
-    "UPDATE workflow_steps SET dispatch_generation = $1 WHERE id = $2",
-    [job.dispatchGeneration, row.id],
-  );
-  await transaction.query(
-    `INSERT INTO outbox (id, run_id, step_id, generation, kind, payload_json)
-     VALUES ($1, $2, $3, $4, 'DISPATCH_OPERATION', $5::jsonb)`,
-    [randomUUID(), row.run_id, row.id, job.dispatchGeneration, JSON.stringify(job)],
-  );
-  const sequence = await nextEventSequence(transaction, row.run_id);
-  await transaction.query(
-    `INSERT INTO audit_events (id, run_id, sequence, step_id, type, payload_json)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
-    [
-      randomUUID(),
-      row.run_id,
-      sequence,
-      row.id,
-      eventType,
-      JSON.stringify({ dispatchGeneration: job.dispatchGeneration }),
-    ],
-  );
 }

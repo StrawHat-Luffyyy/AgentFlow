@@ -489,6 +489,8 @@ pnpm db:migrate
 
 The API also applies any pending migration when it starts; `pnpm db:migrate` applies them without starting it. Applied files are recorded in `agentflow_migrations` and never edited afterwards.
 
+Migration 0022 creates the PostgreSQL role `agentflow_tenant`, which requests run as. The login in `DATABASE_URL` needs `CREATEROLE` for that. If it lacks it, the migration stops, changes nothing, and names the commands for an administrator to run. The role belongs to the server, not the database, so create it before restoring a backup on another server.
+
 ### 4. Start Development Services
 ```powershell
 # Terminal 1: Express API on port 3000
@@ -643,8 +645,9 @@ pnpm build:site      # typecheck, static build to apps/site/dist, plus dist/404.
 All routes are defined in `apps/api/src/app.ts`; request bodies are validated with the zod schemas in `packages/shared`. Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing slash. Every response carries an `X-Request-Id`, which also appears in the server log when a request fails.
 
 - **Public:** `/health`, `/ready`, `/auth/login`, `/auth/logout`.
-- **Everything else:** needs `Authorization: Bearer <token>` or the `agentflow_session` cookie.
-- **Owner scoping:** workflows, runs, approvals and tool executions are scoped to their owner; another owner's resource answers `404 NOT_FOUND`.
+- **Everything else:** needs `Authorization: Bearer <token>` or the `agentflow_session` cookie. The token is a configured credential or an API key.
+- **Scopes:** a route answers `403 FORBIDDEN` unless the caller holds the scope it needs. Configured credentials and console users hold all of them, except `effects:reconcile`, which takes the `operator` role.
+- **Tenant scoping:** workflows, runs, approvals and tool executions belong to one environment of one organisation; another tenant's resource answers `404 NOT_FOUND`. PostgreSQL row-level security enforces the same boundary beneath the application's own checks. A configured credential or the console administrator owns a personal organisation, created on first use, and can invite others into it. A member acts in someone else's by naming its environment in the `X-AgentFlow-Environment` header (`GET /organizations` lists the ids). An account made from an invitation starts in the organisation that invited it and has none of its own.
 
 | Method & path | Purpose / notes |
 |---|---|
@@ -652,7 +655,19 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `GET /ready` | Readiness of PostgreSQL and the queue. Answers `503` within about two seconds when either does not respond. |
 | `POST /auth/login` | `{username, password}` → sets the session cookie; `401 INVALID_CREDENTIALS` on failure; `429 TOO_MANY_LOGIN_ATTEMPTS` (with `Retry-After`) after 5 failures per IP and username, or 50 per IP, in 15 minutes. |
 | `POST /auth/logout` | Deletes the session and clears the cookie. |
-| `GET /me` | The caller's id, roles and (for sessions) username. |
+| `GET /me` | The caller's id, roles, scopes and (for sessions) username. |
+| `POST /api-keys` · `GET /api-keys` | Issue a key: `{name, role or scopes, reviewerRoles?, expiresAt?}`. Roles: `viewer`, `developer`, `operator`, `reviewer`, `admin`. The answer's `token` is shown only once. Nobody can grant more than they hold · list the environment's keys, without secrets. Both need `keys:manage`. |
+| `POST /api-keys/:id/rotate` | Replace a key with one that grants the same: `{overlapMs?}` is how long the old one keeps working (default one day, at most seven, `0` = not at all). Needs `keys:manage`. |
+| `DELETE /api-keys/:id` | Revoke a key from the next request on. Keys it created stay valid. Needs `keys:manage`. |
+| `GET /organizations` | Where the caller can act: each organisation with their role and its environments, and the current one. Not for API keys. |
+| `POST /invitations` · `GET /invitations` | Invite someone: `{name, role, reviewerRoles?, expiresInMs?}` (default a week, at most 30 days). `name` is a note on whom it is for. The answer's `token` is shown only once and works once; pass it on yourself, as AgentFlow sends no email. Nobody can grant more than they hold · list the open ones. Both need `members:manage`. |
+| `DELETE /invitations/:id` | Revoke an open invitation. Needs `members:manage`. |
+| `POST /auth/accept-invitation` | Create an account from an invitation: `{token, username, password}`, password of at least 12 characters. Needs no login; sign in afterwards. |
+| `POST /invitations/accept` | Accept with a login that already exists: `{token}`. Not for API keys. |
+| `GET /members` | The owner and the members. Needs `members:manage`. |
+| `PATCH /members/:id` | Change a member: `{role, reviewerRoles}`, both required. If that takes something away, invitations they left open are revoked and `activeKeys` names the API keys they created that still work. Needs `members:manage`. |
+| `DELETE /members/:id` | Remove a member from the next request on, with the same answer. `?revokeKeys=true` revokes those keys as well. Needs `members:manage`. |
+| `GET /audit-log` | Sign-ins, refused requests, and changes to keys and members in the environment, newest first: `limit`, `cursor`. Needs `audit:read`. |
 | `GET /runtime/providers` | Providers advertised by workers in the last 30 s. Advisory only. |
 | `GET /reference-corpora/cloud-comparison-v1` | The fixed corpus manifest. |
 | `POST /reference-workflows/cloud-comparison` | Ensures the reference workflow version: `{mode: "scripted"\|"live", provider?, model?, reviewerRole?, approvalExpiresAfterMs?, context: "minimal"\|"full"}`. `201` when created, `200` when it already existed. |
@@ -665,9 +680,10 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `GET /runs/:id/history` · `/attempts` · `/approvals` · `/tool-executions` · `/harness-operations` · `/sources` | Audit events, attempts with epochs, approvals, side-effect records, journalled LLM and tool operations, and the corpus sources used. |
 | `GET /runs/:id/usage` | Usage records, replays and a summary: billed tokens, journal and cache savings, budget. |
 | `POST /runs/:id/pause` · `/resume` · `/cancel` | Run control, applied at operation boundaries. A step already running when you pause finishes and is kept, including its model and tool calls; the run then parks as `PAUSED`. Cancelling discards the running step's result. |
+| `GET /limits` | The environment's limits, how much of each is in use, and whether it has separate approvers. Read-only: the operator sets them with `pnpm limits`. |
 | `GET /usage` | Owner-wide usage per UTC day: `from`/`to`, default last 30 days, at most 92 days. |
-| `GET /approvals` | Pending, unexpired approvals your roles can decide (`runId` to filter). |
-| `POST /approvals/:id/decisions` | `{decisionRequestId, decision: "APPROVE"\|"REJECT", proposalHash, payloadHash}`. Needs the approval's reviewer role (`403` otherwise). Resubmitting the same `decisionRequestId` replays the result. |
+| `GET /approvals` | Pending, unexpired approvals your roles can decide (`runId` to filter). `decisionBlocked` says why you may not decide one, or is `null`. |
+| `POST /approvals/:id/decisions` | `{decisionRequestId, decision: "APPROVE"\|"REJECT", proposalHash, payloadHash}`. Needs the approval's reviewer role, and someone other than the run's starter where the environment has separate approvers (`403` otherwise). Resubmitting the same `decisionRequestId` replays the result. |
 | `POST /tool-executions/:id/reconcile` | Resolve an `UNKNOWN` effect: `{resolution: "CONFIRM_SUCCEEDED"\|"FAIL_FINAL", receiverId?, receipt?}` (both required to confirm). Needs the `operator` role; the audit event records who decided. |
 
 | Status | When |
@@ -677,10 +693,10 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `401 UNAUTHENTICATED` | Missing, unknown or expired credentials. |
 | `429 TOO_MANY_LOGIN_ATTEMPTS` | Too many failed logins from this client for this username; see `Retry-After`. |
 | `429 RATE_LIMITED` | More than `AGENTFLOW_MAX_REQUESTS_PER_MINUTE` requests from one caller; see `Retry-After`. |
-| `429 QUOTA_EXCEEDED` | The caller already has `AGENTFLOW_MAX_OPEN_RUNS` open runs, or `maxTokens` is above `AGENTFLOW_MAX_RUN_TOKENS`. |
+| `429 QUOTA_EXCEEDED` | The environment has as many open runs as it may, has used its tokens for the day, or `maxTokens` is above `AGENTFLOW_MAX_RUN_TOKENS`. |
 | `503 OVERLOADED` | Too many password checks or PDF renders are waiting. |
 | `503 UNAVAILABLE` | PostgreSQL did not answer in time or is restarting; retry after `Retry-After` seconds. Repeat a `POST /runs` under the same `creationKey`. |
-| `403 FORBIDDEN` | Missing the role a decision or reconciliation needs. |
+| `403 FORBIDDEN` | Missing the role a decision or reconciliation needs, or deciding on a run you started where the environment has separate approvers. |
 | `404 NOT_FOUND` | Not found, or owned by someone else. |
 | `409 CONFLICT` | State conflicts: a terminal run, a resolved approval, hash mismatch, a reused creation key or decision id, a duplicate immutable identity. |
 | `413 PAYLOAD_TOO_LARGE` | A body over 1 MB. |
@@ -688,6 +704,18 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 ### 10. Other Environment Variables
 
 The runtime variables are in `.env.example`, including the per-caller limits (`AGENTFLOW_MAX_*`), the model allowlist (`AGENTFLOW_ALLOWED_MODELS`), `AGENTFLOW_TRUST_PROXY`, which must be set when the API runs behind a reverse proxy, and the database limits (`DATABASE_*`). Give a worker a `DATABASE_POOL_MAX` above its `WORKER_CONCURRENCY`, because lease renewals need connections too. `WORKER_ID` is a prefix: each process adds a random suffix, so two workers with the same setting stay distinct. These are read by the tools around the runtime, and are listed there as comments:
+
+**Limits per environment.** Ready steps are shared between environments whatever the length of their backlogs. Three limits have an installation-wide default, and `pnpm limits <environment id>` gives one environment other values:
+
+| Limit | Default | `pnpm limits` option | When it is reached |
+|---|---|---|---|
+| Open runs | `AGENTFLOW_MAX_OPEN_RUNS` (100) | `--open-runs` | New runs are refused with 429 |
+| Steps running at once | `AGENTFLOW_MAX_RUNNING_STEPS` (unlimited) | `--running-steps` | Further steps wait. Set it below the number of worker slots, or one environment's long steps can hold them all |
+| Billed tokens per UTC day | `AGENTFLOW_MAX_DAILY_TOKENS` (unlimited) | `--tokens-per-day` | New runs with agent steps are refused, and a running one stops as `BUDGET_EXCEEDED` before its next model call. Calls already in flight finish, so use can end slightly above it |
+
+The API and every worker must have the same defaults.
+
+**Separate approvers.** `pnpm limits <environment id> --separate-approvers on` stops whoever started a run from approving or rejecting its steps. An API key counts as the person who issued it. The starter can still cancel the run. This is off by default, and needs a second person with the reviewer role. Runs started before migration 0025 do not record who started them, so while this is on nobody can decide their approvals: cancel them and start them again.
 
 | Variable | Used by | Default |
 |---|---|---|

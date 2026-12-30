@@ -1,65 +1,72 @@
 import { randomUUID } from "node:crypto";
-import { type Database, withTransaction } from "@agentflow/db";
+import { type Database, type Transaction, withTenantTransaction } from "@agentflow/db";
 import { type ApprovalDecision, type WorkflowDefinition, workflowDefinitionSchema } from "@agentflow/shared";
-import { assertRunOwned, materializeStep, nextEventSequence, type Queryable, type TenantScope } from "./core.js";
-import { ConflictError, NotFoundError } from "./errors.js";
-import { loadRun } from "./runs.js";
+import { asTenant, assertRunOwned, materializeStep, nextEventSequence, type TenantScope } from "./core.js";
+import { ConflictError, ForbiddenError, NotFoundError } from "./errors.js";
+import { getRun } from "./runs.js";
+import { decisionBlocks } from "./separation.js";
 
-export async function getRunApprovals(database: Queryable, tenant: TenantScope, runId: string) {
+/** Adds to each pending approval why `viewerId` may not decide it, or null. */
+async function withDecisionBlocks<Row extends { status: string; startedBy: string | null }>(
+  transaction: Transaction, tenant: TenantScope, viewerId: string, approvals: Row[],
+) {
+  const pending = approvals.filter((approval) => approval.status === "PENDING");
+  const blocked = pending.length === 0 ? () => null
+    : await decisionBlocks(transaction, tenant, viewerId, [...new Set(pending.map((approval) => approval.startedBy))]);
+  return approvals.map(({ startedBy, ...approval }) =>
+    ({ ...approval, decisionBlocked: approval.status === "PENDING" ? blocked(startedBy) : null }));
+}
+
+export const getRunApprovals = asTenant(async (database, tenant, runId: string, viewerId: string) => {
   await assertRunOwned(database, tenant, runId);
-  const approvals = await database.query(
+  const approvals = await database.query<{ status: string; startedBy: string | null }>(
     `SELECT id, run_id AS "runId", step_id AS "stepId", generation, status,
        proposal_json AS proposal, proposal_hash AS "proposalHash",
        payload_json AS payload, payload_hash AS "payloadHash",
        reviewer_role AS "reviewerRole", expires_at AS "expiresAt",
        decision, decision_at AS "decisionAt", decided_by AS "decidedBy",
        decided_role AS "decidedRole", decision_request_id AS "decisionRequestId",
-       created_at AS "createdAt"
-     FROM approvals WHERE run_id = $1 ORDER BY created_at, id`,
+       created_at AS "createdAt",
+       (SELECT started_by FROM workflow_runs wr WHERE wr.id = approvals.run_id) AS "startedBy"
+     FROM approvals WHERE run_id = $1 ORDER BY approvals.created_at, id`,
     [runId],
   );
-  return approvals.rows;
-}
+  return withDecisionBlocks(database, tenant, viewerId, approvals.rows);
+});
 
-export async function listPendingApprovals(
-  database: Queryable,
-  options: { ownerId: string; roles: readonly string[]; runId?: string },
-) {
-  const approvals = await database.query(
+export const listPendingApprovals = asTenant(async (
+  database,
+  tenant,
+  options: { roles: readonly string[]; viewerId: string; runId?: string },
+) => {
+  const approvals = await database.query<{ status: string; startedBy: string | null }>(
     `SELECT a.id, a.run_id AS "runId", a.step_id AS "stepId", a.generation, a.status,
        a.proposal_json AS proposal, a.proposal_hash AS "proposalHash",
        a.payload_json AS payload, a.payload_hash AS "payloadHash",
        a.reviewer_role AS "reviewerRole", a.expires_at AS "expiresAt",
        a.decision, a.decision_at AS "decisionAt", a.decided_by AS "decidedBy",
        a.decided_role AS "decidedRole", a.decision_request_id AS "decisionRequestId",
-       a.created_at AS "createdAt"
-     FROM approvals a
-     JOIN workflow_runs wr ON wr.id = a.run_id
-     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-     JOIN workflows w ON w.id = wv.workflow_id
+       a.created_at AS "createdAt", wr.started_by AS "startedBy"
+     FROM approvals a JOIN workflow_runs wr ON wr.id = a.run_id
      WHERE a.status = 'PENDING' AND a.expires_at > now()
-       AND a.reviewer_role = ANY($2::text[]) AND w.owner_id = $1
+       AND a.reviewer_role = ANY($2::text[]) AND a.environment_id = $1
        AND ($3::uuid IS NULL OR a.run_id = $3)
      ORDER BY a.created_at, a.id`,
-    [options.ownerId, [...options.roles], options.runId ?? null],
+    [tenant.environmentId, [...options.roles], options.runId ?? null],
   );
-  return approvals.rows;
-}
+  return withDecisionBlocks(database, tenant, options.viewerId, approvals.rows);
+});
 
 /** The role an approval needs; 404s for another tenant's approval. */
-export async function getApprovalReviewerRole(database: Queryable, tenant: TenantScope, approvalId: string): Promise<string> {
+export const getApprovalReviewerRole = asTenant(async (database, tenant, approvalId: string): Promise<string> => {
   const approval = await database.query<{ reviewer_role: string }>(
-    `SELECT a.reviewer_role FROM approvals a
-     JOIN workflow_runs wr ON wr.id = a.run_id
-     JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
-     JOIN workflows w ON w.id = wv.workflow_id
-     WHERE a.id = $1 AND w.owner_id = $2`,
-    [approvalId, tenant.ownerId],
+    "SELECT reviewer_role FROM approvals WHERE id = $1 AND environment_id = $2",
+    [approvalId, tenant.environmentId],
   );
   const row = approval.rows[0];
   if (!row) throw new NotFoundError("Approval not found");
   return row.reviewer_role;
-}
+});
 
 export async function decideApproval(
   database: Database,
@@ -68,9 +75,10 @@ export async function decideApproval(
   decision: ApprovalDecision,
   reviewer: { id: string; role: string },
 ) {
-  const outcome = await withTransaction(database, async (transaction) => {
+  const outcome = await withTenantTransaction(database, tenant.environmentId, async (transaction) => {
     const target = await transaction.query<{
       run_id: string;
+      started_by: string | null;
       lifecycle: string;
       control: string;
       deadline_valid: boolean;
@@ -85,7 +93,7 @@ export async function decideApproval(
       retry_multiplier: number;
       retry_cap_ms: number;
     }>(
-      `SELECT wr.id AS run_id, wr.lifecycle, wr.control,
+      `SELECT wr.id AS run_id, wr.started_by, wr.lifecycle, wr.control,
          (wr.deadline_at > a.created_at) AS deadline_valid, wr.state_revision,
          wr.current_checkpoint_id, wr.workflow_version_id, wv.definition_json,
          a.step_id, ws.position, ws.max_attempts, ws.retry_initial_ms,
@@ -94,10 +102,9 @@ export async function decideApproval(
        JOIN workflow_runs wr ON wr.id = a.run_id
        JOIN workflow_versions wv ON wv.id = wr.workflow_version_id
        JOIN workflow_steps ws ON ws.id = a.step_id
-       JOIN workflows w ON w.id = wv.workflow_id
-       WHERE a.id = $1 AND w.owner_id = $2
+       WHERE a.id = $1 AND a.environment_id = $2
        FOR UPDATE OF wr`,
-      [approvalId, tenant.ownerId],
+      [approvalId, tenant.environmentId],
     );
     const run = target.rows[0];
     if (!run) throw new NotFoundError("Approval not found");
@@ -148,6 +155,8 @@ export async function decideApproval(
     if (approval.reviewer_role !== reviewer.role) {
       throw new ConflictError("Reviewer role is not authorized for this approval");
     }
+    const blocked = (await decisionBlocks(transaction, tenant, reviewer.id, [run.started_by]))(run.started_by);
+    if (blocked) throw new ForbiddenError(blocked);
     if (
       approval.proposal_hash !== decision.proposalHash ||
       approval.payload_hash !== decision.payloadHash
@@ -320,7 +329,7 @@ export async function decideApproval(
   if (outcome.kind === "timedOut") throw new ConflictError("Run deadline has expired");
   return {
     replayed: outcome.replayed,
-    run: await loadRun(database, outcome.runId),
-    approvals: await getRunApprovals(database, tenant, outcome.runId),
+    run: await getRun(database, tenant, outcome.runId),
+    approvals: await getRunApprovals(database, tenant, outcome.runId, reviewer.id),
   };
 }
