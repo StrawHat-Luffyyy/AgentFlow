@@ -353,18 +353,26 @@ async function recovery({ open, log }: ScenarioContext): Promise<ScenarioResult>
   }
 }
 
-async function fairness({ open, options, log }: ScenarioContext): Promise<ScenarioResult> {
-  const session = await open("fairness");
+async function fairness(context: ScenarioContext): Promise<ScenarioResult> {
+  const quick = await fairnessWith(context, 0);
+  // Agents spend seconds on a step, so a delivery behind even a few others would wait long.
+  const slow = await fairnessWith(context, 1_000);
+  return { measurements: [...quick.measurements, ...slow.measurements], raw: { noOp: quick.raw, oneSecond: slow.raw } };
+}
+
+async function fairnessWith({ open, options, log }: ScenarioContext, stepMs: number): Promise<ScenarioResult> {
+  const session = await open(stepMs === 0 ? "fairness" : "fairness-slow");
+  const worker = { ...referenceWorker, LOAD_HOLD_MS: String(stepMs) };
   try {
     const { a, b } = session.tenants;
     const [busy, quiet] = [await publishVersion(session, a, noOpSteps(2)), await publishVersion(session, b, noOpSteps(1))];
     log(`queueing ${options.backlogRuns.toLocaleString("en-US")} runs for one tenant`);
     await queueRuns(session, a, busy, options.backlogRuns);
     await session.startApi();
-    // The whole backlog is in the queue before the other tenant arrives.
-    await until(async () => (await session.database.query("SELECT 1 FROM outbox WHERE published_at IS NULL LIMIT 1")).rowCount === 0, 60_000, "the backlog to be published");
-    session.startWorker("w1", referenceWorker);
-    session.startWorker("w2", referenceWorker);
+    // The backlog has the queue to itself before the other tenant arrives.
+    await until(async () => (await session.database.query("SELECT 1 FROM outbox WHERE published_at IS NOT NULL LIMIT 1")).rowCount === 1, 60_000, "the backlog to reach the queue");
+    session.startWorker("w1", worker);
+    session.startWorker("w2", worker);
     await delay(3_000);
     log("starting 50 runs for the other tenant");
     await Promise.all(Array.from({ length: 50 }, async (_, index) => {
@@ -378,11 +386,11 @@ async function fairness({ open, options, log }: ScenarioContext): Promise<Scenar
     const delays = latency(samples);
     return {
       measurements: [{
-        id: "fairness", target: "Claim delay p95 under 2 s for one tenant while another has a 10,000-run backlog",
+        id: stepMs === 0 ? "fairness" : "fairness-slow",
+        target: `Claim delay p95 under 2 s for one tenant while another has a 10,000-run backlog${stepMs === 0 ? "" : " of steps that take 1 s"}`,
         measured: allClaimed ? `p95 ${(delays.p95 / 1_000).toFixed(1)} s over ${samples.length} runs behind ${options.backlogRuns.toLocaleString("en-US")}`
           : `${50 - samples.length} of 50 runs still unclaimed after ${waitMs / 1_000} s`,
         met: allClaimed && delays.p95 < 2_000 && options.backlogRuns >= 10_000,
-        note: "The queue is first in, first out for all tenants. Fair claiming is planned for M2.",
       }],
       raw: { backlogRuns: options.backlogRuns, allClaimed, delays, samples },
     };

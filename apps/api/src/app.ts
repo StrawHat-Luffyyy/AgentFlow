@@ -54,6 +54,7 @@ import {
   listApiKeys,
   listAuditLog,
   listAvailableProviders,
+  getEnvironmentLimits,
   listInvitations,
   listMembers,
   listOrganizations,
@@ -506,6 +507,15 @@ export function createApp(
     const cache = await getRunCacheLookups(database, tenantOf(response), runId);
     const budget = await getRunBudget(database, tenantOf(response), runId);
     response.json({ usage, replays, summary: { ...summarizeRunUsage(usage, replays, cache), budget } });
+  });
+
+  // Read-only: only the operator of the installation changes limits (`pnpm limits`).
+  app.get("/limits", requires("runs:read"), async (_request, response) => {
+    const { limits, inUse } = await getEnvironmentLimits(database, tenantOf(response), options.runLimits ?? {});
+    response.json({
+      limits: { ...limits, maxTokensPerRun: options.runLimits?.maxTokens ?? null, requestsPerMinute: options.requestsPerMinute ?? null },
+      inUse,
+    });
   });
 
   // Environment-wide usage by UTC day; reporting only, read from persisted usage_records and replays.

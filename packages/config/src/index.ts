@@ -23,6 +23,8 @@ const optionalUrl = z.preprocess(
   z.string().url().optional(),
 );
 
+const optionalCount = z.preprocess((value) => (value === "" ? undefined : value), z.coerce.number().int().positive().optional());
+
 /** A comma-separated list; empty = unset. */
 const optionalList = z.preprocess(
   (value) => {
@@ -83,6 +85,9 @@ const environmentSchema = z.object({
   // Ceilings on what one caller can start or send. They protect the operator's provider bill.
   AGENTFLOW_MAX_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(600),
   AGENTFLOW_MAX_OPEN_RUNS: z.coerce.number().int().positive().default(100),
+  // Per environment; unset = unlimited. The API and every worker must have the same values.
+  AGENTFLOW_MAX_RUNNING_STEPS: optionalCount,
+  AGENTFLOW_MAX_DAILY_TOKENS: optionalCount,
   AGENTFLOW_MAX_RUN_TOKENS: z.coerce.number().int().positive().max(1_000_000_000).default(1_000_000),
   // "<provider>/<model>" or "<provider>/*". Unset allows any model outside production, and only
   // GEMINI_MODEL and GROQ_MODEL in production.
@@ -148,4 +153,13 @@ export function allowedModels(config: AgentFlowConfig): string[] | undefined {
 export function trustedProxies(config: AgentFlowConfig): number | string[] | undefined {
   const entries = config.AGENTFLOW_TRUST_PROXY;
   return entries?.length === 1 && /^\d+$/.test(entries[0]!) ? Number(entries[0]) : entries;
+}
+
+/** What an environment without limits of its own gets. */
+export function limitDefaults(config: Pick<AgentFlowConfig, "AGENTFLOW_MAX_OPEN_RUNS" | "AGENTFLOW_MAX_RUNNING_STEPS" | "AGENTFLOW_MAX_DAILY_TOKENS">) {
+  return {
+    maxOpenRuns: config.AGENTFLOW_MAX_OPEN_RUNS,
+    ...(config.AGENTFLOW_MAX_RUNNING_STEPS === undefined ? {} : { maxRunningSteps: config.AGENTFLOW_MAX_RUNNING_STEPS }),
+    ...(config.AGENTFLOW_MAX_DAILY_TOKENS === undefined ? {} : { maxTokensPerDay: config.AGENTFLOW_MAX_DAILY_TOKENS }),
+  };
 }

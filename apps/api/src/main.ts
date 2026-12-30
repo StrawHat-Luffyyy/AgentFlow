@@ -1,6 +1,6 @@
 import { ensureAdminUser, readCredentials } from "./auth.js";
 import { telemetry } from "./instrumentation.js";
-import { allowedModels, databaseOptions, loadConfig, trustedProxies } from "@agentflow/config";
+import { allowedModels, databaseOptions, limitDefaults, loadConfig, trustedProxies } from "@agentflow/config";
 import { createDatabase, migrate } from "@agentflow/db";
 import { modelPriceTableSchema, queueName } from "@agentflow/shared";
 import { Queue } from "bullmq";
@@ -24,7 +24,8 @@ const queue = new Queue(queueName, { connection: redisConnection(config.REDIS_UR
 queue.on("error", (error) => {
   console.error("Operation queue connection error", error);
 });
-const dispatcher = createOutboxDispatcher(database, queue, config.OUTBOX_POLL_MS);
+const defaults = limitDefaults(config);
+const dispatcher = createOutboxDispatcher(database, queue, config.OUTBOX_POLL_MS, defaults);
 const scheduler = createRecoveryScheduler(
   database,
   config.SCHEDULER_POLL_MS,
@@ -41,7 +42,7 @@ const app = createApp(database, queue, credentials, {
   reportPdf: playwrightReportRenderer(webUrl),
   requestsPerMinute: config.AGENTFLOW_MAX_REQUESTS_PER_MINUTE,
   runLimits: {
-    maxOpenRuns: config.AGENTFLOW_MAX_OPEN_RUNS,
+    ...defaults,
     maxTokens: config.AGENTFLOW_MAX_RUN_TOKENS,
     ...(models ? { allowedModels: models } : {}),
   },

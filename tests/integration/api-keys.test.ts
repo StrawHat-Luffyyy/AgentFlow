@@ -29,7 +29,7 @@ const required: Record<string, ApiScope | "public" | "any caller" | "people"> = 
   "POST /runs": "runs:write", "GET /runs": "runs:read", "GET /runs/:id": "runs:read", "GET /runs/:id/report.pdf": "runs:read",
   "GET /runs/:id/history": "runs:read", "GET /runs/:id/attempts": "runs:read", "GET /runs/:id/approvals": "runs:read",
   "GET /runs/:id/tool-executions": "runs:read", "GET /runs/:id/harness-operations": "runs:read", "GET /runs/:id/usage": "runs:read",
-  "GET /runs/:id/sources": "runs:read", "GET /usage": "runs:read", "GET /approvals": "runs:read",
+  "GET /runs/:id/sources": "runs:read", "GET /usage": "runs:read", "GET /limits": "runs:read", "GET /approvals": "runs:read",
   "POST /runs/:id/pause": "runs:write", "POST /runs/:id/resume": "runs:write", "POST /runs/:id/cancel": "runs:write",
   "POST /tool-executions/:id/reconcile": "effects:reconcile", "POST /approvals/:id/decisions": "approvals:decide",
   "GET /api-keys": "keys:manage", "POST /api-keys": "keys:manage", "POST /api-keys/:id/rotate": "keys:manage", "DELETE /api-keys/:id": "keys:manage",

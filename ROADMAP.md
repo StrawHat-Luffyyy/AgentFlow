@@ -82,8 +82,8 @@ Small, independent fixes. Each begins with a failing test.
 - Members, invitations and roles (Decision 2). Done.
 - Scoped, expiring, rotatable API keys (Decision 8). Done.
 - Row-level security as a second layer (S-11). Done.
-- Append-only audit log for sign-in, access denial, keys, members and limits (S-09, S-18). Done, except for limits, which follow with their feature.
-- Per-environment quotas, concurrency and fair claiming (Decision 10, P-03).
+- Append-only audit log for sign-in, access denial, keys, members and limits (S-09, S-18). Done.
+- Per-environment quotas, concurrency and fair claiming (Decision 10, P-03). Done. Requests per minute stay the same for every environment.
 - Separation of duties for approvals (S-12).
 - Email and password sign-up behind a configuration switch; OIDC sign-in.
 

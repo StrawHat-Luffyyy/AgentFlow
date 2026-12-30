@@ -64,7 +64,8 @@ async function createRuns(count: number, options: { deadlineMs?: number; version
   return runs;
 }
 
-const dispatcher = () => createOutboxDispatcher(database, queue, 1_000);
+// Nothing takes jobs from the queue here, so it is allowed to hold more than workers have shown they need.
+const dispatcher = () => createOutboxDispatcher(database, queue, 1_000, { minDepth: 200 });
 const askQueue = { pendingDeliveries: (jobs: Parameters<typeof pendingDeliveries>[1]) => pendingDeliveries(queue, jobs, 1_000) };
 
 async function ageDeliveries(): Promise<void> {
@@ -87,7 +88,7 @@ async function generations(): Promise<number[]> {
 }
 
 describe("outbox dispatch", () => {
-  it("drains a backlog larger than one batch in one pass", async () => {
+  it("publishes as much in one pass as the queue may hold", async () => {
     await createRuns(130);
     expect(await dispatcher().dispatchOnce()).toBe(130);
     expect(await queue.getWaitingCount()).toBe(130);

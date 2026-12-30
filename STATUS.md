@@ -8,14 +8,14 @@ Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update th
 |---|---|
 | Phase | M0 complete. M1 implemented, in review. M2 started, on a branch stacked on M1 |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge M1. In M2: quotas and fair claiming per environment |
+| Next | Merge M1. In M2: separation of duties for approvals |
 
 ## Milestones
 
 | Milestone | State |
 |---|---|
 | M0 Safe foundation | Done |
-| M1 Dependable at load | Code complete, targets measured. One target missed: delay behind another tenant's backlog (M2) |
+| M1 Dependable at load | Code complete, targets measured. The one missed target, delay behind another tenant's backlog, is met since M2 |
 | M2 Tenants and identity | In progress, see below |
 | M3 Developer platform | Not started |
 | M4 MCP server | Not started |
@@ -32,7 +32,7 @@ Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update th
 | Members, invitations and roles (S-08) | Done in the API. No console screens yet (M6), no email, and no way to create a second organisation |
 | Append-only audit log (S-09, S-18) | Done for sign-in, refused access, keys and members. No retention limit yet (M5) |
 | Row-level security (S-11) | Done for everything a request does. The worker and scheduler work across tenants and are not restricted by it |
-| Quotas and fair claiming per environment (S-02, P-03) | Not started. The open-run limit now counts per environment |
+| Quotas and fair claiming per environment (S-02, P-03) | Done. Limits on open runs, running steps and tokens per day; ready steps are shared between environments |
 | Separation of duties for approvals (S-12) | Not started |
 | Sign-up and OIDC sign-in | Not started. Accounts come only from invitations, and a person cannot change or reset their password yet |
 
@@ -41,7 +41,7 @@ Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update th
 | ID | Finding | State |
 |---|---|---|
 | S-01 | Tenant isolation bypass | Fixed, in two layers since migration 0022 |
-| S-02 | No quotas or rate limits | Partly fixed. Requests per minute, open runs, tokens per run and allowed models are capped per caller. Request counts are per API process, and total spend is not capped |
+| S-02 | No quotas or rate limits | Partly fixed. Requests per minute, open runs, running steps, tokens per run and per day, and allowed models can be capped per environment. Running steps and daily tokens are unlimited until the operator sets them, and request counts are per API process |
 | S-03 | Vulnerable runtime dependencies | Fixed. No high or critical advisory remains |
 | S-04 | Login requests stall the API | Fixed |
 | S-05 | Fault injection in the production worker | Fixed |
@@ -63,6 +63,8 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 ### Behaviour changes to know about
 
 - Migration 0022 creates the PostgreSQL role `agentflow_tenant`, so the login needs `CREATEROLE` or an administrator's help once (README §13.3). It also rebuilds the index behind the run list, which blocks writes to runs while it builds (0.7 s for 200,000 runs).
+- The queue holds only what the workers are about to take. A backlog waits in `outbox` with `published_at` empty, so monitor that and not the queue's length.
+- `GET /limits` shows an environment its limits. `AGENTFLOW_MAX_RUNNING_STEPS` and `AGENTFLOW_MAX_DAILY_TOKENS` are new and off by default; set both the same for the API and every worker.
 - Requests may name an environment in `X-AgentFlow-Environment`. Without it nothing changes for existing credentials and the console administrator.
 - Usernames are unique whatever their case. Migration 0023 stops if two existing ones differ only in case.
 - The request limit counts per environment, so issuing more API keys does not raise it.
@@ -97,7 +99,7 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 |---|---|
 | Typecheck | Pass |
 | Unit | 380 passed |
-| Integration | 169 passed, 6 live-provider tests skipped |
+| Integration | 182 passed, 6 live-provider tests skipped |
 | Browser | 10 passed |
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
@@ -106,6 +108,7 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 | Dependency audit (M0, not repeated for M1) | 4 moderate; was 3 critical, 5 high, 12 moderate, 1 low |
 | Secret scan of the git history (M0, not repeated for M1) | No findings (gitleaks 8.30.1) |
 | Load targets | Six met, one missed. No accepted run was lost in 10,005 crashes, but 17 used up their attempts and failed, which the harness counts as a miss. See [ARCHITECTURE.md](ARCHITECTURE.md#8-service-targets) |
+| Fair dispatch (M2) | One tenant's delay behind another's 10,000 runs fell from 19.6 s to 0.5 s at p95. It costs about 5% of throughput with no-op steps. The campaign measured 178 steps per second on a busy machine, below the target of 200, so that needs repeating on a quiet one. See [ARCHITECTURE.md](ARCHITECTURE.md#8-service-targets) |
 | Tenancy cost (M2) | None measurable. Three alternating 20 s trials each: M1 (`f424bcf`) 223, 234 and 237 steps per second, with migration 0020 238, 285 and 221. The same machine recorded 449 for M1 earlier that day, so compare only within this row. Too short to count against the service target |
 | Row-level security cost (M2) | Reads take 3 to 8 ms longer at the median, creating a run about the same. Tenant with 200,000 runs, the previous commit and this one alternating request by request, one client, p50 / p95 in ms: list 9.5 / 17.8 to 17.8 / 28.2, list failed 9.0 / 16.3 to 16.4 / 28.5, one run 6.9 / 10.2 to 11.7 / 16.4, create 21.9 / 37.8 to 23.5 / 38.2. Runtime functions called directly, not over HTTP, so not a measurement of the service target |
 | Live providers | Not run, because they spend tokens |
@@ -121,3 +124,4 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-29:** Added API keys with scopes, and the audit log (migration 0021).
 - **2026-12-29:** Added row-level security (migration 0022). Measuring it found the count behind the run list reading every counted run from the table; the index now covers that.
 - **2026-12-30:** Added members and invitations (migration 0023). Accounts made from an invitation have no personal organisation, so an invited or removed person cannot start runs at the installation's expense.
+- **2026-12-30:** Added limits per environment and fair dispatch (migration 0024). The first version still left a newcomer waiting up to two step durations behind steps that take long, because the queue overfills when many workers free up together; deliveries whose turn comes first now go to its front.

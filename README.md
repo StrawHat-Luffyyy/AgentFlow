@@ -680,6 +680,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `GET /runs/:id/history` · `/attempts` · `/approvals` · `/tool-executions` · `/harness-operations` · `/sources` | Audit events, attempts with epochs, approvals, side-effect records, journalled LLM and tool operations, and the corpus sources used. |
 | `GET /runs/:id/usage` | Usage records, replays and a summary: billed tokens, journal and cache savings, budget. |
 | `POST /runs/:id/pause` · `/resume` · `/cancel` | Run control, applied at operation boundaries. A step already running when you pause finishes and is kept, including its model and tool calls; the run then parks as `PAUSED`. Cancelling discards the running step's result. |
+| `GET /limits` | The environment's limits and how much of each is in use. Read-only: the operator sets them with `pnpm limits`. |
 | `GET /usage` | Owner-wide usage per UTC day: `from`/`to`, default last 30 days, at most 92 days. |
 | `GET /approvals` | Pending, unexpired approvals your roles can decide (`runId` to filter). |
 | `POST /approvals/:id/decisions` | `{decisionRequestId, decision: "APPROVE"\|"REJECT", proposalHash, payloadHash}`. Needs the approval's reviewer role (`403` otherwise). Resubmitting the same `decisionRequestId` replays the result. |
@@ -692,7 +693,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `401 UNAUTHENTICATED` | Missing, unknown or expired credentials. |
 | `429 TOO_MANY_LOGIN_ATTEMPTS` | Too many failed logins from this client for this username; see `Retry-After`. |
 | `429 RATE_LIMITED` | More than `AGENTFLOW_MAX_REQUESTS_PER_MINUTE` requests from one caller; see `Retry-After`. |
-| `429 QUOTA_EXCEEDED` | The caller already has `AGENTFLOW_MAX_OPEN_RUNS` open runs, or `maxTokens` is above `AGENTFLOW_MAX_RUN_TOKENS`. |
+| `429 QUOTA_EXCEEDED` | The environment has as many open runs as it may, has used its tokens for the day, or `maxTokens` is above `AGENTFLOW_MAX_RUN_TOKENS`. |
 | `503 OVERLOADED` | Too many password checks or PDF renders are waiting. |
 | `503 UNAVAILABLE` | PostgreSQL did not answer in time or is restarting; retry after `Retry-After` seconds. Repeat a `POST /runs` under the same `creationKey`. |
 | `403 FORBIDDEN` | Missing the role a decision or reconciliation needs. |
@@ -703,6 +704,16 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 ### 10. Other Environment Variables
 
 The runtime variables are in `.env.example`, including the per-caller limits (`AGENTFLOW_MAX_*`), the model allowlist (`AGENTFLOW_ALLOWED_MODELS`), `AGENTFLOW_TRUST_PROXY`, which must be set when the API runs behind a reverse proxy, and the database limits (`DATABASE_*`). Give a worker a `DATABASE_POOL_MAX` above its `WORKER_CONCURRENCY`, because lease renewals need connections too. `WORKER_ID` is a prefix: each process adds a random suffix, so two workers with the same setting stay distinct. These are read by the tools around the runtime, and are listed there as comments:
+
+**Limits per environment.** Ready steps are shared between environments whatever the length of their backlogs. Three limits have an installation-wide default, and `pnpm limits <environment id>` gives one environment other values:
+
+| Limit | Default | `pnpm limits` option | When it is reached |
+|---|---|---|---|
+| Open runs | `AGENTFLOW_MAX_OPEN_RUNS` (100) | `--open-runs` | New runs are refused with 429 |
+| Steps running at once | `AGENTFLOW_MAX_RUNNING_STEPS` (unlimited) | `--running-steps` | Further steps wait. Set it below the number of worker slots, or one environment's long steps can hold them all |
+| Billed tokens per UTC day | `AGENTFLOW_MAX_DAILY_TOKENS` (unlimited) | `--tokens-per-day` | New runs with agent steps are refused, and a running one stops as `BUDGET_EXCEEDED` before its next model call. Calls already in flight finish, so use can end slightly above it |
+
+The API and every worker must have the same defaults.
 
 | Variable | Used by | Default |
 |---|---|---|

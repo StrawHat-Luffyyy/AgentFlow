@@ -314,6 +314,11 @@ export function operationDeliveryId(job: Pick<OperationJob, "operationId" | "dis
   return `operation-${job.operationId}-${job.dispatchGeneration}`;
 }
 
+/** The step a delivery id names. */
+export function operationOfDelivery(id: string): string | undefined {
+  return /^operation-([0-9a-f-]{36})-\d+$/.exec(id)?.[1];
+}
+
 export const createWorkflowSchema = z.object({
   name: z.string().trim().min(1).max(100),
   description: z.string().trim().max(1_000).default(""),

@@ -5,6 +5,7 @@ import { asTenant, assertRunOwned, type Queryable, type TenantScope } from "./co
 import { NotFoundError } from "./errors.js";
 import { terminateRun } from "./failure.js";
 import { claimedSettlement, lockClaim } from "./fence.js";
+import { tokensUsedToday } from "./limits.js";
 import type { HarnessCacheLookup } from "./harness-ops.js";
 
 export interface RunBudgetCheck {
@@ -22,6 +23,8 @@ export interface RunBudgetCheck {
    * cost limit does not turn every retryable failure into a dead run.
    */
   unpricedCalls: number;
+  /** Set when the environment's limit for the day stopped the run, and not its own budget. */
+  environment?: { tokensToday: number; maxTokensPerDay: number };
 }
 
 export interface BudgetUsage {
@@ -90,7 +93,10 @@ export function evaluateRunBudget(
  * Enforces the run budget from persisted usage_records (brief §2.5), under the lease
  * fence, before each LLM call and after each response. On a breach the run is moved to
  * BUDGET_EXCEEDED in this transaction; the caller then throws BudgetExceededError.
- * Unbudgeted runs return immediately without touching the database.
+ * Runs without any limit return immediately without touching the database.
+ *
+ * The environment's daily limit is checked the same way, but only before a call: stopping a run whose
+ * answer is already paid for would save nothing. Calls made at the same moment can pass it together.
  */
 export async function enforceRunBudget(
   database: Database,
@@ -99,24 +105,30 @@ export async function enforceRunBudget(
   /** before-call: the just-begun provider call, closed as never sent on a breach. */
   unsentProviderCallId?: string,
 ): Promise<RunBudgetCheck | null> {
-  const budget = operation.budget;
-  if (!budget || (budget.maxTokens === null && budget.maxCostUsd === null)) return null;
+  const budget = operation.budget ?? { maxTokens: null, maxCostUsd: null };
+  const maxTokensPerDay = phase === "before-call" ? operation.maxTokensPerDay ?? null : null;
+  if (budget.maxTokens === null && budget.maxCostUsd === null && maxTokensPerDay === null) return null;
   return withTransaction(database, async (transaction) => {
     await lockClaim(transaction, operation, claimedSettlement, "Budget enforcement");
-    const run = await one<{ price_table_json: Record<string, ModelPrice> | null }>(
-      transaction, "SELECT price_table_json FROM workflow_runs WHERE id = $1", [operation.runId]);
+    const run = await one<{ price_table_json: Record<string, ModelPrice> | null; environment_id: string }>(
+      transaction, "SELECT price_table_json, environment_id FROM workflow_runs WHERE id = $1", [operation.runId]);
     const check = evaluateRunBudget(phase, budget, await loadBudgetUsage(transaction, operation.runId), run.price_table_json);
+    if (!check.exceeded && maxTokensPerDay !== null) {
+      const tokensToday = await tokensUsedToday(transaction, run.environment_id);
+      if (tokensToday >= maxTokensPerDay) Object.assign(check, { exceeded: true, environment: { tokensToday, maxTokensPerDay } });
+    }
+    const code = check.environment ? "ENVIRONMENT_TOKEN_LIMIT_REACHED" : "RUN_BUDGET_EXCEEDED";
     if (check.exceeded && unsentProviderCallId) {
       // The request was never sent, so nothing was billed: no usage record is written.
       await transaction.query(
         `UPDATE provider_calls SET status = 'FAILED', finished_at = now(),
-           error_json = '{"code":"RUN_BUDGET_EXCEEDED","sent":false}'::jsonb
+           error_json = jsonb_build_object('code', $3::text, 'sent', false)
          WHERE id = $1 AND attempt_id = $2 AND status = 'IN_FLIGHT'`,
-        [unsentProviderCallId, operation.attemptId],
+        [unsentProviderCallId, operation.attemptId, code],
       );
     }
     if (check.exceeded) {
-      const failure = { code: "RUN_BUDGET_EXCEEDED" };
+      const failure = { code };
       const detail = { ...failure, ...check, stepId: operation.operationId, stepKey: operation.nodeKey };
       await terminateRun(transaction, operation.runId, {
         lifecycle: "BUDGET_EXCEEDED",

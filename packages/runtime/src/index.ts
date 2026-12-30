@@ -107,6 +107,13 @@ export {
   completeHarnessToolOperation,
   getRunHarnessOperations,
 } from "./harness-ops.js";
+export {
+  type EnvironmentLimitDefaults,
+  type EnvironmentLimits,
+  getEnvironmentLimits,
+  readEnvironmentLimits,
+  setEnvironmentLimits,
+} from "./limits.js";
 export { claimedWork, lockClaim, type ClaimIdentity } from "./fence.js";
 export {
   type ApiKey,

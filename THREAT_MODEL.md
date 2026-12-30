@@ -98,8 +98,8 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Threat | Status | Control |
 |---|---|---|
 | Login flood blocks the event loop | Mitigated (S-04) | Asynchronous hashing with a concurrency cap (M0) |
-| Unlimited runs or spend | Partial (S-02): per-caller ceilings, counted per API process, no total spend cap | Rate limits, quotas, hard spend ceiling (basic in M0, per tenant in M2) |
-| One tenant fills the shared queue | Open (P-03) | Per-tenant concurrency and fair claiming (M2) |
+| Unlimited runs or spend | Partial (S-02): ceilings per environment on open runs, running steps and tokens per day. The last two are unlimited until the operator sets them. Calls already in flight can pass the token limit, and requests are counted per API process | Rate limits, quotas, hard spend ceiling |
+| One tenant fills the shared queue | Mitigated (P-03): dispatch shares the queue between environments. One with very long steps can still hold every worker slot unless its running steps are limited | Fair dispatch, per-tenant concurrency |
 | Backlog amplification | Open (R-04) | Correct lost-delivery detection (M1) |
 | Expensive list queries | Open (P-01) | Keyset pagination and indexes (M1) |
 | PDF rendering exhausts memory | Partial (P-08) | Concurrency cap, separate role (M0 cap, M5 role) |

@@ -182,3 +182,48 @@ export async function assertRunOwned(database: Queryable, tenant: TenantScope, r
   );
   if (owned.rowCount === 0) throw new NotFoundError("Run not found");
 }
+
+export interface DispatchRow {
+  id: string;
+  run_id: string;
+  workflow_version_id: string;
+  dispatch_generation: number;
+}
+
+export function operationJob(row: DispatchRow): OperationJob {
+  return {
+    runId: row.run_id,
+    operationId: row.id,
+    workflowVersionId: row.workflow_version_id,
+    dispatchGeneration: row.dispatch_generation,
+  };
+}
+
+/** Replaces a step's delivery. The queue ignores a second job with one id, so a new delivery needs a new generation. */
+export async function dispatchNextGeneration(
+  transaction: Transaction, row: DispatchRow, eventType: string, options: { delayMs?: number } = {},
+): Promise<void> {
+  const job = operationJob({ ...row, dispatch_generation: row.dispatch_generation + 1 });
+  await transaction.query(
+    "UPDATE workflow_steps SET dispatch_generation = $1 WHERE id = $2",
+    [job.dispatchGeneration, row.id],
+  );
+  await transaction.query(
+    `INSERT INTO outbox (id, run_id, step_id, generation, kind, payload_json, available_at)
+     VALUES ($1, $2, $3, $4, 'DISPATCH_OPERATION', $5::jsonb, now() + $6 * interval '1 millisecond')`,
+    [randomUUID(), row.run_id, row.id, job.dispatchGeneration, JSON.stringify(job), options.delayMs ?? 0],
+  );
+  const sequence = await nextEventSequence(transaction, row.run_id);
+  await transaction.query(
+    `INSERT INTO audit_events (id, run_id, sequence, step_id, type, payload_json)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+    [
+      randomUUID(),
+      row.run_id,
+      sequence,
+      row.id,
+      eventType,
+      JSON.stringify({ dispatchGeneration: job.dispatchGeneration }),
+    ],
+  );
+}

@@ -12,11 +12,14 @@ import {
 } from "@agentflow/shared";
 import { asTenant, agentProvidersSql, assertRunOwned, hash, materializeStep, type Queryable, type TenantScope } from "./core.js";
 import { ConflictError, NotFoundError, QuotaExceededError } from "./errors.js";
+import { tokensUsedToday } from "./limits.js";
 
 /** Operator ceilings applied when a run is created. An absent field is unlimited. */
 export interface RunLimits {
-  /** Runs one environment may have open at once. */
+  /** Runs one environment may have open at once, unless the environment has a limit of its own. */
   maxOpenRuns?: number;
+  /** Billed tokens per UTC day, in the same way. */
+  maxTokensPerDay?: number;
   /** Token budget given to runs that set none, and the most a run may ask for. */
   maxTokens?: number;
   /** `provider/model` entries, or `provider/*`. */
@@ -152,8 +155,12 @@ async function createRunOnce(
 
         const version = await transaction.query<{
           definition_json: WorkflowDefinition;
+          max_open_runs: number | null;
+          max_tokens_per_day: string | null;
         }>(
-          "SELECT definition_json FROM workflow_versions WHERE id = $1 AND environment_id = $2",
+          `SELECT v.definition_json, e.max_open_runs, e.max_tokens_per_day
+           FROM workflow_versions v JOIN environments e ON e.id = v.environment_id
+           WHERE v.id = $1 AND v.environment_id = $2`,
           [input.workflowVersionId, tenant.environmentId],
         );
         const versionRow = version.rows[0];
@@ -166,6 +173,11 @@ async function createRunOnce(
           if (!isModelAllowed(limits.allowedModels, step.provider, step.model)) {
             throw new ConflictError(`Model ${step.provider}/${step.model} is not enabled on this installation (AGENTFLOW_ALLOWED_MODELS)`);
           }
+        }
+        const maxTokensPerDay = versionRow.max_tokens_per_day === null ? limits.maxTokensPerDay : Number(versionRow.max_tokens_per_day);
+        if (maxTokensPerDay !== undefined && definition.steps.some((step) => step.kind === "AGENT") &&
+          await tokensUsedToday(transaction, tenant.environmentId) >= maxTokensPerDay) {
+          throw new QuotaExceededError(`This environment has used its ${maxTokensPerDay} tokens for today (UTC)`);
         }
         // A cost budget needs a configured price for every model this version can call;
         // the relevant prices are snapshotted on the run so later edits never change it.
@@ -247,7 +259,8 @@ async function createRunOnce(
           ],
         );
         const run = await loadRun(transaction, runId);
-        if (limits.maxOpenRuns !== undefined) {
+        const maxOpenRuns = versionRow.max_open_runs ?? limits.maxOpenRuns;
+        if (maxOpenRuns !== undefined) {
           // Serializes creation per environment, so concurrent requests cannot all take the last free place.
           // It comes last, because the environment's other creations wait from here to the commit. The count
           // includes this run, which a refusal rolls back.
@@ -256,8 +269,8 @@ async function createRunOnce(
             "SELECT count(*)::integer AS count FROM workflow_runs WHERE lifecycle = 'OPEN' AND environment_id = $1",
             [tenant.environmentId],
           );
-          if (open.rows[0]!.count > limits.maxOpenRuns) {
-            throw new QuotaExceededError(`This environment already has ${limits.maxOpenRuns} open runs, the most allowed`);
+          if (open.rows[0]!.count > maxOpenRuns) {
+            throw new QuotaExceededError(`This environment already has ${maxOpenRuns} open runs, the most allowed`);
           }
         }
         return run;
