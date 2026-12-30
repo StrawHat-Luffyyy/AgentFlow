@@ -1,14 +1,14 @@
 # Project status
 
-Last updated: 2026-12-30, on branch `claude/m3-typescript-sdk-4292cc`, which builds on `feature/m3-plugins`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-30, on branch `claude/m3-typescript-sdk-4292cc`. Update this file in the same pull request that completes an item.
 
 ## Now
 
 | | |
 |---|---|
-| Phase | M0, M1 and M2 merged. M3 in progress: the `/v1` API and customer-defined steps are merged, plugins are in pull request 14, and the TypeScript SDK is on this branch |
+| Phase | M0, M1 and M2 merged. M3 in progress: the `/v1` API, customer-defined steps and plugins are merged, and the TypeScript SDK is on this branch |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge plugins, then the SDK, then the compiled CLI |
+| Next | Merge the SDK, then the compiled CLI |
 
 ## Milestones
 
@@ -31,7 +31,7 @@ In the order they build on each other. Each is a change of its own.
 |---|---|
 | 1. `/v1` API, generated OpenAPI document, CI check for breaking changes (D-03) | Done. Merged in pull request 12 as `3b8c2d0`. The CI step has run on GitHub and passed |
 | 2. Customer-defined steps and the remote worker protocol (D-01) | Done in the API, with an example worker. Merged in pull request 13 as `7af2d5e`. The SDK (item 4) makes it comfortable |
-| 3. Provider and tool plugin interface; the reference workflow moves behind it (M-03, S-16) | Done, with an example plugin |
+| 3. Provider and tool plugin interface; the reference workflow moves behind it (M-03, S-16) | Done, with an example plugin. Merged in pull request 14 as `ebeb9f7` |
 | 4. TypeScript SDK (D-04). The console moves to `/v1` | Done, with an example worker. Not published: the package name is the owner's decision. Webhook verification waits for webhooks (item 6) |
 | 5. Compiled CLI on the SDK: `init`, `dev`, `deploy`, `logs`, credential storage (D-07, S-19) | Not started |
 | 6. Webhooks (D-05) | Not started |
@@ -164,4 +164,5 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-30:** Added customer-defined steps and the remote worker protocol (migration 0027). A test kills a customer's worker process in the middle of a step: another finishes it, and one result is committed. Rehearsed on a copy of a development database with 23 runs and 161 steps: steps and attempts unchanged.
 - **2026-12-30:** Customer-defined steps merged as `7af2d5e`.
 - **2026-12-30:** Added the plugin interface (Decision 14) and moved the reference workflow behind it. No migration. The new HTTP client for plugins applies the outbound rules that webhooks will need too.
+- **2026-12-30:** The plugin interface merged as `ebeb9f7`.
 - **2026-12-30:** Added the TypeScript SDK (Decision 15) and moved the console to `/v1` through it. No migration and no change to the contract. The SDK is generated from the OpenAPI document, and is the first package that is compiled.
