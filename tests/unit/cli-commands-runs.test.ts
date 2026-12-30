@@ -50,7 +50,7 @@ function detail(id: string, publicStatus = "RUNNING") {
 function testClient(url: string) {
   const fake = fakeIO();
   const out = new Output(fake.io, { json: false, quiet: false, color: false, verbose: false });
-  return new ApiClient({ baseUrl: url, io: fake.io, out, auth: { type: "token", token: "t" } });
+  return new ApiClient({ baseUrl: url, io: fake.io, out, auth: { type: "token", secret: async () => "t" } });
 }
 
 function pagedRuns(total: number, extraIds: string[] = []) {
@@ -150,12 +150,11 @@ describe("runs list", () => {
     total: 2, limit: 50, offset: 0, nextCursor: null,
   };
 
-  it("filters by public status case-insensitively", async () => {
+  it("has the API filter by public status", async () => {
     await serve(() => ({ status: 200, body }));
     const fake = await authedIO(api!.url);
     expect(await run(["runs", "list", "--status", "waiting_approval"], fake.io)).toBe(0);
-    expect(fake.stdout()).toContain(runId(2).slice(0, 8));
-    expect(fake.stdout()).not.toContain(runId(1).slice(0, 8));
+    expect(api!.requests[0]?.query).toMatchObject({ status: "WAITING_APPROVAL", limit: "50" });
     expect(fake.stdout()).toContain("release-flow@v1");
   });
 
@@ -180,7 +179,7 @@ describe("runs list", () => {
 
 describe("runs show", () => {
   it("resolves a prefix and renders steps", async () => {
-    await serve((request) => (request.path === "/runs"
+    await serve((request) => (request.path === "/v1/runs"
       ? pagedRuns(1, [TARGET])(request)
       : { status: 200, body: detail(TARGET, "WAITING_APPROVAL") }));
     const fake = await authedIO(api!.url);
@@ -207,7 +206,7 @@ describe("run sub-resources", () => {
     }));
     const fake = await authedIO(api!.url);
     expect(await run(["runs", "history", TARGET], fake.io)).toBe(0);
-    expect(api!.requests[0]?.path).toBe(`/runs/${TARGET}/history`);
+    expect(api!.requests[0]?.path).toBe(`/v1/runs/${TARGET}/history`);
     expect(fake.stdout()).toContain("RUN_CREATED");
   });
 
@@ -247,7 +246,8 @@ describe("run sub-resources", () => {
     await serve(() => ({ status: 200, body }));
     const fake = await authedIO(api!.url);
     expect(await run(["runs", command, TARGET], fake.io)).toBe(0);
-    expect(api!.requests[0]?.path).toBe(`/runs/${TARGET}/${resource}`);
+    // Sources belong to the reference workflow, which is not in the contract.
+    expect(api!.requests[0]?.path).toBe(`${resource === "sources" ? "" : "/v1"}/runs/${TARGET}/${resource}`);
   });
 });
 
@@ -263,7 +263,7 @@ describe("run control", () => {
     await serve(() => ({ status: 200, body: detail(TARGET, "CANCEL_REQUESTED") }));
     const fake = await authedIO(api!.url);
     expect(await run(["runs", "cancel", TARGET, "--yes"], fake.io)).toBe(0);
-    expect(api!.requests[0]).toMatchObject({ method: "POST", path: `/runs/${TARGET}/cancel` });
+    expect(api!.requests[0]).toMatchObject({ method: "POST", path: `/v1/runs/${TARGET}/cancel` });
     expect(fake.stdout()).toContain("CANCEL_REQUESTED");
   });
 

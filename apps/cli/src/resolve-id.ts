@@ -1,5 +1,5 @@
 import type { ApiClient } from "./api-client.js";
-import type { RunList } from "./schemas.js";
+import type { RunList } from "@agentflow/sdk";
 import { CliError, ExitCode, UsageError } from "./errors.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -331,7 +331,7 @@
           "workflows"
         ],
         "summary": "Register a version of a workflow",
-        "description": "A version cannot be changed. One that already exists answers 409.",
+        "description": "A version cannot be changed. A `version` or a definition that already exists answers 409. Without `version`, the answer is the version that has this definition, or else a new one with the next number.",
         "x-required-scope": "workflows:write",
         "parameters": [
           {
@@ -348,7 +348,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -662,9 +662,6 @@
                     "additionalProperties": false
                   }
                 },
-                "required": [
-                  "version"
-                ],
                 "additionalProperties": false
               }
             }

@@ -37,8 +37,8 @@ async function serve(handler: (request: RecordedRequest) => FakeResponse) {
 
 function approvalsApi(list: unknown[], decision: FakeResponse = { status: 200, body: { kind: "accepted", runId: RUN } }) {
   return (request: RecordedRequest): FakeResponse => {
-    if (request.method === "GET" && request.path === "/approvals") return { status: 200, body: { approvals: list } };
-    if (request.method === "GET" && request.path === "/runs") {
+    if (request.method === "GET" && request.path === "/v1/approvals") return { status: 200, body: { approvals: list } };
+    if (request.method === "GET" && request.path === "/v1/runs") {
       return { status: 200, body: { runs: [{
         id: RUN, workflowVersionId: RUN, workflowName: "w", workflowVersion: 1, publicStatus: "WAITING_APPROVAL",
         createdAt: "2026-10-08T11:00:00.000Z", stepCount: 1, completedStepCount: 0, inputTokens: 0, outputTokens: 0,
@@ -58,7 +58,7 @@ describe("approvals approve/reject", () => {
     const second = await authedIO(api!.url);
     expect(await run(["approvals", "approve", APPROVAL, "--yes"], second.io)).toBe(0);
     const [a, b] = posts();
-    expect(a).toMatchObject({ path: `/approvals/${APPROVAL}/decisions` });
+    expect(a).toMatchObject({ path: `/v1/approvals/${APPROVAL}/decisions` });
     expect(a?.body).toMatchObject({ decision: "APPROVE", proposalHash: approval().proposalHash, payloadHash: approval().payloadHash });
     const ids = [a, b].map((r) => (r?.body as { decisionRequestId: string }).decisionRequestId);
     expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
@@ -70,7 +70,7 @@ describe("approvals approve/reject", () => {
     await serve(approvalsApi([approval()]));
     const fake = await authedIO(api!.url);
     expect(await run(["approvals", "approve", APPROVAL.slice(0, 8), "--yes"], fake.io)).toBe(0);
-    expect(posts()[0]?.path).toBe(`/approvals/${APPROVAL}/decisions`);
+    expect(posts()[0]?.path).toBe(`/v1/approvals/${APPROVAL}/decisions`);
   });
 
   it("refuses an ambiguous approval prefix", async () => {
@@ -132,7 +132,7 @@ describe("approvals list/show", () => {
     await serve(approvalsApi([approval()]));
     const fake = await authedIO(api!.url);
     expect(await run(["approvals", "list", "--run", "deadbeef"], fake.io)).toBe(0);
-    const listCall = api!.requests.find((r) => r.path === "/approvals");
+    const listCall = api!.requests.find((r) => r.path === "/v1/approvals");
     expect(listCall?.query).toEqual({ runId: RUN });
     expect(fake.stdout()).toContain("approve-publication");
     expect(fake.stdout()).toContain("research-reviewer");
@@ -154,7 +154,7 @@ describe("tools reconcile", () => {
     await serve(() => reconciled);
     const fake = await authedIO(api!.url);
     expect(await run(["tools", "reconcile", TOOL, "--fail", "--yes"], fake.io)).toBe(0);
-    expect(posts()[0]).toMatchObject({ path: `/tool-executions/${TOOL}/reconcile`, body: { resolution: "FAIL_FINAL" } });
+    expect(posts()[0]).toMatchObject({ path: `/v1/tool-executions/${TOOL}/reconcile`, body: { resolution: "FAIL_FINAL" } });
   });
 
   it("confirms success with a receiver and receipt file", async () => {

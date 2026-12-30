@@ -18,7 +18,7 @@ import { createOperationWorker } from "../../apps/worker/src/worker.ts";
 import { createDatabase, migrate, type Database } from "@agentflow/db";
 import { AgentHarness, ProviderRegistry, ToolRegistry } from "@agentflow/harness";
 import { ScriptedResearchProvider } from "@agentflow/research";
-import { fakeIO } from "../unit/cli-helpers.ts";
+import { fakeIO, memorySecrets } from "../unit/cli-helpers.ts";
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -27,6 +27,7 @@ const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
 const queueName = "agentflow-cli-test-operations";
 
 const suffix = randomUUID();
+const secrets = memorySecrets();
 const TOKEN = `cli-e2e-token-${suffix}`;
 const credentials: Credential[] = [{
   id: `cli-e2e-${suffix}`,
@@ -52,6 +53,7 @@ let configDir: string;
 /** Runs the CLI in-process against the real API with an isolated config file. */
 async function cli(args: string[], stdin?: string) {
   const fake = fakeIO({
+    secrets,
     env: { AGENTFLOW_CONFIG: join(configDir, "config.json") },
     now: () => Date.now(),
     onSleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

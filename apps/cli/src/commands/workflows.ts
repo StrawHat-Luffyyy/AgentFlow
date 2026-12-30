@@ -73,14 +73,14 @@ export function registerWorkflowCommands(program: Command, getContext: ContextFa
   workflows
     .command("publish <workflowId>")
     .description("publish a new immutable version of a workflow")
-    .requiredOption("--version <n>", "version number")
+    .option("--version <n>", "version number (default: the next one, unless a version has this definition already)")
     .option("--definition <file|->", "workflow definition JSON (default: the built-in default definition)")
-    .action(async (workflowId: string, opts: { version: string; definition?: string }) => {
+    .action(async (workflowId: string, opts: { version?: string; definition?: string }) => {
       const ctx = await getContext();
-      const version = parsePositiveInt("--version", opts.version);
+      const version = opts.version === undefined ? undefined : parsePositiveInt("--version", opts.version);
       const definition = opts.definition === undefined ? undefined : await readJsonSource(ctx.io, opts.definition);
       const body = validateRequest(createWorkflowVersionSchema, {
-        version,
+        ...(version === undefined ? {} : { version }),
         ...(definition === undefined ? {} : { definition }),
       });
       const created = await ctx.client.publishVersion(workflowId, body);

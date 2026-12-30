@@ -2,7 +2,22 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
 import type { CliIO } from "../../apps/cli/src/io.js";
+import type { SecretStore } from "../../apps/cli/src/secrets.js";
+
+/** Stands in for the operating system's credential store. */
+export function memorySecrets(held = new Map<string, string>()): SecretStore & { held: Map<string, string> } {
+  return {
+    held,
+    get: async (name) => held.get(name),
+    set: async (name, secret) => { held.set(name, secret); },
+    delete: async (name) => { held.delete(name); },
+  };
+}
+
+const broken = async () => { throw new Error("no store here"); };
+export const noSecrets: SecretStore = { get: broken, set: broken, delete: broken };
 
 export interface FakeIO {
   io: CliIO;
@@ -25,6 +40,9 @@ export interface FakeIOOptions {
   now?: () => number;
   onSleep?: (ms: number) => void | Promise<void>;
   fetch?: typeof fetch;
+  secrets?: SecretStore;
+  cwd?: string;
+  entry?: string;
 }
 
 export function fakeIO(options: FakeIOOptions = {}): FakeIO {
@@ -52,6 +70,9 @@ export function fakeIO(options: FakeIOOptions = {}): FakeIO {
     platform: options.platform ?? "linux",
     homedir: options.homedir ?? "/home/test",
     fetch: options.fetch ?? globalThis.fetch,
+    secrets: options.secrets ?? memorySecrets(),
+    cwd: options.cwd ?? "/nowhere",
+    entry: options.entry ?? fileURLToPath(new URL("../../apps/cli/bin/agentflow.js", import.meta.url)),
     sleep: async (ms: number) => {
       sleeps.push(ms);
       await options.onSleep?.(ms);

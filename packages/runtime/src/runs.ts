@@ -42,26 +42,44 @@ export const createWorkflow = asTenant(async (
   );
 });
 
+export interface WorkflowVersion {
+  id: string;
+  workflowId: string;
+  version: number;
+  definition: WorkflowDefinition;
+  definitionHash: string;
+  createdAt: Date;
+}
+
+/** Without a `version`: the one that has this definition, otherwise a new one with the next number. */
 export const createWorkflowVersion = asTenant(async (
   database,
   tenant,
   workflowId: string,
-  version: number,
+  version: number | undefined,
   definitionInput: WorkflowDefinition,
 ) => {
   const definition = workflowDefinitionSchema.parse(definitionInput);
   const workflow = await database.query("SELECT 1 FROM workflows WHERE id = $1 AND environment_id = $2", [workflowId, tenant.environmentId]);
   if (workflow.rowCount === 0) throw new NotFoundError("Workflow not found");
 
-  const id = randomUUID();
-  return one<{
-    id: string;
-    workflowId: string;
-    version: number;
-    definition: WorkflowDefinition;
-    definitionHash: string;
-    createdAt: Date;
-  }>(
+  if (version === undefined) {
+    // Two deployments at once must not both take the next number, or both store the same definition.
+    await database.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`workflow-version:${workflowId}`]);
+    // A workflow holds each definition once, so going back to an earlier one means its version.
+    const { rows: [existing] } = await database.query<WorkflowVersion>(
+      `SELECT id, workflow_id AS "workflowId", version, definition_json AS definition,
+         definition_hash AS "definitionHash", created_at AS "createdAt"
+       FROM workflow_versions WHERE workflow_id = $1 AND definition_hash = $2`,
+      [workflowId, hash(definition)],
+    );
+    if (existing) return existing;
+    version = (await one<{ next: number }>(
+      database, "SELECT COALESCE(max(version), 0) + 1 AS next FROM workflow_versions WHERE workflow_id = $1", [workflowId],
+    )).next;
+  }
+
+  return one<WorkflowVersion>(
     database,
     `INSERT INTO workflow_versions
        (id, workflow_id, version, definition_json, definition_hash)
@@ -69,7 +87,7 @@ export const createWorkflowVersion = asTenant(async (
      RETURNING id, workflow_id AS "workflowId", version,
        definition_json AS definition, definition_hash AS "definitionHash",
        created_at AS "createdAt"`,
-    [id, workflowId, version, JSON.stringify(definition), hash(definition)],
+    [randomUUID(), workflowId, version, JSON.stringify(definition), hash(definition)],
   );
 });
 

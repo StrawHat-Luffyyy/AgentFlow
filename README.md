@@ -536,11 +536,11 @@ pnpm dev:web                        # the console still runs from Vite and proxi
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 529 unit + 271 integration. The 6 live-provider tests are skipped here,
+# Complete test suite: 546 unit + 278 integration. The 6 live-provider tests are skipped here,
 # even when a key is set, so this never spends tokens.
 pnpm test
 
-# Fast in-memory unit tests only (529 tests, no Postgres/Redis required)
+# Fast in-memory unit tests only (546 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
 
 # Real PostgreSQL + Redis integration tests only
@@ -591,14 +591,32 @@ Token counts always come from persisted usage records with their provenance as r
 
 ### 7. Use the CLI
 
-`agentflow` is a terminal client for a running AgentFlow API: everything the dashboard does, plus `--json` output, meaningful exit codes, and live `watch`. It talks to the API over HTTP only, so ownership and role checks stay server-side.
+`agentflow` is a terminal client for a running AgentFlow API. It creates, publishes and runs projects of your own steps, and does what the dashboard does, plus `--json` output, meaningful exit codes, and live `watch`. It talks to the API over HTTP only, so ownership and role checks stay server-side.
+
+In this repository, run it as `pnpm agentflow <command>`. Elsewhere, install the packed CLI, which needs Node 24. It is not published, and its name is a placeholder like the SDK's:
 
 ```powershell
-pnpm agentflow --help                          # run from the repo
-pnpm --filter @agentflow/cli link --global     # optional: put `agentflow` on your PATH
+pnpm cli:pack --pack-destination C:\packages
+npm install --global C:\packages\agentflow-cli-0.1.0.tgz
 ```
 
-**Log in.** Use a bearer token (from step 2B) or the web username/password; credentials are stored per profile in `%APPDATA%\agentflow\config.json` (`~/.config/agentflow/config.json` elsewhere, mode 0600):
+**Build a project of your own steps:**
+
+```powershell
+agentflow init my-project      # agentflow.ts with a workflow, worker.ts, package.json, tsconfig.json
+cd my-project
+npm install C:\packages\agentflow-sdk-0.1.0.tgz   # from `pnpm sdk:pack`
+agentflow login
+agentflow dev                  # leave it running; start a run from another terminal
+agentflow logs --follow        # what happens in the newest run
+```
+
+- **`dev`** publishes the workflows that `agentflow.ts` exports and runs their steps on your machine. When the code changes it finishes the step in hand and starts again. It issues itself an API key that can only run steps and revokes it at the end; if it is killed, the key expires within a week. If your login may not issue keys, set `AGENTFLOW_WORKER_TOKEN` to a key with the role `worker`. It loads `.env` from the project for your handlers.
+- **`dev` takes real steps.** Handlers are named per environment, so it gets the steps of every run in the environment that uses those names. It asks first when the API is on another machine.
+- **`deploy`** publishes the workflows whose definition changed and prints their version ids. A definition that was published before keeps its version. Your code is not uploaded: run it with `npm run worker` and a key with the role `worker`.
+- **`logs [run]`** prints a run's events with the reasons of failures. What your handlers print stays in the output of their worker.
+
+**Log in.** Use a bearer token (from step 2B) or the web username/password. The credential goes to the operating system's credential store: Credential Manager on Windows, Keychain on macOS, Secret Service on Linux. Linux without Secret Service uses the kernel's keyring, which forgets at a restart. `%APPDATA%\agentflow\config.json` (`~/.config/agentflow/config.json` elsewhere) holds only the profiles. Where there is no store, `login` refuses unless you pass `--insecure-storage`, which keeps the credential in that file. Credentials that earlier versions wrote there are moved out by the next command:
 
 ```powershell
 "<token>" | pnpm agentflow login --token --url http://localhost:3000
@@ -607,7 +625,7 @@ pnpm agentflow whoami
 pnpm agentflow config use prod                 # switch profiles; --profile <name> per command
 ```
 
-For CI, skip the config file entirely: `AGENTFLOW_URL`, `AGENTFLOW_TOKEN`, `AGENTFLOW_PROFILE`, and `AGENTFLOW_CONFIG` override stored settings (flags beat env, env beats the profile).
+For CI, skip the config file entirely: `AGENTFLOW_URL`, `AGENTFLOW_TOKEN`, `AGENTFLOW_PROFILE`, and `AGENTFLOW_CONFIG` override stored settings (flags beat env, env beats the profile), and the credential store is not used.
 
 **Run the reference workflow end to end:**
 
@@ -665,7 +683,7 @@ The public API is under `/v1`. Its contract is an OpenAPI 3.1 document: `GET /v1
 
 - **Changes within `/v1` are additive.** Answers may gain fields, and values marked `x-extensible-enum` may be ones the document does not list yet, so a client must accept both. `pnpm openapi:check <git ref>` refuses other changes, and CI runs it. A field an answer holds that is not in the document is not promised.
 - **Unknown input is refused.** A field or query parameter the document does not name answers `400`, so a limit with a typo in its name does not go unnoticed.
-- **Older paths.** Every `/v1` route except `/v1/openapi.json` also answers without the prefix, as before, and there ignores fields it does not know. Those paths stay for one minor release after `/v1` ships. The CLI still uses them. The console uses `/v1` through the SDK.
+- **Older paths.** Every `/v1` route except `/v1/openapi.json` also answers without the prefix, as before, and there ignores fields it does not know. Those paths stay for one minor release after `/v1` ships. The console and the CLI use `/v1` through the SDK.
 - **Not in `/v1`:** `/health` and `/ready`, signing in and accounts (`/auth/...`, `/me/...`), and what belongs to the reference workflow or the installation: `/reference-corpora/...`, `/reference-workflows/...`, `/runtime/providers`, `/runs/:id/sources` and `/runs/:id/report.pdf`.
 
 Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing slash. Every response carries an `X-Request-Id`, which also appears in the server log when a request fails. The table below leaves out the prefix.
@@ -707,7 +725,7 @@ Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing sla
 | `POST /reference-workflows/cloud-comparison` | Ensures the reference workflow version: `{mode: "scripted"\|"live", provider?, model?, reviewerRole?, approvalExpiresAfterMs?, context: "minimal"\|"full"}`. `201` when created, `200` when it already existed. |
 | `POST /workflows` · `GET /workflows` | Create `{name, description?}` (owner = caller) · list your workflows. |
 | `GET /workflows/:id` | A workflow with its versions. |
-| `POST /workflows/:id/versions` | Register an immutable version `{version, definition}`. A duplicate version answers `409`. |
+| `POST /workflows/:id/versions` | Register an immutable version `{version?, definition}`. Without `version`, answers with the version that has this definition, or registers the next number. A duplicate `version` or definition answers `409`. |
 | `POST /runs` | Start a run: `{workflowVersionId, input, creationKey?, deadlineMs?, retryPolicy?, maxTokens?, maxCostUsd?}`. Repeating a `creationKey` with the same body returns the same run; a different body answers `409`. |
 | `GET /runs` | List runs: `limit` (1–100, default 50), `cursor` or `offset`, `status` (comma-separated public statuses), `workflowId`, `from`, `to`. The answer's `nextCursor` (null on the last page) continues the listing at the same cost however long the history is. `total` stops counting at 10,000, and `totalCapped` says when it did. Each run carries billed `inputTokens`/`outputTokens` and the tokens it saved, `savedByReplayTokens` (journal replays) and `savedByCacheTokens` (response-cache hits), summed from `harness_replays`, never estimated. |
 | `GET /runs/:id` | Run state, including its public status and steps. |
@@ -793,7 +811,7 @@ const orders = defineWorkflow<{ cents: number[] }>({ name: "orders" })
 // With a key that may publish and start runs (role `developer`):
 const client = new AgentFlowClient({ baseUrl: "http://localhost:3000", token: process.env.AGENTFLOW_TOKEN });
 const workflow = await client.createWorkflow({ name: orders.name });
-const version = await client.createWorkflowVersion(workflow.id, { version: 1, definition: orders.definition });
+const version = await client.createWorkflowVersion(workflow.id, { definition: orders.definition });
 await client.createRun({ workflowVersionId: version.id, input: { cents: [100, 250] }, creationKey: "order-17" });
 
 // In the worker process, with a key of the role `worker`:

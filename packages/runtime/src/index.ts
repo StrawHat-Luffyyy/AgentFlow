@@ -15,6 +15,7 @@ export {
   type RunLimits,
   createWorkflow,
   createWorkflowVersion,
+  type WorkflowVersion,
   createRun,
   type ListRunsOptions,
   listRuns,

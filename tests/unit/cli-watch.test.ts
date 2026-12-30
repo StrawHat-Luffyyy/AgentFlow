@@ -28,7 +28,7 @@ const event = (n: number, type: string) => ({
 async function serveSequence(statuses: Array<string | number>, history = [event(1, "RUN_CREATED")]) {
   let index = 0;
   const handler = (request: RecordedRequest): FakeResponse => {
-    if (request.method === "POST" && request.path === "/runs") return { status: 201, body: detail("QUEUED") };
+    if (request.method === "POST" && request.path === "/v1/runs") return { status: 201, body: detail("QUEUED") };
     if (request.path.endsWith("/history")) return { status: 200, body: { events: history } };
     const next = statuses[Math.min(index++, statuses.length - 1)]!;
     return typeof next === "number" ? { status: next, body: { error: "BOOM" } } : { status: 200, body: detail(next) };
@@ -169,7 +169,7 @@ describe("runs start --watch", () => {
     const fake = await authedIO(api!.url);
     const code = await run(["runs", "start", VERSION_ID, "--watch"], fake.io);
     expect(code).toBe(12);
-    expect(api!.requests[0]).toMatchObject({ method: "POST", path: "/runs" });
+    expect(api!.requests[0]).toMatchObject({ method: "POST", path: "/v1/runs" });
   });
 
   it("prints only the final body with --json", async () => {

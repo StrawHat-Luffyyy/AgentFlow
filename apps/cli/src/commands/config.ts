@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { maskSecrets } from "../config-store.js";
 import type { ContextFactory } from "../context.js";
 import { UsageError } from "../errors.js";
+import { inlineSecret } from "../secrets.js";
 import { renderTable } from "../output/table.js";
 
 const SETTABLE_KEYS = ["url"] as const;
@@ -37,9 +38,11 @@ export function registerConfigCommands(program: Command, getContext: ContextFact
             { header: "URL", get: (row) => row.profile.url ?? "(default)" },
             {
               header: "AUTH",
-              get: (row) => (row.profile.auth?.type === "token" ? `token ${row.profile.auth.token}`
-                : row.profile.auth?.type === "session" ? `session ${row.profile.auth.username} ${row.profile.auth.sessionId}`
-                  : "none"),
+              get: (row) => (!row.profile.auth ? "none" : [
+                row.profile.auth.type,
+                ...(row.profile.auth.type === "session" ? [row.profile.auth.username] : []),
+                inlineSecret(row.profile.auth) ? "(in this file)" : "(in the credential store)",
+              ].join(" ")),
             },
           ], rows, ctx.out.width);
           return `config: ${ctx.store.path}\n${rows.length > 0 ? table : "(no profiles)"}`;

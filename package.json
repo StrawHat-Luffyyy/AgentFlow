@@ -22,6 +22,7 @@
     "openapi": "tsx apps/api/src/openapi-cli.ts",
     "openapi:check": "tsx apps/api/src/openapi-cli.ts --against",
     "sdk:pack": "pnpm --filter @agentflow/sdk build && pnpm --filter @agentflow/sdk pack",
+    "cli:pack": "pnpm --filter @agentflow/cli build && pnpm --filter @agentflow/cli pack",
     "db:migrate": "tsx packages/db/src/cli.ts",
     "dev:api": "pnpm --filter @agentflow/api dev",
     "dev:worker": "pnpm --filter @agentflow/worker dev",

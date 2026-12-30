@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ApiClient } from "../../apps/cli/src/api-client.js";
-import type { StoredAuth } from "../../apps/cli/src/config-store.js";
+import { ApiClient, type ApiClientOptions } from "../../apps/cli/src/api-client.js";
 import { ApiError, CliError } from "../../apps/cli/src/errors.js";
 import { Output } from "../../apps/cli/src/output/emit.js";
 import { fakeIO, startFakeApi, type FakeApi, type FakeResponse } from "./cli-helpers.js";
@@ -14,7 +13,7 @@ afterEach(async () => {
   api = undefined;
 });
 
-async function client(response: FakeResponse, auth?: StoredAuth, verbose = false) {
+async function client(response: FakeResponse, auth?: ApiClientOptions["auth"], verbose = false) {
   api = await startFakeApi(() => response);
   const fake = fakeIO();
   const out = new Output(fake.io, { json: false, quiet: false, color: false, verbose });
@@ -27,8 +26,8 @@ async function failure(promise: Promise<unknown>): Promise<CliError> {
   return error as CliError;
 }
 
-const session: StoredAuth = { type: "session", sessionId: "s1d", username: "alice", expiresAt: "2026-10-15T00:00:00.000Z" };
-const token: StoredAuth = { type: "token", token: "t0k3n" };
+const session = { type: "session", secret: async () => "s1d" } as const;
+const token = { type: "token", secret: async () => "t0k3n" } as const;
 
 describe("ApiClient authentication headers", () => {
   it("sends a bearer token", async () => {
@@ -109,9 +108,26 @@ describe("ApiClient error mapping", () => {
     expect(error.message).toContain("http://127.0.0.1:9");
   });
 
-  it("rejects unexpected response shapes", async () => {
-    const { client: c } = await client({ status: 200, body: { unexpected: true } }, token);
-    const error = await failure(c.getRun(RUN_ID));
+  it("reports a connection lost in the middle of an answer", async () => {
+    const fake = fakeIO();
+    const out = new Output(fake.io, { json: false, quiet: false, color: false, verbose: false });
+    const stuck = new Response(new ReadableStream({ pull: (stream) => stream.error(new Error("connection lost")) }));
+    const c = new ApiClient({ baseUrl: "http://x", io: { ...fake.io, fetch: async () => stuck }, out, auth: token });
+    expect(await failure(c.me())).toMatchObject({ code: "NETWORK", exitCode: 1, message: expect.stringContaining("cannot be reached") });
+  });
+
+  it("reports a credential that cannot be read as that, not as a network problem", async () => {
+    const { client: c } = await client({ status: 200, body: {} }, { type: "token", secret: async () => { throw new CliError("locked", 1, "NO_CREDENTIAL_STORE"); } });
+    expect((await failure(c.me())).message).toBe("locked");
+    expect(api!.requests).toEqual([]);
+  });
+
+  it.each([
+    ["the contract", (c: ApiClient) => c.getRun(RUN_ID), undefined],
+    ["the other routes", (c: ApiClient) => c.runSources(RUN_ID), { unexpected: true }],
+  ])("rejects an answer that is not from AgentFlow, for %s", async (_name, call, body) => {
+    const { client: c } = await client({ status: 200, body }, token);
+    const error = await failure(call(c));
     expect(error.code).toBe("BAD_RESPONSE");
     expect(error.exitCode).toBe(1);
   });
@@ -139,7 +155,7 @@ describe("ApiClient verbose logging", () => {
   it("logs requests without leaking the token", async () => {
     const { client: c, fake } = await client({ status: 200, body: { id: "u1", roles: [] } }, token, true);
     await c.me();
-    expect(fake.stderr()).toContain("→ GET /me");
+    expect(fake.stderr()).toContain("→ GET /v1/me");
     expect(fake.stderr()).toContain("Bearer ***");
     expect(fake.stderr()).not.toContain("t0k3n");
   });

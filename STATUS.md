@@ -1,14 +1,14 @@
 # Project status
 
-Last updated: 2026-12-30, on branch `claude/m3-typescript-sdk-4292cc`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-30, on branch `feature/m3-cli`. Update this file in the same pull request that completes an item.
 
 ## Now
 
 | | |
 |---|---|
-| Phase | M0, M1 and M2 merged. M3 in progress: the `/v1` API, customer-defined steps and plugins are merged, and the TypeScript SDK is on this branch |
+| Phase | M0, M1 and M2 merged. M3 in progress: the `/v1` API, customer-defined steps, plugins and the TypeScript SDK are merged, and the compiled CLI is on this branch |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge the SDK, then the compiled CLI |
+| Next | Merge the CLI, then webhooks |
 
 ## Milestones
 
@@ -32,8 +32,8 @@ In the order they build on each other. Each is a change of its own.
 | 1. `/v1` API, generated OpenAPI document, CI check for breaking changes (D-03) | Done. Merged in pull request 12 as `3b8c2d0`. The CI step has run on GitHub and passed |
 | 2. Customer-defined steps and the remote worker protocol (D-01) | Done in the API, with an example worker. Merged in pull request 13 as `7af2d5e`. The SDK (item 4) makes it comfortable |
 | 3. Provider and tool plugin interface; the reference workflow moves behind it (M-03, S-16) | Done, with an example plugin. Merged in pull request 14 as `ebeb9f7` |
-| 4. TypeScript SDK (D-04). The console moves to `/v1` | Done, with an example worker. Not published: the package name is the owner's decision. Webhook verification waits for webhooks (item 6) |
-| 5. Compiled CLI on the SDK: `init`, `dev`, `deploy`, `logs`, credential storage (D-07, S-19) | Not started |
+| 4. TypeScript SDK (D-04). The console moves to `/v1` | Done, with an example worker. Merged in pull request 15 as `401dae9`. Not published: the package name is the owner's decision. Webhook verification waits for webhooks (item 6) |
+| 5. Compiled CLI on the SDK: `init`, `dev`, `deploy`, `logs`, credential storage (D-07, S-19) | Done. Not published, like the SDK. The credential store was tried on Windows only |
 | 6. Webhooks (D-05) | Not started |
 | 7. Three templates, and the timed trial with five people (D-10) | Not started |
 
@@ -72,7 +72,7 @@ Four moderate advisories remain: `cron-parser` and `semver` through BullMQ, and 
 
 Fixed in M1: R-04, R-05, R-06, R-09, R-10, R-13, R-14, P-01, P-02, P-05, M-01 and M-02. The load harness found three more problems, also fixed: a PostgreSQL restart ended any process with a transaction open, the lost-delivery query was quadratic in the backlog when statistics were stale, and the open-run quota held its lock for the whole of run creation.
 
-Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run list, its `--status` filter applies after reading, and the console shows the newest 100 runs only.
+Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run list, and the console shows the newest 100 runs only.
 
 ### Behaviour changes to know about
 
@@ -127,9 +127,10 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 | Check | Result (suites and rehearsal on 2026-12-30, the rest on 2026-12-29) |
 |---|---|
 | Typecheck | Pass |
-| Unit | 529 passed |
-| Integration | 271 passed. The 6 live-provider tests were not run |
+| Unit | 546 passed |
+| Integration | 278 passed. The 6 live-provider tests were not run |
 | Browser | 15 passed |
+| Packed CLI | Installed by npm with the packed SDK in a new project outside the repository. `init`, `deploy` and `dev` worked there, `dev` restarted after changes and after a syntax error, and its key was revoked at the end |
 | Packed SDK | Installed by npm, offline, in a new project outside the repository. It ran in plain Node, its declarations compiled, and killing its worker in mid-step left one committed result |
 | Demo rehearsal (`pnpm demo:check`, not repeated for the SDK) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
@@ -166,3 +167,5 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-30:** Added the plugin interface (Decision 14) and moved the reference workflow behind it. No migration. The new HTTP client for plugins applies the outbound rules that webhooks will need too.
 - **2026-12-30:** The plugin interface merged as `ebeb9f7`.
 - **2026-12-30:** Added the TypeScript SDK (Decision 15) and moved the console to `/v1` through it. No migration and no change to the contract. The SDK is generated from the OpenAPI document, and is the first package that is compiled.
+- **2026-12-30:** The TypeScript SDK merged as `401dae9`.
+- **2026-12-30:** Added the compiled CLI (Decision 16) with `init`, `deploy`, `dev` and `logs`, on `/v1` through the SDK. Credentials moved to the operating system's store. No migration. One additive change to the contract: `version` is optional when a workflow version is created.

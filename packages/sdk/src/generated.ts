@@ -646,7 +646,7 @@ export type CreateWorkflowRequest = {
 };
 
 export type CreateWorkflowVersionRequest = {
-  version: number;
+  version?: number | undefined;
   /** Default: {"steps":[{"key":"generate-summary","kind":"DETERMINISTIC","handler":"generate-summary"},{"key":"finalize","kind":"DETERMINISTIC","handler":"finalize"}]} */
   definition?: {
     steps: Array<{
@@ -878,10 +878,10 @@ export abstract class Operations {
 
   /**
    * Register a version of a workflow.
-   * A version cannot be changed. One that already exists answers 409.
+   * A version cannot be changed. A `version` or a definition that already exists answers 409. Without `version`, the answer is the version that has this definition, or else a new one with the next number.
    * Needs the scope `workflows:write`.
    */
-  createWorkflowVersion(id: string, body: CreateWorkflowVersionRequest, options?: RequestOptions): Promise<WorkflowVersion> {
+  createWorkflowVersion(id: string, body?: CreateWorkflowVersionRequest, options?: RequestOptions): Promise<WorkflowVersion> {
     return this.send("POST", "/workflows/{id}/versions", { id, body }, options);
   }
 

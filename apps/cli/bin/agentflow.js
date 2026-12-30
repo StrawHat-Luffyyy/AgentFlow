@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs the TypeScript sources through tsx until the CLI gains a bundled build.
+// For use inside this repository: runs the sources through tsx. The package runs dist/agentflow.js instead.
 import { register } from "tsx/esm/api";
 
 register();

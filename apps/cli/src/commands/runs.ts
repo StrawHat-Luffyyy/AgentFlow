@@ -9,7 +9,7 @@ import { renderTable } from "../output/table.js";
 import { aborted, confirm } from "../prompt.js";
 import { renderRunDetail } from "../render/run.js";
 import { resolveRunId } from "../resolve-id.js";
-import type { RunDetail } from "../schemas.js";
+import type { Run } from "@agentflow/sdk";
 import { watchRun, type WatchOptions } from "../watch.js";
 
 const collect = (value: string, previous: string[]) => [...previous, value];
@@ -63,7 +63,7 @@ function positiveNumber(flag: string, raw: string, integer: boolean): number {
   return value;
 }
 
-export async function startRun(ctx: CliContext, workflowVersionId: string, opts: StartOptions): Promise<RunDetail> {
+export async function startRun(ctx: CliContext, workflowVersionId: string, opts: StartOptions): Promise<Run> {
   const base = opts.input === undefined ? {} : await readJsonSource(ctx.io, opts.input);
   if (typeof base !== "object" || base === null || Array.isArray(base)) {
     throw new UsageError("--input must contain a JSON object");
@@ -206,19 +206,19 @@ export function registerRunCommands(program: Command, getContext: ContextFactory
     .description("list your runs, newest first")
     .option("--limit <n>", "page size (1-100)", "50")
     .option("--offset <n>", "rows to skip", "0")
-    .option("--status <status>", "only show runs with this public status (e.g. WAITING_APPROVAL)")
+    .option("--status <status>", "only runs with this public status, or several separated by commas")
     .action(async (opts: { limit: string; offset: string; status?: string }) => {
       const limit = parsePositiveInt("--limit", opts.limit);
       if (limit > 100) throw new UsageError("--limit must be at most 100");
       const offset = parseNonNegativeInt("--offset", opts.offset);
       const ctx = await getContext();
-      const body = await ctx.client.listRuns({ limit, offset });
       const wanted = opts.status?.toUpperCase();
-      const rows = wanted ? body.runs.filter((r) => r.publicStatus === wanted) : body.runs;
+      const body = await ctx.client.listRuns({ limit, offset, status: wanted });
+      const rows = body.runs;
       const now = ctx.io.now();
-      ctx.out.data(wanted ? { ...body, runs: rows } : body, {
+      ctx.out.data(body, {
         render: () => {
-          if (rows.length === 0) return wanted ? `No ${wanted} runs on this page` : "No runs yet";
+          if (rows.length === 0) return wanted ? `No ${wanted} runs` : "No runs yet";
           const table = renderTable([
             { header: "ID", get: (r) => shortId(r.id) },
             { header: "WORKFLOW", get: (r) => `${r.workflowName}@v${r.workflowVersion}`, max: 40 },
