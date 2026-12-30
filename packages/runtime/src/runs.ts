@@ -91,6 +91,8 @@ async function createRunOnce(
   input: {
     workflowVersionId: string;
     input: Record<string, unknown>;
+    /** The principal starting it. */
+    startedBy: string;
     creationKey?: string | undefined;
     deadlineMs?: number | undefined;
     retryPolicy?: RetryPolicy | undefined;
@@ -203,9 +205,9 @@ async function createRunOnce(
         await transaction.query(
           `INSERT INTO workflow_runs
              (id, workflow_version_id, creation_key, input_json, input_hash, lifecycle, deadline_at,
-              max_tokens, max_cost_usd, price_table_json)
+              max_tokens, max_cost_usd, price_table_json, started_by)
            VALUES ($1, $2, $3, $4::jsonb, $5, 'OPEN', now() + ($6 * interval '1 millisecond'),
-             $7, $8, $9::jsonb)`,
+             $7, $8, $9::jsonb, $10)`,
           [
             runId,
             input.workflowVersionId,
@@ -216,6 +218,7 @@ async function createRunOnce(
             input.maxTokens ?? limits.maxTokens ?? null,
             input.maxCostUsd ?? null,
             priceSnapshot === null ? null : JSON.stringify(priceSnapshot),
+            input.startedBy,
           ],
         );
         const first = await materializeStep(transaction, {
@@ -482,6 +485,7 @@ export async function loadRun(database: Queryable, runId: string) {
     input: Record<string, unknown>;
     stateRevision: number;
     currentCheckpointId: string;
+    startedBy: string | null;
     createdAt: Date;
     finishedAt: Date | null;
     deadlineAt: Date;
@@ -490,7 +494,7 @@ export async function loadRun(database: Queryable, runId: string) {
     `SELECT id, workflow_version_id AS "workflowVersionId", lifecycle, control,
        wait_reason AS "waitReason",
        input_json AS input, state_revision AS "stateRevision",
-       current_checkpoint_id AS "currentCheckpointId", created_at AS "createdAt",
+       current_checkpoint_id AS "currentCheckpointId", started_by AS "startedBy", created_at AS "createdAt",
        finished_at AS "finishedAt", ${deadlineAtSql("workflow_runs")} AS "deadlineAt", failure_json AS failure,
        max_tokens::float8 AS "maxTokens", max_cost_usd::float8 AS "maxCostUsd",
        (SELECT ${agentProvidersSql("wv")} FROM workflow_versions wv WHERE wv.id = workflow_runs.workflow_version_id) AS providers,

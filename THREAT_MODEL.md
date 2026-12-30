@@ -108,7 +108,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 
 | Threat | Status | Control |
 |---|---|---|
-| Requester approves their own request | Open (S-12) | Separation-of-duties policy (M2) |
+| Requester approves their own request | Mitigated where the operator turns it on (S-12); off by default. It compares accounts and keys, so a second account or a key from someone else gets around it | Separate approvers per environment, following API keys to whoever issued them |
 | Broad scopes on every credential | Mitigated (S-08): keys and members are scoped. A configured credential and the console administrator still hold nearly everything, in their own organisation only | Scoped keys, member roles |
 | Access kept after leaving an organisation | Mitigated. Membership is read on every request, and removal revokes the invitations the person left open. API keys they created keep working unless the administrator asks for them to be revoked; the answer names them | Per-request membership check, `revokeKeys` |
 | Intercepted invitation | Partial. Whoever holds the token can use it, once, for up to 30 days | Single use, expiry, revocation, audit entry for whoever accepted. Email delivery with a verified address is later work |
@@ -149,7 +149,7 @@ The existing `createHttpTargetValidator` satisfies only the allowlist part of th
 | API2 Broken authentication | Partial (S-08) |
 | API3 Broken object property level authorization | No finding; schemas are explicit |
 | API4 Unrestricted resource consumption | Partial (S-02) |
-| API5 Broken function level authorization | Partial: two roles, self-approval (S-12) |
+| API5 Broken function level authorization | Partial: self-approval is possible unless the operator turns on separate approvers (S-12) |
 | API6 Unrestricted access to sensitive business flows | Partial (S-02) |
 | API7 Server side request forgery | No exposure today; required design above |
 | API8 Security misconfiguration | Partial: no production deployment files yet (M5) |
@@ -162,4 +162,4 @@ The existing `createHttpTargetValidator` satisfies only the allowlist part of th
 |---|---|
 | A person with write access to PostgreSQL can alter state | PostgreSQL is the trust root. Mitigated by access control, backups and later an external audit export |
 | Prompts are visible to the configured model provider | Inherent to the product; must be stated in customer terms |
-| A workflow author can approve in a single-person organisation | Separation of duties is a policy that organisations can enable |
+| A workflow author can approve in a single-person organisation | Separation of duties is off by default. The operator can turn it on for an environment |

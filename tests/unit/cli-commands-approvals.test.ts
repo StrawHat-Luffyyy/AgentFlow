@@ -116,6 +116,15 @@ describe("approvals approve/reject", () => {
     expect(await run(["approvals", "approve", APPROVAL, "--yes"], fake.io)).toBe(3);
     expect(fake.stderr()).toContain("research-reviewer");
   });
+
+  it("says why an approval cannot be decided, before and after asking", async () => {
+    const reason = "You started this run, so someone else has to decide.";
+    await serve(approvalsApi([approval({ decisionBlocked: reason })], { status: 403, body: { error: "FORBIDDEN", message: reason } }));
+    const fake = await authedIO(api!.url);
+    expect(await run(["approvals", "approve", APPROVAL, "--yes"], fake.io)).toBe(3);
+    expect(fake.stderr()).toMatch(/blocked +You started this run/);
+    expect(fake.stderr()).toContain(`Forbidden: ${reason}`);
+  });
 });
 
 describe("approvals list/show", () => {

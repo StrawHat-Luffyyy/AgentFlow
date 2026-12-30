@@ -109,6 +109,8 @@ export interface Approval {
   reviewerRole: string;
   expiresAt: string;
   decision: string | null;
+  /** Why the caller may not decide it although their role allows it, or null. */
+  decisionBlocked: string | null;
   createdAt: string;
 }
 

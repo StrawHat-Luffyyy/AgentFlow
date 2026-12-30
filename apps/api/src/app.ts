@@ -345,13 +345,13 @@ export function createApp(
 
   const denialReported = createRateLimiter(1);
   /** Answers 403, and records it once a minute per caller and route. */
-  async function deny(request: express.Request, response: express.Response, required: string, message?: string) {
+  async function deny(request: express.Request, response: express.Response, required: string, reason: { message?: string; detail?: Record<string, unknown> } = {}) {
     const route = `${request.method} ${(request.route as { path: string }).path}`;
     const actor = actorOf(request, response);
     if (denialReported(`${callerOf(response)} ${actor.id} ${route}`) === 0) {
-      await recordAudit(database, tenantOf(response) ?? null, actor, { action: "ACCESS_DENIED", target: route, detail: { required } });
+      await recordAudit(database, tenantOf(response) ?? null, actor, { action: "ACCESS_DENIED", target: route, detail: { required, ...reason.detail } });
     }
-    response.status(403).json({ error: "FORBIDDEN", message: message ?? `This needs ${required}` });
+    response.status(403).json({ error: "FORBIDDEN", message: reason.message ?? `This needs ${required}` });
   }
   const requires = (scope: ApiScope): express.RequestHandler => async (request, response, next) => {
     if (principalOf(response).scopes.includes(scope)) return next();
@@ -416,6 +416,7 @@ export function createApp(
     const body = createRunSchema.parse(request.body);
     const run = await createRun(database, tenantOf(response), {
       ...body,
+      startedBy: principalOf(response).id,
       // Prevent global creation-key collisions or cross-owner replay. API keys and members share their
       // environment's creation keys, so a request repeated after a rotation still finds its run.
       ...(body.creationKey === undefined ? {} : {
@@ -487,7 +488,7 @@ export function createApp(
 
   app.get("/runs/:id/approvals", requires("runs:read"), async (request: express.Request, response: express.Response) => {
     const runId = z.string().uuid().parse(request.params.id);
-    response.json({ approvals: await getRunApprovals(database, tenantOf(response), runId) });
+    response.json({ approvals: await getRunApprovals(database, tenantOf(response), runId, principalOf(response).id) });
   });
 
   app.get("/runs/:id/tool-executions", requires("runs:read"), async (request: express.Request, response: express.Response) => {
@@ -511,9 +512,10 @@ export function createApp(
 
   // Read-only: only the operator of the installation changes limits (`pnpm limits`).
   app.get("/limits", requires("runs:read"), async (_request, response) => {
-    const { limits, inUse } = await getEnvironmentLimits(database, tenantOf(response), options.runLimits ?? {});
+    const { limits, separateApprovers, inUse } = await getEnvironmentLimits(database, tenantOf(response), options.runLimits ?? {});
     response.json({
       limits: { ...limits, maxTokensPerRun: options.runLimits?.maxTokens ?? null, requestsPerMinute: options.requestsPerMinute ?? null },
+      separateApprovers,
       inUse,
     });
   });
@@ -549,6 +551,7 @@ export function createApp(
     const principal = response.locals.principal as AuthenticatedPrincipal;
     const approvals = await listPendingApprovals(database, tenantOf(response), {
       roles: principal.roles,
+      viewerId: principal.id,
       ...(query.runId === undefined ? {} : { runId: query.runId }),
     });
     response.json({ approvals });
@@ -561,7 +564,14 @@ export function createApp(
     const role = await getApprovalReviewerRole(database, tenantOf(response), approvalId);
     if (!principal.roles.includes(role)) return deny(request, response, `reviewer role ${role}`);
     const reviewer = { id: principal.id, role };
-    response.json(await decideApproval(database, tenantOf(response), approvalId, body, reviewer));
+    let decided;
+    try {
+      decided = await decideApproval(database, tenantOf(response), approvalId, body, reviewer);
+    } catch (error) {
+      if (!(error instanceof ForbiddenError)) throw error;
+      return deny(request, response, "someone other than who started the run", { message: error.message, detail: { approvalId } });
+    }
+    response.json(decided);
   });
 
   for (const command of ["pause", "resume", "cancel"] as const) {

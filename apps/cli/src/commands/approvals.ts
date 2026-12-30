@@ -62,6 +62,7 @@ function renderApproval(approval: Approval, now: number): string {
       ["step", stepKey(approval)],
       ["status", approval.status],
       ["role", approval.reviewerRole],
+      ...(approval.decisionBlocked ? [["blocked", approval.decisionBlocked] as [string, string]] : []),
       ["expires", formatRelative(approval.expiresAt, now)],
       ["proposal hash", approval.proposalHash],
       ["payload hash", approval.payloadHash],

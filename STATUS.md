@@ -8,7 +8,7 @@ Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update th
 |---|---|
 | Phase | M0 complete. M1 implemented, in review. M2 started, on a branch stacked on M1 |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge M1. In M2: separation of duties for approvals |
+| Next | Merge M1. In M2: email and password sign-up, OIDC sign-in, and changing or resetting a password |
 
 ## Milestones
 
@@ -33,7 +33,7 @@ Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update th
 | Append-only audit log (S-09, S-18) | Done for sign-in, refused access, keys and members. No retention limit yet (M5) |
 | Row-level security (S-11) | Done for everything a request does. The worker and scheduler work across tenants and are not restricted by it |
 | Quotas and fair claiming per environment (S-02, P-03) | Done. Limits on open runs, running steps and tokens per day; ready steps are shared between environments |
-| Separation of duties for approvals (S-12) | Not started |
+| Separation of duties for approvals (S-12) | Done. Off until the operator turns it on for an environment |
 | Sign-up and OIDC sign-in | Not started. Accounts come only from invitations, and a person cannot change or reset their password yet |
 
 ## Open P0 findings
@@ -62,6 +62,8 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 ### Behaviour changes to know about
 
+- `pnpm limits <environment id> --separate-approvers on` stops whoever started a run from deciding its approvals, also through API keys. It is off by default, so a person working alone can still approve their own runs.
+- Runs record who started them since migration 0025. The starter of an older run is unknown, so nobody can decide its approvals while the setting is on: cancel such a run and start it again.
 - Migration 0022 creates the PostgreSQL role `agentflow_tenant`, so the login needs `CREATEROLE` or an administrator's help once (README §13.3). It also rebuilds the index behind the run list, which blocks writes to runs while it builds (0.7 s for 200,000 runs).
 - The queue holds only what the workers are about to take. A backlog waits in `outbox` with `published_at` empty, so monitor that and not the queue's length.
 - `GET /limits` shows an environment its limits. `AGENTFLOW_MAX_RUNNING_STEPS` and `AGENTFLOW_MAX_DAILY_TOKENS` are new and off by default; set both the same for the API and every worker.
@@ -98,9 +100,9 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 | Check | Result (suites and rehearsal on 2026-12-30, the rest on 2026-12-29) |
 |---|---|
 | Typecheck | Pass |
-| Unit | 380 passed |
-| Integration | 182 passed, 6 live-provider tests skipped |
-| Browser | 10 passed |
+| Unit | 381 passed |
+| Integration | 195 passed, 6 live-provider tests skipped |
+| Browser | 11 passed |
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
 | Docker image (M0, not repeated for M1) | Builds (747 MB, was 1.2 GB); API ready and worker running as `node` |
@@ -125,3 +127,4 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-29:** Added row-level security (migration 0022). Measuring it found the count behind the run list reading every counted run from the table; the index now covers that.
 - **2026-12-30:** Added members and invitations (migration 0023). Accounts made from an invitation have no personal organisation, so an invited or removed person cannot start runs at the installation's expense.
 - **2026-12-30:** Added limits per environment and fair dispatch (migration 0024). The first version still left a newcomer waiting up to two step durations behind steps that take long, because the queue overfills when many workers free up together; deliveries whose turn comes first now go to its front.
+- **2026-12-30:** Added separation of duties for approvals (migration 0025). Rehearsed on a copy of a development database with 23 runs and 15 approvals: no existing value changed.

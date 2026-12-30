@@ -81,7 +81,7 @@ async function parallel<T>(count: number, concurrency: number, work: (index: num
 async function queueRuns(session: Session, tenant: Tenant, workflowVersionId: string, count: number, deadlineMs = 3_600_000) {
   const scope = await personalTenant(session.database, tenant.id);
   return parallel(count, 12, async (index) =>
-    (await createRun(session.database, scope, { workflowVersionId, input: { index }, deadlineMs })).id);
+    (await createRun(session.database, scope, { workflowVersionId, input: { index }, startedBy: tenant.id, deadlineMs })).id);
 }
 
 const openRuns = async (session: Session): Promise<number> =>

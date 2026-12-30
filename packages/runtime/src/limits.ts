@@ -14,6 +14,12 @@ export interface EnvironmentLimitDefaults {
 
 export type EnvironmentLimits = Record<keyof EnvironmentLimitDefaults, number | null>;
 
+/** Everything about an environment that only the operator of the installation sets. */
+export interface EnvironmentSettings extends EnvironmentLimits {
+  /** Whoever started a run may not decide its approvals. See separation.ts. */
+  separateApprovers: boolean;
+}
+
 /** Billed input and output tokens of an environment (`$1`) since midnight UTC. */
 const tokensTodaySql = `SELECT COALESCE(sum(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)::text AS tokens
   FROM usage_records WHERE environment_id = $1 AND created_at >= date_trunc('day', now(), 'UTC')`;
@@ -22,19 +28,19 @@ export async function tokensUsedToday(database: Queryable, environmentId: string
   return Number((await database.query<{ tokens: string }>(tokensTodaySql, [environmentId])).rows[0]!.tokens);
 }
 
-const ownLimitsSql = `max_open_runs AS "maxOpenRuns", max_running_steps AS "maxRunningSteps",
-  max_tokens_per_day::float8 AS "maxTokensPerDay"`;
+const settingsSql = `max_open_runs AS "maxOpenRuns", max_running_steps AS "maxRunningSteps",
+  max_tokens_per_day::float8 AS "maxTokensPerDay", separate_approvers AS "separateApprovers"`;
 
-/** The limits an environment has of its own; null where the installation's default applies. */
-export async function readEnvironmentLimits(database: Queryable, environmentId: string): Promise<EnvironmentLimits> {
-  const own = (await database.query<EnvironmentLimits>(`SELECT ${ownLimitsSql} FROM environments WHERE id = $1`, [environmentId])).rows[0];
+/** What an environment has of its own; a limit is null where the installation's default applies. */
+export async function readEnvironmentSettings(database: Queryable, environmentId: string): Promise<EnvironmentSettings> {
+  const own = (await database.query<EnvironmentSettings>(`SELECT ${settingsSql} FROM environments WHERE id = $1`, [environmentId])).rows[0];
   if (!own) throw new NotFoundError("Environment not found");
   return own;
 }
 
 /** What applies to an environment now, and how much of it is in use. */
 export const getEnvironmentLimits = asTenant(async (database, tenant, defaults: EnvironmentLimitDefaults) => {
-  const own = await readEnvironmentLimits(database, tenant.environmentId);
+  const own = await readEnvironmentSettings(database, tenant.environmentId);
   const limits: EnvironmentLimits = {
     maxOpenRuns: own.maxOpenRuns ?? defaults.maxOpenRuns ?? null,
     maxRunningSteps: own.maxRunningSteps ?? defaults.maxRunningSteps ?? null,
@@ -44,24 +50,24 @@ export const getEnvironmentLimits = asTenant(async (database, tenant, defaults: 
     `SELECT (SELECT count(*)::integer FROM workflow_runs WHERE environment_id = $1 AND lifecycle = 'OPEN') AS "openRuns",
        (SELECT count(*)::integer FROM workflow_steps WHERE environment_id = $1 AND status = 'RUNNING') AS "runningSteps"`,
     [tenant.environmentId])).rows[0]!;
-  return { limits, inUse: { openRuns, runningSteps, tokensToday: await tokensUsedToday(database, tenant.environmentId) } };
+  return { limits, separateApprovers: own.separateApprovers, inUse: { openRuns, runningSteps, tokensToday: await tokensUsedToday(database, tenant.environmentId) } };
 });
 
 /**
- * Sets limits of one environment; null returns to the installation's default. For the operator of the
- * installation only: no API route may call it, because whoever administers an environment would
- * otherwise set their own limits.
+ * Changes settings of one environment; a limit of null returns to the installation's default. For the
+ * operator of the installation only: no API route may call it, because whoever administers an
+ * environment would otherwise raise their own limits, or approve their own runs.
  */
-export async function setEnvironmentLimits(database: Database, environmentId: string, changes: Partial<EnvironmentLimits>): Promise<EnvironmentLimits> {
+export async function setEnvironmentSettings(database: Database, environmentId: string, changes: Partial<EnvironmentSettings>): Promise<EnvironmentSettings> {
   return withTransaction(database, async (transaction) => {
-    const before = (await transaction.query<EnvironmentLimits & { orgId: string }>(
-      `SELECT org_id AS "orgId", ${ownLimitsSql} FROM environments WHERE id = $1 FOR UPDATE`, [environmentId])).rows[0];
+    const before = (await transaction.query<EnvironmentSettings & { orgId: string }>(
+      `SELECT org_id AS "orgId", ${settingsSql} FROM environments WHERE id = $1 FOR UPDATE`, [environmentId])).rows[0];
     if (!before) throw new NotFoundError("Environment not found");
     const { orgId, ...old } = before;
-    const next: EnvironmentLimits = { ...old, ...changes };
+    const next: EnvironmentSettings = { ...old, ...changes };
     await transaction.query(
-      "UPDATE environments SET max_open_runs = $2, max_running_steps = $3, max_tokens_per_day = $4 WHERE id = $1",
-      [environmentId, next.maxOpenRuns, next.maxRunningSteps, next.maxTokensPerDay]);
+      "UPDATE environments SET max_open_runs = $2, max_running_steps = $3, max_tokens_per_day = $4, separate_approvers = $5 WHERE id = $1",
+      [environmentId, next.maxOpenRuns, next.maxRunningSteps, next.maxTokensPerDay, next.separateApprovers]);
     await recordAudit(transaction, { orgId, environmentId }, { id: null }, {
       action: "LIMITS_CHANGED", target: `environment:${environmentId}`, detail: { from: old, to: next },
     });

@@ -13,7 +13,7 @@ import { createDatabase, migrate, withTenantTransaction, type Database } from ".
 import { AgentHarness, DeterministicFakeProvider, ProviderRegistry, ToolRegistry } from "../../packages/harness/src/index.ts";
 import {
   claimOperation, completeOperation, controlRun, createRun, createWorkflow, createWorkflowVersion, executeDeterministicOperation,
-  getEnvironmentLimits, personalTenant, setEnvironmentLimits, type EnvironmentLimitDefaults, type TenantScope,
+  getEnvironmentLimits, personalTenant, setEnvironmentSettings, type EnvironmentLimitDefaults, type TenantScope,
 } from "../../packages/runtime/src/index.ts";
 import { operationJobSchema, operationOfDelivery, type OperationJob, type WorkflowDefinition } from "../../packages/shared/src/index.ts";
 
@@ -45,7 +45,7 @@ beforeEach(async () => {
   await queue.obliterate({ force: true });
   for (const who of Object.keys(callers) as Array<keyof typeof callers>) {
     tenants[who] = await personalTenant(database, callers[who]);
-    await setEnvironmentLimits(database, tenants[who].environmentId, { maxOpenRuns: null, maxRunningSteps: null, maxTokensPerDay: null });
+    await setEnvironmentSettings(database, tenants[who].environmentId, { maxOpenRuns: null, maxRunningSteps: null, maxTokensPerDay: null });
     const workflow = await createWorkflow(database, tenants[who], { name: "work", description: "", ownerId: callers[who] });
     versions[who] = (await createWorkflowVersion(database, tenants[who], workflow.id, 1, oneStep)).id;
   }
@@ -62,7 +62,7 @@ afterAll(async () => {
 async function start(who: keyof typeof callers, count: number, options: { limits?: Parameters<typeof createRun>[3]; versionId?: string } = {}) {
   const runs = [];
   for (let index = 0; index < count; index += 1) {
-    runs.push(await createRun(database, tenants[who], { workflowVersionId: options.versionId ?? versions[who], input: { index } }, options.limits));
+    runs.push(await createRun(database, tenants[who], { workflowVersionId: options.versionId ?? versions[who], input: { index }, startedBy: who }, options.limits));
   }
   return runs;
 }
@@ -170,7 +170,7 @@ describe("fair dispatch", () => {
 
 describe("steps running at once", () => {
   it("never exceeds the limit, whoever claims at the same moment, and offers refused steps again", async () => {
-    await setEnvironmentLimits(database, tenants.busy.environmentId, { maxRunningSteps: 2 });
+    await setEnvironmentSettings(database, tenants.busy.environmentId, { maxRunningSteps: 2 });
     await start("busy", 8);
     await start("quiet", 2);
     // Deliveries made without regard to the limit, as by a second API process at the same moment.
@@ -194,7 +194,7 @@ describe("steps running at once", () => {
   }, 30_000);
 
   it("uses the installation's limit where an environment has none, and the environment's where it has", async () => {
-    await setEnvironmentLimits(database, tenants.quiet.environmentId, { maxRunningSteps: 3 });
+    await setEnvironmentSettings(database, tenants.quiet.environmentId, { maxRunningSteps: 3 });
     await start("busy", 5);
     await start("quiet", 5);
     await dispatcher(50, { maxRunningSteps: 1 }).dispatchOnce();
@@ -203,7 +203,7 @@ describe("steps running at once", () => {
   }, 30_000);
 
   it("does not offer a refused step again once its run is cancelled", async () => {
-    await setEnvironmentLimits(database, tenants.busy.environmentId, { maxRunningSteps: 1 });
+    await setEnvironmentSettings(database, tenants.busy.environmentId, { maxRunningSteps: 1 });
     const [first, second] = await start("busy", 2);
     const jobs = (await database.query<{ payload_json: unknown }>("SELECT payload_json FROM outbox")).rows.map((row) => operationJobSchema.parse(row.payload_json));
     expect(await claim(jobs.find((job) => job.runId === first!.id)!)).not.toBeNull();
@@ -213,7 +213,7 @@ describe("steps running at once", () => {
   }, 30_000);
 
   it("finishes a backlog under the limit with real workers, and lets the others through", async () => {
-    await setEnvironmentLimits(database, tenants.busy.environmentId, { maxRunningSteps: 2 });
+    await setEnvironmentSettings(database, tenants.busy.environmentId, { maxRunningSteps: 2 });
     let most = 0;
     const active = new Map<string, number>();
     const busyRuns = new Set((await start("busy", 24)).map((run) => run.id));
@@ -246,8 +246,8 @@ describe("open runs and tokens", () => {
 
   it("applies an environment's own limit on open runs, above or below the default", async () => {
     const limits = { limits: { maxOpenRuns: 2 } };
-    await setEnvironmentLimits(database, tenants.busy.environmentId, { maxOpenRuns: 3 });
-    await setEnvironmentLimits(database, tenants.quiet.environmentId, { maxOpenRuns: 0 });
+    await setEnvironmentSettings(database, tenants.busy.environmentId, { maxOpenRuns: 3 });
+    await setEnvironmentSettings(database, tenants.quiet.environmentId, { maxOpenRuns: 0 });
     await start("busy", 3, { limits });
     await expect(start("busy", 1, { limits })).rejects.toThrow("already has 3 open runs");
     await expect(start("quiet", 1, { limits })).rejects.toThrow("already has 0 open runs");
@@ -259,7 +259,7 @@ describe("open runs and tokens", () => {
     const { environmentId } = tenants.busy;
     const workflow = await createWorkflow(database, tenants.busy, { name: "agent", description: "", ownerId: callers.busy });
     const versionId = (await createWorkflowVersion(database, tenants.busy, workflow.id, 1, agent)).id;
-    await setEnvironmentLimits(database, environmentId, { maxTokensPerDay: 50 });
+    await setEnvironmentSettings(database, environmentId, { maxTokensPerDay: 50 });
     const runs = await start("busy", 3, { versionId });
     const execute = async (runId: string) => {
       const payload = (await database.query<{ payload_json: unknown }>("SELECT payload_json FROM outbox WHERE run_id = $1", [runId])).rows[0]!.payload_json;
@@ -288,11 +288,12 @@ describe("open runs and tokens", () => {
   }, 30_000);
 
   it("shows an environment its limits and use, and lets no tenant change them", async () => {
-    await setEnvironmentLimits(database, tenants.busy.environmentId, { maxRunningSteps: 4 });
+    await setEnvironmentSettings(database, tenants.busy.environmentId, { maxRunningSteps: 4 });
     await start("busy", 2);
     const answer = await fetch(`${baseUrl}/limits`, { headers: { authorization: `Bearer ${callers.busy}` } });
     expect(await answer.json()).toEqual({
       limits: { maxOpenRuns: 1_000, maxRunningSteps: 4, maxTokensPerDay: null, maxTokensPerRun: 5_000, requestsPerMinute: 900 },
+      separateApprovers: false,
       inUse: { openRuns: 2, runningSteps: 0, tokensToday: 0 },
     });
     await expect(withTenantTransaction(database, tenants.busy.environmentId, (transaction) =>

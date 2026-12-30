@@ -17,7 +17,7 @@ let database: Database, mine: TenantScope, other: TenantScope, myRun: string, ot
 async function runOf(tenant: TenantScope, name: string): Promise<string> {
   const workflow = await createWorkflow(database, tenant, { name, description: "", ownerId: name });
   const version = await createWorkflowVersion(database, tenant, workflow.id, 1, defaultWorkflowDefinition);
-  return (await createRun(database, tenant, { workflowVersionId: version.id, input: {} })).id;
+  return (await createRun(database, tenant, { workflowVersionId: version.id, input: {}, startedBy: name })).id;
 }
 
 beforeAll(async () => {

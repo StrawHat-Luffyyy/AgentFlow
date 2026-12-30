@@ -85,7 +85,7 @@ describe("run listing", () => {
     await insertRuns(version!, 30);
     const page = await listRuns({ ownerId: "owner", limit: 10 });
     const before = await listRuns({ ownerId: "owner", limit: 10, cursor: page.nextCursor! });
-    await createRun(database, await personalTenant(database, "owner"), { workflowVersionId: version!, input: {} });
+    await createRun(database, await personalTenant(database, "owner"), { workflowVersionId: version!, input: {}, startedBy: "owner" });
     const after = await listRuns({ ownerId: "owner", limit: 10, cursor: page.nextCursor! });
     expect(after.runs.map((run) => run.id)).toEqual(before.runs.map((run) => run.id));
   });
@@ -93,7 +93,7 @@ describe("run listing", () => {
   it("filters open runs by their public status", async () => {
     const [version] = await createVersions("owner", 1);
     await insertRuns(version!, 5);
-    const run = await createRun(database, await personalTenant(database, "owner"), { workflowVersionId: version!, input: {} });
+    const run = await createRun(database, await personalTenant(database, "owner"), { workflowVersionId: version!, input: {}, startedBy: "owner" });
     const queued = await listRuns({ ownerId: "owner", statuses: ["QUEUED"] });
     expect(queued).toMatchObject({ total: 1, runs: [{ id: run.id, publicStatus: "QUEUED" }] });
     expect(await listRuns({ ownerId: "owner", statuses: ["RUNNING"] })).toMatchObject({ total: 0, runs: [] });

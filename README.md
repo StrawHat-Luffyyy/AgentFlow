@@ -680,10 +680,10 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `GET /runs/:id/history` · `/attempts` · `/approvals` · `/tool-executions` · `/harness-operations` · `/sources` | Audit events, attempts with epochs, approvals, side-effect records, journalled LLM and tool operations, and the corpus sources used. |
 | `GET /runs/:id/usage` | Usage records, replays and a summary: billed tokens, journal and cache savings, budget. |
 | `POST /runs/:id/pause` · `/resume` · `/cancel` | Run control, applied at operation boundaries. A step already running when you pause finishes and is kept, including its model and tool calls; the run then parks as `PAUSED`. Cancelling discards the running step's result. |
-| `GET /limits` | The environment's limits and how much of each is in use. Read-only: the operator sets them with `pnpm limits`. |
+| `GET /limits` | The environment's limits, how much of each is in use, and whether it has separate approvers. Read-only: the operator sets them with `pnpm limits`. |
 | `GET /usage` | Owner-wide usage per UTC day: `from`/`to`, default last 30 days, at most 92 days. |
-| `GET /approvals` | Pending, unexpired approvals your roles can decide (`runId` to filter). |
-| `POST /approvals/:id/decisions` | `{decisionRequestId, decision: "APPROVE"\|"REJECT", proposalHash, payloadHash}`. Needs the approval's reviewer role (`403` otherwise). Resubmitting the same `decisionRequestId` replays the result. |
+| `GET /approvals` | Pending, unexpired approvals your roles can decide (`runId` to filter). `decisionBlocked` says why you may not decide one, or is `null`. |
+| `POST /approvals/:id/decisions` | `{decisionRequestId, decision: "APPROVE"\|"REJECT", proposalHash, payloadHash}`. Needs the approval's reviewer role, and someone other than the run's starter where the environment has separate approvers (`403` otherwise). Resubmitting the same `decisionRequestId` replays the result. |
 | `POST /tool-executions/:id/reconcile` | Resolve an `UNKNOWN` effect: `{resolution: "CONFIRM_SUCCEEDED"\|"FAIL_FINAL", receiverId?, receipt?}` (both required to confirm). Needs the `operator` role; the audit event records who decided. |
 
 | Status | When |
@@ -696,7 +696,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `429 QUOTA_EXCEEDED` | The environment has as many open runs as it may, has used its tokens for the day, or `maxTokens` is above `AGENTFLOW_MAX_RUN_TOKENS`. |
 | `503 OVERLOADED` | Too many password checks or PDF renders are waiting. |
 | `503 UNAVAILABLE` | PostgreSQL did not answer in time or is restarting; retry after `Retry-After` seconds. Repeat a `POST /runs` under the same `creationKey`. |
-| `403 FORBIDDEN` | Missing the role a decision or reconciliation needs. |
+| `403 FORBIDDEN` | Missing the role a decision or reconciliation needs, or deciding on a run you started where the environment has separate approvers. |
 | `404 NOT_FOUND` | Not found, or owned by someone else. |
 | `409 CONFLICT` | State conflicts: a terminal run, a resolved approval, hash mismatch, a reused creation key or decision id, a duplicate immutable identity. |
 | `413 PAYLOAD_TOO_LARGE` | A body over 1 MB. |
@@ -714,6 +714,8 @@ The runtime variables are in `.env.example`, including the per-caller limits (`A
 | Billed tokens per UTC day | `AGENTFLOW_MAX_DAILY_TOKENS` (unlimited) | `--tokens-per-day` | New runs with agent steps are refused, and a running one stops as `BUDGET_EXCEEDED` before its next model call. Calls already in flight finish, so use can end slightly above it |
 
 The API and every worker must have the same defaults.
+
+**Separate approvers.** `pnpm limits <environment id> --separate-approvers on` stops whoever started a run from approving or rejecting its steps. An API key counts as the person who issued it. The starter can still cancel the run. This is off by default, and needs a second person with the reviewer role. Runs started before migration 0025 do not record who started them, so while this is on nobody can decide their approvals: cancel them and start them again.
 
 | Variable | Used by | Default |
 |---|---|---|

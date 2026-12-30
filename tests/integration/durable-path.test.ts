@@ -1314,7 +1314,7 @@ describe("durable API → outbox → BullMQ → worker path", () => {
       expect(unpriced.status).toBe(409);
       expect(await unpriced.text()).toContain("fake/fake-model");
       // With a price snapshot, $1000 per 1M tokens makes one 60-token call cost $0.06 > $0.05.
-      const priced = await createRun(database, testOwner, { workflowVersionId: version.id, input: { topic: "budget" }, maxCostUsd: 0.05 },
+      const priced = await createRun(database, testOwner, { workflowVersionId: version.id, input: { topic: "budget" }, startedBy: "owner", maxCostUsd: 0.05 },
         { modelPrices: { "fake/fake-model": { inputPer1M: 1_000, outputPer1M: 1_000 } } });
       expect((await processStep(priced.id, 0)).result).toMatchObject({ budgetExceeded: true });
       expect(await events(priced.id, "RUN_BUDGET_EXCEEDED")).toEqual([expect.objectContaining({

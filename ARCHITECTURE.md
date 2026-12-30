@@ -174,6 +174,15 @@ Each entry records the choice, the reason, and what would change it.
 **Context.** GitHub reports MIT for Temporal, DBOS Transact (TypeScript) and Hatchet, and Apache-2.0 for Trigger.dev. Inngest and Restate use licences GitHub does not classify.
 **Decided** by the owner on 2026-12-29. Code already published under Apache-2.0 cannot be withdrawn from it later.
 
+### Decision 12: Separation of duties for approvals
+
+**Choice.** An environment can require that whoever started a run does not decide its approvals. The rule covers approving and rejecting; the starter can still cancel. It is off by default, and only the operator can set it (`pnpm limits <environment id> --separate-approvers on`).
+**Reason.** On by default, it would leave a person working alone unable to finish a run with an approval. There is no API route for it, because an administrator it restricts could switch it off.
+**Alternative.** A policy on each approval step. Rejected: a developer could publish a version without it.
+**API keys.** A key stands for whoever issued it and whoever held the key it replaced, back to the first. If the starter and the decider have anyone in common, the decision is refused.
+**Limit.** It compares accounts and keys, not people. Someone with a second account, or a key another person gave them, can still approve their own run.
+**Status.** Exists since migration 0025. `workflow_runs.started_by` records the starter and cannot change. Runs from before it have no known starter, so nobody can decide their approvals while the rule is on. `decideApproval` checks the rule in the transaction that records the decision, and a refusal goes to the audit log.
+
 ## 6. Data model additions
 
 | Table | Purpose |

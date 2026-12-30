@@ -27,7 +27,7 @@ async function finishedRun(): Promise<{ id: string; key: string; stepId: string 
     steps: [{ key: "only", kind: "DETERMINISTIC", handler: "finalize" }],
   });
   const key = randomUUID();
-  const run = await createRun(database, tenant, { workflowVersionId: version.id, input: { key } });
+  const run = await createRun(database, tenant, { workflowVersionId: version.id, input: { key }, startedBy: ownerId });
   const step = (await database.query<{ id: string }>("SELECT id FROM workflow_steps WHERE run_id = $1", [run.id])).rows[0]!;
   const operation = await claimOperation(
     database, { runId: run.id, operationId: step.id, workflowVersionId: version.id, dispatchGeneration: 1 }, "w1", 60_000,

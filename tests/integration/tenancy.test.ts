@@ -64,7 +64,7 @@ describe("tenancy schema", () => {
     const [mine, other] = [await personalTenant(database, `mine-${suffix}`), await personalTenant(database, `other-${suffix}`)];
     const workflow = await createWorkflow(database, mine, { name: `stamped-${suffix}`, description: "", ownerId: `mine-${suffix}` });
     const version = await createWorkflowVersion(database, mine, workflow.id, 1, defaultWorkflowDefinition);
-    const run = await createRun(database, mine, { workflowVersionId: version.id, input: {} });
+    const run = await createRun(database, mine, { workflowVersionId: version.id, input: {}, startedBy: `mine-${suffix}` });
 
     const forged = await database.query(
       `INSERT INTO audit_events (id, run_id, sequence, type, org_id, environment_id) VALUES ($1, $2, 99, 'FORGED', $3, $4)

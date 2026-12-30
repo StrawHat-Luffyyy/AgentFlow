@@ -59,7 +59,7 @@ async function createRuns(count: number, options: { deadlineMs?: number; version
   const workflowVersionId = options.versionId ?? await createVersion();
   const runs = [];
   for (let index = 0; index < count; index += 1) {
-    runs.push(await createRun(database, tenant, { workflowVersionId, input: { index }, deadlineMs: options.deadlineMs }));
+    runs.push(await createRun(database, tenant, { workflowVersionId, input: { index }, startedBy: "owner", deadlineMs: options.deadlineMs }));
   }
   return runs;
 }
@@ -232,7 +232,7 @@ describe("approval waits and the run deadline", () => {
 
   it("does not time a run out while a person decides, and gives the time back", async () => {
     const versionId = await createVersion(withApproval);
-    const input = { workflowVersionId: versionId, input: { index: 0 }, deadlineMs: 60_000, creationKey: "approval-wait" };
+    const input = { workflowVersionId: versionId, input: { index: 0 }, startedBy: "owner", deadlineMs: 60_000, creationKey: "approval-wait" };
     const run = await createRun(database, tenant, input);
     // Ten minutes pass, ten times the run's deadline.
     await database.query("UPDATE workflow_runs SET created_at = created_at - interval '10 minutes', deadline_at = deadline_at - interval '10 minutes'");
@@ -243,7 +243,7 @@ describe("approval waits and the run deadline", () => {
     expect(waiting.lifecycle).toBe("OPEN");
     expect(waiting.deadlineAt.getTime()).toBeGreaterThan(Date.now() + 50_000);
 
-    const [approval] = await getRunApprovals(database, tenant, run.id) as Array<{ id: string; proposalHash: string; payloadHash: string }>;
+    const [approval] = await getRunApprovals(database, tenant, run.id, "reviewer") as Array<{ id: string; proposalHash: string; payloadHash: string }>;
     await decideApproval(database, tenant, approval!.id, {
       decision: "APPROVE",
       proposalHash: approval!.proposalHash,
@@ -266,7 +266,7 @@ describe("approval waits and the run deadline", () => {
 
   it("still ends the run when the approval itself expires after the original deadline", async () => {
     const versionId = await createVersion(withApproval);
-    const run = await createRun(database, tenant, { workflowVersionId: versionId, input: {}, deadlineMs: 60_000 });
+    const run = await createRun(database, tenant, { workflowVersionId: versionId, input: {}, startedBy: "owner", deadlineMs: 60_000 });
     await database.query("UPDATE workflow_runs SET deadline_at = now() - interval '1 minute'");
     await changeApprovalClock("expires_at = now() - interval '1 second'");
     expect(await repairScheduling(database, 60_000)).toMatchObject({ expiredApprovals: 1, timedOutRuns: 0 });

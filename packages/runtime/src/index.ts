@@ -110,9 +110,10 @@ export {
 export {
   type EnvironmentLimitDefaults,
   type EnvironmentLimits,
+  type EnvironmentSettings,
   getEnvironmentLimits,
-  readEnvironmentLimits,
-  setEnvironmentLimits,
+  readEnvironmentSettings,
+  setEnvironmentSettings,
 } from "./limits.js";
 export { claimedWork, lockClaim, type ClaimIdentity } from "./fence.js";
 export {

@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
-import { E2E_ADMIN_USERNAME, adminPassword } from "./env.ts";
+import { E2E_ADMIN_USERNAME, adminPassword, e2eEnvironment } from "./env.ts";
 
 // One journey, in order, against the isolated stack: each step builds on the run the earlier ones made.
 test.describe.configure({ mode: "serial" });
@@ -46,6 +47,24 @@ test("starts a scripted reference run that parks on its approval", async () => {
   await expect(page.getByRole("heading", { name: "cloud-comparison-scripted", level: 1 })).toBeVisible();
   await expect(runStatus("WAITING_APPROVAL")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("Scripted").first()).toBeVisible();
+});
+
+test("says why the person who started it cannot approve it, where approvers are separate", async () => {
+  const { current } = await (await page.request.get("/api/organizations")).json() as { current: { environmentId: string } };
+  const separateApprovers = (value: "on" | "off") => execFileSync(process.execPath,
+    ["--import", "tsx", "apps/api/src/limits-cli.ts", current.environmentId, "--separate-approvers", value],
+    { env: { ...process.env, ...e2eEnvironment() }, encoding: "utf8" });
+  expect(separateApprovers("on")).toContain("separateApprovers: on");
+  try {
+    await page.goto("/approvals");
+    await expect(page.getByText("You started this run, yourself or through an API key")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Reject" })).toBeDisabled();
+  } finally {
+    separateApprovers("off");
+  }
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Approve" })).toBeEnabled();
 });
 
 test("approves it from the Approvals page and the run succeeds", async () => {
