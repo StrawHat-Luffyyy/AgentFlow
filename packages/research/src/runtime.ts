@@ -32,7 +32,7 @@ interface ReferenceState {
   [key: string]: unknown;
 }
 
-const referenceHandlers = new Set([
+export const referenceHandlers = new Set([
   "select-aws-sources",
   "select-azure-sources",
   "select-gcp-sources",

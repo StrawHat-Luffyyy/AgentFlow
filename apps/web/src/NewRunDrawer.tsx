@@ -161,7 +161,8 @@ export function NewRunDrawer({
       onStarted(run.id);
       onClose();
     } catch (cause) {
-      handleFailure(cause);
+      if (isReference && cause instanceof ApiError && cause.status === 404) setError("The reference workflow is not installed on this server");
+      else handleFailure(cause);
     } finally {
       setSubmitting(false);
     }

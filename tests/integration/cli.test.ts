@@ -1,3 +1,5 @@
+import { PluginRegistry } from "@agentflow/plugins";
+import { researchPlugin } from "@agentflow/research";
 import { once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -76,12 +78,13 @@ beforeAll(async () => {
     leaseMs: 15_000,
     concurrency: 2,
     queueName,
+    plugins: new PluginRegistry([researchPlugin]),
     harness: new AgentHarness(new ProviderRegistry().register(new ScriptedResearchProvider()), new ToolRegistry()),
   });
   await worker.waitUntilReady();
   dispatcher = createOutboxDispatcher(database, queue, 25);
   dispatcher.start();
-  server = createApp(database, queue, credentials).listen(0);
+  server = createApp(database, queue, credentials, { plugins: new PluginRegistry([researchPlugin]) }).listen(0);
   await once(server, "listening");
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   configDir = await mkdtemp(join(tmpdir(), "agentflow-cli-e2e-"));

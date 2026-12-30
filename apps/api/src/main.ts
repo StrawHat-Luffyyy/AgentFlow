@@ -1,7 +1,8 @@
 import { ensureAdminUser, readCredentials } from "./auth.js";
 import { telemetry } from "./instrumentation.js";
-import { accountOptions, allowedModels, databaseOptions, limitDefaults, loadConfig, trustedProxies } from "@agentflow/config";
+import { accountOptions, allowedModels, databaseOptions, limitDefaults, loadConfig, pluginModules, trustedProxies } from "@agentflow/config";
 import { createDatabase, migrate } from "@agentflow/db";
+import { loadPlugins } from "@agentflow/plugins";
 import { modelPriceTableSchema, queueName } from "@agentflow/shared";
 import { Queue } from "bullmq";
 import { createApp } from "./app.js";
@@ -20,6 +21,7 @@ if (credentials.length === 0 && !config.AGENTFLOW_ADMIN_PASSWORD) {
 // Report PDFs and links in emails open the console; outside production it defaults to the Vite dev server.
 const webUrl = config.AGENTFLOW_WEB_URL ?? (config.NODE_ENV === "production" ? undefined : "http://localhost:4173");
 const accounts = accountOptions(config, webUrl);
+const plugins = await loadPlugins(pluginModules(config), (specifier) => import(specifier), { production: config.NODE_ENV === "production" });
 const database = createDatabase(config.DATABASE_URL, databaseOptions(config));
 await migrate(database);
 await ensureAdminUser(database, config.AGENTFLOW_ADMIN_PASSWORD, config.AGENTFLOW_ADMIN_USERNAME);
@@ -41,6 +43,7 @@ const modelPrices = modelPriceTableSchema.parse(config.AGENTFLOW_MODEL_PRICES ??
 const models = allowedModels(config);
 const trustProxy = trustedProxies(config);
 const app = createApp(database, queue, credentials, {
+  plugins,
   modelPrices,
   reportPdf: playwrightReportRenderer(webUrl),
   accounts: {

@@ -90,10 +90,16 @@ export const retryPolicySchema = z.object({
 
 export type RetryPolicy = z.infer<typeof retryPolicySchema>;
 
+/**
+ * A step handler or write from an installed plugin. The schema cannot know which are installed: the
+ * API checks that when a version is published, and the worker again when it runs the step.
+ */
+export const pluginHandlerSchema = z.string().max(100).regex(/^[a-z0-9][a-z0-9._-]*$/);
+
 const deterministicStepDefinitionSchema = z.object({
   key: z.string().min(1).max(100).regex(/^[a-z0-9][a-z0-9-]*$/),
   kind: z.literal("DETERMINISTIC").default("DETERMINISTIC"),
-  handler: z.enum([
+  handler: z.union([z.enum([
     "generate-summary",
     "finalize",
     "select-aws-sources",
@@ -101,7 +107,7 @@ const deterministicStepDefinitionSchema = z.object({
     "select-gcp-sources",
     "collect-sources",
     "generate-cloud-report",
-  ]),
+  ]), pluginHandlerSchema]),
 });
 
 const approvalStepDefinitionSchema = z.object({
@@ -115,7 +121,7 @@ const approvalStepDefinitionSchema = z.object({
 const toolStepDefinitionSchema = z.object({
   key: z.string().min(1).max(100).regex(/^[a-z0-9][a-z0-9-]*$/),
   kind: z.literal("TOOL"),
-  handler: z.enum(["publish-report", "publish-approved-report"]),
+  handler: z.union([z.enum(["publish-report", "publish-approved-report"]), pluginHandlerSchema]),
   toolVersion: z.string().trim().min(1).max(100).default("1"),
   effectClass: z.enum([
     "RECEIVER_IDEMPOTENT_WRITE",
@@ -258,10 +264,16 @@ export function stepOutputKeys(step: WorkflowStepDefinition, previous: StateKeys
           return closed(["finalized", "result"]);
         case "generate-cloud-report":
           return closed(["report", "publication", "sourceSet", "approvalBinding"]);
-        default:
+        case "select-aws-sources":
+        case "select-azure-sources":
+        case "select-gcp-sources":
+        case "collect-sources":
           // select-*-sources and collect-sources wrap the run input as `request`
           // (or carry an existing reference state forward) and add `sourceSet`.
           return closed([...previous.keys, "request", "sourceSet"]);
+        default:
+          // Whatever the plugin's handler returns.
+          return { open: true, keys: new Set() };
       }
   }
 }

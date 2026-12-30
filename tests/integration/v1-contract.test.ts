@@ -1,5 +1,7 @@
 // Every /v1 operation against the contract it is documented by: what it answers must fit the schema, and
 // hold nothing the schema leaves out (AUDIT.md D-03).
+import { PluginRegistry } from "@agentflow/plugins";
+import { researchPlugin } from "@agentflow/research";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
@@ -65,7 +67,7 @@ async function work(runId: string) {
     if (!step) return;
     await processOperationJob(database, "v1-worker", 15_000, {
       data: { runId, operationId: step.id, workflowVersionId: step.workflow_version_id, dispatchGeneration: step.dispatch_generation },
-    } as Job, undefined, undefined, harness);
+    } as Job, undefined, undefined, harness, undefined, undefined, undefined, new PluginRegistry([researchPlugin]));
   }
   throw new Error("The run did not come to rest");
 }
@@ -77,7 +79,7 @@ beforeAll(async () => {
   // Tokens equal the ids here, for short tests.
   server = createApp(database, queue, [owner, guest].map((id) => ({
     id, roles: ["operator", "research-reviewer"], tokenHash: createHash("sha256").update(id).digest("hex"),
-  }))).listen(0, "127.0.0.1");
+  })), { plugins: new PluginRegistry([researchPlugin]) }).listen(0, "127.0.0.1");
   await once(server, "listening");
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

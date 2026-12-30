@@ -4,11 +4,11 @@ import {
   claimOperation,
   classifyOperationError,
   completeOperation,
-  executeDeterministicOperation,
-  executeToolOperation,
   settleOperationFailure,
   settleUnknownToolOutcome,
+  settleUnsentWrite,
   UnknownEffectError,
+  WriteNotSentError,
   BudgetExceededError,
   type EnvironmentLimitDefaults,
   type ExecutionFaultHooks,
@@ -19,10 +19,7 @@ import {
   setExecutionSpanAttributes,
   tracer,
 } from "@agentflow/shared";
-import {
-  executeReferenceDeterministicOperation,
-  isReferenceDeterministicHandler,
-} from "@agentflow/research";
+import { PluginRegistry } from "@agentflow/plugins";
 import { Worker, type ConnectionOptions, type Job } from "bullmq";
 import { executeBoundedAgentOperation, type AgentExecutionOptions } from "./agent.js";
 import { holdLease } from "./lease.js";
@@ -38,6 +35,7 @@ export async function processOperationJob(
   faultHooks?: ExecutionFaultHooks,
   agentOptions: AgentExecutionOptions = {},
   limits: EnvironmentLimitDefaults = {},
+  plugins: PluginRegistry = new PluginRegistry(),
 ) {
   return tracer.startActiveSpan("agentflow.operation.execute", async (span) => {
     const message = operationJobSchema.parse(job.data);
@@ -76,7 +74,7 @@ export async function processOperationJob(
       try {
         await faultHooks?.hit("before-operation", operation);
         if (operation.kind === "TOOL") {
-          output = await executeToolOperation(database, operation, faultHooks);
+          output = await plugins.executeWrite(database, operation, lease.signal, faultHooks);
         } else if (operation.kind === "AGENT") {
           if (!harness) throw new Error("Worker has no agent harness configured");
           output = await executeBoundedAgentOperation(database, operation, harness, faultHooks, {
@@ -84,9 +82,7 @@ export async function processOperationJob(
             signal: lease.signal,
           });
         } else {
-          output = isReferenceDeterministicHandler(operation.handler)
-            ? await executeReferenceDeterministicOperation(database, operation)
-            : executeDeterministicOperation(operation);
+          output = await plugins.executeStep(database, operation, lease.signal);
         }
       } catch (error) {
         if (error instanceof BudgetExceededError) {
@@ -99,6 +95,10 @@ export async function processOperationJob(
         if (error instanceof UnknownEffectError) {
           const settlement = await settleUnknownToolOutcome(database, operation, error);
           return { skipped: false, unknown: true, settlement };
+        }
+        if (error instanceof WriteNotSentError) {
+          const settlement = await settleUnsentWrite(database, operation, error);
+          return { skipped: false, failed: true, settlement };
         }
         const failure = classifyOperationError(error);
         span.setAttribute("agentflow.failure.class", failure.errorClass);
@@ -125,6 +125,7 @@ export function createOperationWorker(options: {
   concurrency: number;
   queueName?: string;
   harness?: AgentHarness;
+  plugins?: PluginRegistry;
   faultHooks?: ExecutionFaultHooks;
   /** For environments without limits of their own. */
   limits?: EnvironmentLimitDefaults;
@@ -142,6 +143,7 @@ export function createOperationWorker(options: {
       options.faultHooks,
       {},
       options.limits,
+      options.plugins,
     ),
     {
       connection: options.connection,

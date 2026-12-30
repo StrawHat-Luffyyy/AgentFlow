@@ -170,12 +170,13 @@ AgentFlow/
 │   ├── db/                  # PostgreSQL pool, migrations (runs, approvals, sessions, users)
 │   ├── evaluation/          # Real multi-process runner, fault hooks, DBOS runner, seeded simulator
 │   ├── harness/             # LLM provider registry, Gemini and Groq adapters, tools, live-validate CLIs
+│   ├── plugins/             # The plugin interface: loads what operators install into the API and workers
 │   ├── research/            # Fixed evaluation corpus, cloud-comparison workflow, scripted provider
 │   ├── runtime/             # Core durable domain transactions, state machine, leases
 │   ├── shared/              # Canonical JSON, queue contracts, shared schemas
 │   ├── telemetry/           # OpenTelemetry span exporters and attribute schemas
 │   └── ui/                  # Shared design system: Tailwind v4 theme, shadcn/ui components, AgentFlow mark
-├── examples/                # A worker for your own steps, in plain Node
+├── examples/                # A worker for your own steps, in plain Node, and an example plugin
 ├── evaluation-results/      # Evaluation evidence (real campaigns and labelled simulator output)
 ├── tests/
 │   ├── unit/                # Unit tests: Gemini adapter (mocked), auth, research, harness, evaluation
@@ -365,7 +366,7 @@ Flags: `--acts 1,3` runs a subset; `--keep-data` keeps earlier demo runs (e.g. a
 - **Context Minimization Is Not a Fault-Tolerance Result:** Declaring `inputs` is prompt design that any orchestrator's workflow author could do. Its savings are reported as their own ablation, with the same prompts given to every system in a `--context minimal` campaign, and are never credited to AgentFlow's recovery mechanisms. Scripted-provider reductions are word-count estimates of the JSON prompt (`estimated`). Only live provider runs give `reported` billed reductions.
 - **Budgets Are Checked Between Calls:** A budget is evaluated before each provider call and after each response, never mid-call, so one call can overshoot by its own size. Calls whose usage the provider did not report (provenance `unknown`, for example lost responses) cannot be charged; they are reported as `unreportedCalls`. Cost accuracy depends entirely on the configured price table. A run with `maxCostUsd` stops when a provider does answer but the answer cannot be priced.
 - **Campaign Cost Guard:** Live campaigns require `--max-campaign-tokens`. The runner stops before the next trial once the reported tokens spent reach the ceiling, so the trial in progress can overshoot it. `--dry-run` projections are planning estimates, not usage.
-- **Closed Tool Set:** Your own code runs as `REMOTE` steps on your own workers (section 13.9). Everything else is built in: the deterministic handlers of the reference and default workflows, the `approval` gate, two publish tools (`publish-report`, `publish-approved-report`) declared `RECEIVER_IDEMPOTENT_WRITE` or `UNSAFE_WRITE`, and AGENT steps whose only registered tool is `read-source`. Adding a built-in handler or a tool for agent steps means changing `packages/shared` (schema), `packages/runtime` or `packages/research` (handler), and the worker's registries. There is no SDK yet, so a remote worker speaks HTTP itself. The other effect classes (`PURE`, `REPEATABLE_READ`, `TRANSACTIONAL_LOCAL_WRITE`, `RECONCILIABLE_WRITE`) are defined but not accepted on tool steps; remote steps also accept `PURE` and `REPEATABLE_READ`.
+- **Extending It Takes the Operator, or Your Own Worker:** Your own code runs as `REMOTE` steps on your own workers (section 13.9). Tools for agent steps, step handlers and external writes inside AgentFlow's own workers come from plugins, which only the operator can install (section 13.10). A tenant cannot add a tool that a model calls. There is no SDK yet, so a remote worker speaks HTTP itself. The other effect classes (`PURE`, `REPEATABLE_READ`, `TRANSACTIONAL_LOCAL_WRITE`, `RECONCILIABLE_WRITE`) are defined but not accepted on tool steps; remote steps also accept `PURE` and `REPEATABLE_READ`.
 - **Reconcile UI Not End-to-End Tested:** Operators resolve `UNKNOWN` effects from the run page (or `POST /tool-executions/:id/reconcile`). The API path is covered by the integration suite; the console's Reconcile dialog is not in the Playwright smoke tests, which have no way to produce an `UNKNOWN` effect.
 
 ### Threats to Validity
@@ -758,7 +759,31 @@ curl -X POST http://localhost:3000/v1/api-keys -H "Authorization: Bearer <token>
 AGENTFLOW_TOKEN=<the key> node examples/remote-worker.mjs
 ```
 
-### 10. Other Environment Variables
+### 10. Plugins
+
+A plugin adds code to AgentFlow's own workers. It runs in their process with all their rights, so install only code you trust as much as AgentFlow itself. Customers' code belongs in `REMOTE` steps (section 13.9). [examples/plugin.mjs](examples/plugin.mjs) is a complete one.
+
+| Part | What it adds |
+|---|---|
+| `providers` | Model providers for agent steps |
+| `tools` | Tools a model may call, once a step lists them in `allowedTools`. They can only read (`PURE` or `REPEATABLE_READ`) |
+| `steps` | Handlers for `DETERMINISTIC` steps. They may run more than once |
+| `writes` | Handlers for `TOOL` steps, which write to another system |
+| `references` | Ready-made workflows with a set-up route |
+
+`AGENTFLOW_PLUGINS` lists them, comma-separated: package names installed with the apps, or absolute paths. **Give the API and every worker the same list.** The API refuses to publish a workflow that names something not installed, and a worker without the handler fails the step. A plugin that cannot be loaded stops the process from starting. Unset, the list holds `@agentflow/research` (the reference workflow) outside production and nothing in production; `none` empties it.
+
+**Writes** must declare three things:
+
+- `effectClass`: `RECEIVER_IDEMPOTENT_WRITE` is sent again after an error, under the same `idempotencyKey`. `UNSAFE_WRITE` is never sent again; after any error the run waits for someone to reconcile it, unless the handler throws `WriteNotSentError`.
+- `requiresApproval`: if true, the step before must be an approval, and only the exact payload that was approved is sent.
+- `destinations`: the host names it may reach.
+
+**Requests** made with the `fetch` a tool or write is given go over HTTPS to its `destinations` only, never to a private address, and do not follow redirects. A model chooses a tool's arguments, so use this `fetch` and not the global one: nothing stops trusted code from using the global one. A tool's result may be at most 256 KiB unless it sets `maxResultBytes`.
+
+A provider from a plugin must also be in `AGENTFLOW_ALLOWED_MODELS` in production.
+
+### 11. Other Environment Variables
 
 The runtime variables are in `.env.example`, including the per-caller limits (`AGENTFLOW_MAX_*`), the model allowlist (`AGENTFLOW_ALLOWED_MODELS`), `AGENTFLOW_TRUST_PROXY`, which must be set when the API runs behind a reverse proxy, and the database limits (`DATABASE_*`). Give a worker a `DATABASE_POOL_MAX` above its `WORKER_CONCURRENCY`, because lease renewals need connections too. `WORKER_ID` is a prefix: each process adds a random suffix, so two workers with the same setting stay distinct. These are read by the tools around the runtime, and are listed there as comments:
 

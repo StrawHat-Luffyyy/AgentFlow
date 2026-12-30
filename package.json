@@ -42,6 +42,7 @@
     "@agentflow/db": "workspace:*",
     "@agentflow/evaluation": "workspace:*",
     "@agentflow/harness": "workspace:*",
+    "@agentflow/plugins": "workspace:*",
     "@agentflow/research": "workspace:*",
     "@agentflow/shared": "workspace:*",
     "@google/genai": "^2.27.0",

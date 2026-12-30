@@ -94,6 +94,8 @@ const environmentSchema = z.object({
   // "<provider>/<model>" or "<provider>/*". Unset allows any model outside production, and only
   // GEMINI_MODEL and GROQ_MODEL in production.
   AGENTFLOW_ALLOWED_MODELS: optionalList,
+  // Package names or absolute paths, or "none". Unset = the reference workflow outside production, nothing in it.
+  AGENTFLOW_PLUGINS: optionalList,
   // Reverse proxies allowed to set X-Forwarded-For: a hop count ("1") or a list of addresses.
   // Unset = none, so a client cannot choose the address it is throttled by.
   AGENTFLOW_TRUST_PROXY: optionalList,
@@ -167,6 +169,13 @@ export function databaseOptions(config: AgentFlowConfig) {
 export function allowedModels(config: AgentFlowConfig): string[] | undefined {
   if (config.AGENTFLOW_ALLOWED_MODELS) return config.AGENTFLOW_ALLOWED_MODELS;
   return config.NODE_ENV === "production" ? [`gemini/${config.GEMINI_MODEL}`, `groq/${config.GROQ_MODEL}`] : undefined;
+}
+
+/** The plugins to load. */
+export function pluginModules(config: AgentFlowConfig): string[] {
+  const listed = config.AGENTFLOW_PLUGINS;
+  if (listed) return listed.length === 1 && listed[0] === "none" ? [] : listed;
+  return config.NODE_ENV === "production" ? [] : ["@agentflow/research"];
 }
 
 /** Express's `trust proxy` value. */
