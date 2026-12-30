@@ -118,6 +118,9 @@ Each entry records the choice, the reason, and what would change it.
 **Choice.** The zod schemas generate the OpenAPI document. The TypeScript SDK, CLI, console and MCP server all use the public `/v1` API and nothing private.
 **Reason.** One source prevents drift and means every client exercises the same authorisation.
 **Compatibility.** Current unversioned routes remain as aliases for one minor release after `/v1` ships. Within `/v1`, changes are additive only.
+**Status.** `/v1` and its OpenAPI document exist. One table (`packages/shared/src/contract.ts`) defines both the routes and the document, and CI compares the document with the one before the change. The comparison allows only changes it knows to be additive, so it can refuse a harmless one but should not miss a harmful one. The console and CLI still use the unversioned routes; they move when the SDK exists.
+**Strict requests.** `/v1` refuses unknown fields and query parameters. Accepting them later is additive, refusing them later would not be. The cost: a newer client that sends a new field to an older installation gets an error, not silence.
+**Left out.** Routes of the reference workflow and of the installation (`/reference-corpora`, `/reference-workflows`, `/runs/:id/sources`, `/runs/:id/report.pdf`, `/runtime/providers`) and those for browser accounts are not in `/v1`, because adding one later is possible and removing one is not. Three answers also hold internals the document does not promise: a checkpoint's `snapshot`, `continuationState` of a harness operation, and `raw` of a usage record.
 
 ### Decision 6: MCP is a client of the API
 
@@ -229,7 +232,7 @@ The targets are goals for a reference setup: one API, one scheduler and two work
 | Recovery after a worker is killed | within lease duration plus 5 s | 18.2 s at worst, 15 s lease | not run | Met |
 | Work delayed in one tenant by another tenant's 10,000-run backlog | p95 claim delay under 2 s | 19.6 s | 23.1 s | **Missed**; met since M2, see below |
 
-Raw results: [host](evaluation-results/load-m1-host/report.md), [containers](evaluation-results/load-m1-containers/report.md), [crashes](evaluation-results/load-m1-crashes/report.md). The routes are measured without the `/v1` prefix, which does not exist yet.
+Raw results: [host](evaluation-results/load-m1-host/report.md), [containers](evaluation-results/load-m1-containers/report.md), [crashes](evaluation-results/load-m1-crashes/report.md). The routes were measured without the `/v1` prefix, which did not exist yet.
 
 - **The 17 failed runs.** The harness's rule is that every accepted run must succeed. These ended as `FAILED` with `LEASE_EXPIRED`, which the runtime reports for a step that has used all its attempts, 20 here. The campaign crashes workers so often that a later run of 705 crashes lost 69% of the publish step's attempts, and the one run that failed there had used all 20.
 - **The backlog.** The queue was first in, first out across tenants. Decision 10 fixed that; see the M2 results below.

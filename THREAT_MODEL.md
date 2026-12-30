@@ -157,7 +157,7 @@ The existing `createHttpTargetValidator` satisfies only the allowlist part of th
 | API6 Unrestricted access to sensitive business flows | Partial (S-02) |
 | API7 Server side request forgery | No exposure today; required design above |
 | API8 Security misconfiguration | Partial: no production deployment files yet (M5) |
-| API9 Improper inventory management | Fails: no OpenAPI, no versioning (D-03) |
+| API9 Improper inventory management | Partial: `/v1` is versioned and described by a generated OpenAPI document (D-03). The older paths still answer beside it |
 | API10 Unsafe consumption of APIs | Partial: provider responses are normalised and bounded by turn, and truncated output fails the step |
 
 ## 8. Accepted risks

@@ -8,7 +8,8 @@ Setup, commands and architecture are in the [README](README.md) (section 13) and
 2. Branch from `main` and keep the change to one topic.
 3. Add a test that fails without your change. An endpoint change also needs a case in `tests/integration/tenant-isolation.test.ts`.
 4. Never edit a migration that has been merged. Add a new numbered file in `packages/db/migrations`.
-5. Update the documents your change makes untrue.
+5. If you change the `/v1` contract (`packages/shared/src/contract.ts`), run `pnpm openapi` and commit the document. Only additive changes pass CI.
+6. Update the documents your change makes untrue.
 
 ## Before you open a pull request
 

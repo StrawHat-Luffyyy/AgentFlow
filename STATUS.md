@@ -1,14 +1,14 @@
 # Project status
 
-Last updated: 2026-12-30, on branch `feature/m2-sign-up-and-oidc`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-30, on branch `feature/m3-v1-api`. Update this file in the same pull request that completes an item.
 
 ## Now
 
 | | |
 |---|---|
-| Phase | M0 and M1 merged. M2 code complete: all but accounts merged as `acf358e`, accounts on this branch |
+| Phase | M0, M1 and M2 merged. M3 in progress: the `/v1` API is on this branch |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge the last part of M2, then start M3 |
+| Next | Merge the `/v1` API, then customer steps and the remote worker protocol |
 
 ## Milestones
 
@@ -16,12 +16,26 @@ Last updated: 2026-12-30, on branch `feature/m2-sign-up-and-oidc`. Update this f
 |---|---|
 | M0 Safe foundation | Done |
 | M1 Dependable at load | Merged, targets measured. The one missed target, delay behind another tenant's backlog, is met since M2 |
-| M2 Tenants and identity | Code complete, see below |
-| M3 Developer platform | Not started |
+| M2 Tenants and identity | Done. Merged in pull request 11 as `4f10c57` |
+| M3 Developer platform | In progress, see below |
 | M4 MCP server | Not started |
 | M5 Operable service | Not started |
 | M6 Console | Not started |
 | M7 Commercial readiness | Not started |
+
+### M3 progress
+
+In the order they build on each other. Each is a change of its own.
+
+| Item | State |
+|---|---|
+| 1. `/v1` API, generated OpenAPI document, CI check for breaking changes (D-03) | Done. The CI step has not run on GitHub yet |
+| 2. Customer-defined steps and the remote worker protocol (D-01) | Not started |
+| 3. Provider and tool plugin interface; the reference workflow moves behind it (M-03, S-16) | Not started |
+| 4. TypeScript SDK (D-04). The console moves to `/v1` | Not started |
+| 5. Compiled CLI on the SDK: `init`, `dev`, `deploy`, `logs`, credential storage (D-07, S-19) | Not started |
+| 6. Webhooks (D-05) | Not started |
+| 7. Three templates, and the timed trial with five people (D-10) | Not started |
 
 ### M2 progress
 
@@ -49,7 +63,7 @@ Last updated: 2026-12-30, on branch `feature/m2-sign-up-and-oidc`. Update this f
 | R-01 | Pause fails the run during a model call | Fixed |
 | R-02 | Cost budget not enforced for resolved model ids | Fixed |
 | O-01 | No CI | Fixed. The checks are not required, so GitHub allows a merge while they fail |
-| D-01 | No custom step handlers | Open, planned for M3 |
+| D-01 | No custom step handlers | Open, next in M3 |
 | D-02 | No licence | Fixed: Apache-2.0 |
 
 Also fixed in M0: R-03, R-07, R-08, R-11, R-12, S-07 (no idle timeout yet), S-10, S-15, S-17 (actor recorded, reason not), S-20, P-08 (cap only), M-04 and M-05. S-14 is partly fixed: the image runs as an unprivileged user without development packages.
@@ -62,6 +76,7 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 ### Behaviour changes to know about
 
+- The API is also served under `/v1`, where unknown fields and query parameters answer `400`. The paths without the prefix behave as before and stay for one minor release after `/v1` ships. A refused `/v1` request appears in the audit log with the prefix.
 - People can change their password under Settings. Resets by email, sign-up and single sign-on are new and off; `.env.example` lists the settings. `pnpm reset-password <username>` prints a reset link where there is no email.
 - Changing `AGENTFLOW_ADMIN_PASSWORD` also disconnects single sign-on from the administrator's account.
 - A new username may no longer equal another account's email address.
@@ -103,8 +118,8 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 | Check | Result (suites and rehearsal on 2026-12-30, the rest on 2026-12-29) |
 |---|---|
 | Typecheck | Pass |
-| Unit | 385 passed |
-| Integration | 218 passed, 6 live-provider tests skipped |
+| Unit | 428 passed |
+| Integration | 226 passed. The 6 live-provider tests were not run |
 | Browser | 15 passed |
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
@@ -133,3 +148,5 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-30:** Added limits per environment and fair dispatch (migration 0024). The first version still left a newcomer waiting up to two step durations behind steps that take long, because the queue overfills when many workers free up together; deliveries whose turn comes first now go to its front.
 - **2026-12-30:** Added separation of duties for approvals (migration 0025). Rehearsed on a copy of a development database with 23 runs and 15 approvals: no existing value changed.
 - **2026-12-30:** Added sign-up, OIDC sign-in, and changing and resetting passwords (migration 0026), which completes the code of M2. Tested against a stand-in provider and mail server. Rehearsed on a copy of a development database: accounts unchanged, and the same number of runs and approvals.
+- **2026-12-30:** M2 merged as `4f10c57`.
+- **2026-12-30:** M3 started with the `/v1` API. Routes and OpenAPI document come from one table, and a check in CI refuses changes that are not additive.
