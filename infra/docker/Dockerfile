@@ -19,6 +19,7 @@ COPY packages/harness/package.json packages/harness/package.json
 COPY packages/plugins/package.json packages/plugins/package.json
 COPY packages/research/package.json packages/research/package.json
 COPY packages/runtime/package.json packages/runtime/package.json
+COPY packages/sdk/package.json packages/sdk/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/telemetry/package.json packages/telemetry/package.json
 COPY packages/ui/package.json packages/ui/package.json

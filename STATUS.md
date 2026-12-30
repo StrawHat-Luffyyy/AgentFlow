@@ -1,14 +1,14 @@
 # Project status
 
-Last updated: 2026-12-30, on branch `feature/m3-plugins`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-30, on branch `claude/m3-typescript-sdk-4292cc`. Update this file in the same pull request that completes an item.
 
 ## Now
 
 | | |
 |---|---|
-| Phase | M0, M1 and M2 merged. M3 in progress: the `/v1` API and customer-defined steps are merged, plugins are on this branch |
+| Phase | M0, M1 and M2 merged. M3 in progress: the `/v1` API, customer-defined steps and plugins are merged, and the TypeScript SDK is on this branch |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge plugins, then the TypeScript SDK |
+| Next | Merge the SDK, then the compiled CLI |
 
 ## Milestones
 
@@ -30,9 +30,9 @@ In the order they build on each other. Each is a change of its own.
 | Item | State |
 |---|---|
 | 1. `/v1` API, generated OpenAPI document, CI check for breaking changes (D-03) | Done. Merged in pull request 12 as `3b8c2d0`. The CI step has run on GitHub and passed |
-| 2. Customer-defined steps and the remote worker protocol (D-01) | Done in the API, with an example worker. Merged in pull request 13 as `7af2d5e`. The SDK that makes it comfortable is item 4 |
-| 3. Provider and tool plugin interface; the reference workflow moves behind it (M-03, S-16) | Done, with an example plugin |
-| 4. TypeScript SDK (D-04). The console moves to `/v1` | Not started |
+| 2. Customer-defined steps and the remote worker protocol (D-01) | Done in the API, with an example worker. Merged in pull request 13 as `7af2d5e`. The SDK (item 4) makes it comfortable |
+| 3. Provider and tool plugin interface; the reference workflow moves behind it (M-03, S-16) | Done, with an example plugin. Merged in pull request 14 as `ebeb9f7` |
+| 4. TypeScript SDK (D-04). The console moves to `/v1` | Done, with an example worker. Not published: the package name is the owner's decision. Webhook verification waits for webhooks (item 6) |
 | 5. Compiled CLI on the SDK: `init`, `dev`, `deploy`, `logs`, credential storage (D-07, S-19) | Not started |
 | 6. Webhooks (D-05) | Not started |
 | 7. Three templates, and the timed trial with five people (D-10) | Not started |
@@ -76,6 +76,8 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 ### Behaviour changes to know about
 
+- The console calls `/v1`, so it needs an API that has it. Update the API first, or both together. Signing in, accounts, `/ready`, `/runtime/providers`, `/reference-workflows/...` and the report PDF stay outside `/v1`.
+- `pnpm openapi` also writes the SDK's types, and `pnpm openapi:check` fails if they are out of date.
 - **Production no longer has the reference workflow** unless `AGENTFLOW_PLUGINS=@agentflow/research` is set for the API and every worker. Set it before upgrading if such runs are open there: without it their next step fails for good.
 - Publishing a workflow version that names a handler or agent tool that is not installed answers `400`. An unknown agent tool used to be accepted and to fail the run.
 - Agent tool results over 256 KiB fail the step unless the tool sets `maxResultBytes`.
@@ -125,12 +127,13 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 | Check | Result (suites and rehearsal on 2026-12-30, the rest on 2026-12-29) |
 |---|---|
 | Typecheck | Pass |
-| Unit | 496 passed |
-| Integration | 266 passed. The 6 live-provider tests were not run |
+| Unit | 529 passed |
+| Integration | 271 passed. The 6 live-provider tests were not run |
 | Browser | 15 passed |
-| Demo rehearsal (`pnpm demo:check`) | Every check held |
+| Packed SDK | Installed by npm, offline, in a new project outside the repository. It ran in plain Node, its declarations compiled, and killing its worker in mid-step left one committed result |
+| Demo rehearsal (`pnpm demo:check`, not repeated for the SDK) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
-| Docker image (M0, not repeated for M1) | Builds (747 MB, was 1.2 GB); API ready and worker running as `node` |
+| Docker image (built again for the SDK, the rest from M0) | Builds (747 MB in M0, was 1.2 GB); API ready and worker running as `node` |
 | CI workflow | Passed on the M0 pull request and on `main`. For M1, see its pull request |
 | Dependency audit (M0, not repeated for M1) | 4 moderate; was 3 critical, 5 high, 12 moderate, 1 low |
 | Secret scan of the git history (M0, not repeated for M1) | No findings (gitleaks 8.30.1) |
@@ -161,3 +164,5 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-30:** Added customer-defined steps and the remote worker protocol (migration 0027). A test kills a customer's worker process in the middle of a step: another finishes it, and one result is committed. Rehearsed on a copy of a development database with 23 runs and 161 steps: steps and attempts unchanged.
 - **2026-12-30:** Customer-defined steps merged as `7af2d5e`.
 - **2026-12-30:** Added the plugin interface (Decision 14) and moved the reference workflow behind it. No migration. The new HTTP client for plugins applies the outbound rules that webhooks will need too.
+- **2026-12-30:** The plugin interface merged as `ebeb9f7`.
+- **2026-12-30:** Added the TypeScript SDK (Decision 15) and moved the console to `/v1` through it. No migration and no change to the contract. The SDK is generated from the OpenAPI document, and is the first package that is compiled.

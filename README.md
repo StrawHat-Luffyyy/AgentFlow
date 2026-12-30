@@ -173,10 +173,11 @@ AgentFlow/
 │   ├── plugins/             # The plugin interface: loads what operators install into the API and workers
 │   ├── research/            # Fixed evaluation corpus, cloud-comparison workflow, scripted provider
 │   ├── runtime/             # Core durable domain transactions, state machine, leases
+│   ├── sdk/                 # TypeScript SDK: /v1 client, defineWorkflow, step worker. The one package that is compiled
 │   ├── shared/              # Canonical JSON, queue contracts, shared schemas
 │   ├── telemetry/           # OpenTelemetry span exporters and attribute schemas
 │   └── ui/                  # Shared design system: Tailwind v4 theme, shadcn/ui components, AgentFlow mark
-├── examples/                # A worker for your own steps, in plain Node, and an example plugin
+├── examples/                # Workers for your own steps, with the SDK and in plain Node, and an example plugin
 ├── evaluation-results/      # Evaluation evidence (real campaigns and labelled simulator output)
 ├── tests/
 │   ├── unit/                # Unit tests: Gemini adapter (mocked), auth, research, harness, evaluation
@@ -366,7 +367,7 @@ Flags: `--acts 1,3` runs a subset; `--keep-data` keeps earlier demo runs (e.g. a
 - **Context Minimization Is Not a Fault-Tolerance Result:** Declaring `inputs` is prompt design that any orchestrator's workflow author could do. Its savings are reported as their own ablation, with the same prompts given to every system in a `--context minimal` campaign, and are never credited to AgentFlow's recovery mechanisms. Scripted-provider reductions are word-count estimates of the JSON prompt (`estimated`). Only live provider runs give `reported` billed reductions.
 - **Budgets Are Checked Between Calls:** A budget is evaluated before each provider call and after each response, never mid-call, so one call can overshoot by its own size. Calls whose usage the provider did not report (provenance `unknown`, for example lost responses) cannot be charged; they are reported as `unreportedCalls`. Cost accuracy depends entirely on the configured price table. A run with `maxCostUsd` stops when a provider does answer but the answer cannot be priced.
 - **Campaign Cost Guard:** Live campaigns require `--max-campaign-tokens`. The runner stops before the next trial once the reported tokens spent reach the ceiling, so the trial in progress can overshoot it. `--dry-run` projections are planning estimates, not usage.
-- **Extending It Takes the Operator, or Your Own Worker:** Your own code runs as `REMOTE` steps on your own workers (section 13.9). Tools for agent steps, step handlers and external writes inside AgentFlow's own workers come from plugins, which only the operator can install (section 13.10). A tenant cannot add a tool that a model calls. There is no SDK yet, so a remote worker speaks HTTP itself. The other effect classes (`PURE`, `REPEATABLE_READ`, `TRANSACTIONAL_LOCAL_WRITE`, `RECONCILIABLE_WRITE`) are defined but not accepted on tool steps; remote steps also accept `PURE` and `REPEATABLE_READ`.
+- **Extending It Takes the Operator, or Your Own Worker:** Your own code runs as `REMOTE` steps on your own workers (section 13.9). Tools for agent steps, step handlers and external writes inside AgentFlow's own workers come from plugins, which only the operator can install (section 13.10). A tenant cannot add a tool that a model calls. The TypeScript SDK is not on npm yet: pack it from this repository. The other effect classes (`PURE`, `REPEATABLE_READ`, `TRANSACTIONAL_LOCAL_WRITE`, `RECONCILIABLE_WRITE`) are defined but not accepted on tool steps; remote steps also accept `PURE` and `REPEATABLE_READ`.
 - **Reconcile UI Not End-to-End Tested:** Operators resolve `UNKNOWN` effects from the run page (or `POST /tool-executions/:id/reconcile`). The API path is covered by the integration suite; the console's Reconcile dialog is not in the Playwright smoke tests, which have no way to produce an `UNKNOWN` effect.
 
 ### Threats to Validity
@@ -535,11 +536,11 @@ pnpm dev:web                        # the console still runs from Vite and proxi
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 428 unit + 253 integration. The 6 live-provider tests are skipped here,
+# Complete test suite: 529 unit + 271 integration. The 6 live-provider tests are skipped here,
 # even when a key is set, so this never spends tokens.
 pnpm test
 
-# Fast in-memory unit tests only (428 tests, no Postgres/Redis required)
+# Fast in-memory unit tests only (529 tests, no Postgres/Redis required)
 pnpm exec vitest run tests/unit
 
 # Real PostgreSQL + Redis integration tests only
@@ -664,7 +665,7 @@ The public API is under `/v1`. Its contract is an OpenAPI 3.1 document: `GET /v1
 
 - **Changes within `/v1` are additive.** Answers may gain fields, and values marked `x-extensible-enum` may be ones the document does not list yet, so a client must accept both. `pnpm openapi:check <git ref>` refuses other changes, and CI runs it. A field an answer holds that is not in the document is not promised.
 - **Unknown input is refused.** A field or query parameter the document does not name answers `400`, so a limit with a typo in its name does not go unnoticed.
-- **Older paths.** Every `/v1` route except `/v1/openapi.json` also answers without the prefix, as before, and there ignores fields it does not know. Those paths stay for one minor release after `/v1` ships. The console and the CLI still use them.
+- **Older paths.** Every `/v1` route except `/v1/openapi.json` also answers without the prefix, as before, and there ignores fields it does not know. Those paths stay for one minor release after `/v1` ships. The CLI still uses them. The console uses `/v1` through the SDK.
 - **Not in `/v1`:** `/health` and `/ready`, signing in and accounts (`/auth/...`, `/me/...`), and what belongs to the reference workflow or the installation: `/reference-corpora/...`, `/reference-workflows/...`, `/runtime/providers`, `/runs/:id/sources` and `/runs/:id/report.pdf`.
 
 Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing slash. Every response carries an `X-Request-Id`, which also appears in the server log when a request fails. The table below leaves out the prefix.
@@ -751,13 +752,61 @@ A step of kind `REMOTE` runs in a process of yours, which asks AgentFlow for wor
 - **Leases.** A claim holds for `leaseMs` (one minute by default) and each heartbeat renews it. `timeoutMs` limits the whole attempt. When a heartbeat answers `409`, stop: another worker may have the step.
 - **Nobody claims it.** The step then waits until the run's deadline, five minutes unless `deadlineMs` says otherwise.
 
-[`examples/remote-worker.mjs`](examples/remote-worker.mjs) is a complete worker without dependencies. Issue it an API key with the role `worker`:
+A worker needs an API key with the role `worker`:
 
 ```bash
 curl -X POST http://localhost:3000/v1/api-keys -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" -d '{"name": "my worker", "role": "worker"}'
-AGENTFLOW_TOKEN=<the key> node examples/remote-worker.mjs
 ```
+
+Write it with the TypeScript SDK (below), or speak the four `/step-attempts` operations from any language. [`examples/remote-worker.mjs`](examples/remote-worker.mjs) does that without dependencies: `AGENTFLOW_TOKEN=<the key> node examples/remote-worker.mjs`.
+
+#### TypeScript SDK
+
+`packages/sdk` holds a typed client for `/v1`, workflow definitions and a worker. It has no dependencies and needs Node 24. It is not published, and its name `@agentflow/sdk` is a placeholder. `pnpm sdk:pack` builds the package, which you then install in your project:
+
+```bash
+pnpm sdk:pack --pack-destination /path/to/my-project
+cd /path/to/my-project && npm install ./agentflow-sdk-0.1.0.tgz
+```
+
+```ts
+import { AgentFlowClient, defineWorkflow, StepError } from "@agentflow/sdk";
+import { Worker } from "@agentflow/sdk/worker";
+
+const orders = defineWorkflow<{ cents: number[] }>({ name: "orders" })
+  .step({ handler: "order-total", effectClass: "PURE", run: ({ cents }) => ({ total: cents.reduce((sum, value) => sum + value, 0) }) })
+  .approval({ key: "review", reviewerRole: "reviewer", expiresAfterMs: 3_600_000 })
+  .step({
+    handler: "order-charge",
+    effectClass: "RECEIVER_IDEMPOTENT_WRITE",
+    async run({ total }, { idempotencyKey, signal }) {
+      const response = await fetch("https://payments.example.com/charges", {
+        method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify({ total }), signal,
+      });
+      if (response.status === 402) throw new StepError("Card declined", { code: "CARD_DECLINED", retryable: false });
+      if (!response.ok) throw new Error(`Payment failed: ${response.status}`); // tried again
+      return { charged: total };
+    },
+  });
+
+// With a key that may publish and start runs (role `developer`):
+const client = new AgentFlowClient({ baseUrl: "http://localhost:3000", token: process.env.AGENTFLOW_TOKEN });
+const workflow = await client.createWorkflow({ name: orders.name });
+const version = await client.createWorkflowVersion(workflow.id, { version: 1, definition: orders.definition });
+await client.createRun({ workflowVersionId: version.id, input: { cents: [100, 250] }, creationKey: "order-17" });
+
+// In the worker process, with a key of the role `worker`:
+await new Worker({ client, workflows: [orders] }).run();
+```
+
+- **Client.** One method per operation, named as in the OpenAPI document. A failure throws an `AgentFlowError` with `status`, `code`, `details` and `requestId`; `status` is 0 when there was no answer. The client repeats nothing by itself. Give `createRun` a `creationKey` to be able to send it again.
+- **Steps.** Each step's input has the type that the step before returned. That is a compile-time promise, not a check: whoever starts a run chooses its input. `handler` names code for the whole environment, so two workflows must not use one name for different code. `builtIn` adds a step that AgentFlow's workers run, such as an `AGENT`.
+- **Failures.** An error is tried again while attempts are left. A `StepError` can say otherwise. If an `UNSAFE_WRITE` fails, the run waits for an operator, unless the handler throws a `StepError` with `effect: "NONE"` because it knows that nothing was sent.
+- **Lost claims.** `signal` fires when the step is no longer this worker's, for example because the run was cancelled. Pass it on to whatever the handler waits for.
+- **Shutdown.** On SIGINT or SIGTERM a worker finishes the step in hand and takes no other. `handleSignals: false` leaves the signals to you; call `stop()`. A worker runs one step at a time, so start several to run more.
+
+[`examples/sdk-worker.ts`](examples/sdk-worker.ts) is a complete one. Webhook verification will join the SDK with webhooks, which do not exist yet.
 
 ### 10. Plugins
 
@@ -910,7 +959,7 @@ Real campaign directories contain `manifest.json` (source revision, hash of the 
 ## 16. Status
 
 - **TypeScript AgentFlow Runtime:** **IMPLEMENTED & EVALUATED (MVP scope)**  
-  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 428 unit and 253 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
+  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 529 unit and 271 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
 - **Evaluation Artifacts:** **REAL SMALL-SAMPLE CAMPAIGNS + LABELLED SIMULATIONS**  
   Real process campaigns (280 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
 - **Python Execute → Remember → Control Prototype:** **UNIMPLEMENTED / CONCEPTUAL**  
