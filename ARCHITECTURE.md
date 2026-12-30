@@ -107,7 +107,7 @@ Each entry records the choice, the reason, and what would change it.
 **Choice.** A developer writes step handlers with the SDK and runs them in their own process. That process claims work from AgentFlow over HTTPS using the same lease and epoch protocol internal workers use.
 **Reason.** This removes the closed handler set (D-01) without executing untrusted code in the platform. Customer secrets stay with the customer. The existing fencing design already fits an untrusted, unreliable worker.
 **Cost.** Developers must run a process. For quick starts, `agentflow dev` runs one locally.
-**Status.** The protocol exists since migration 0027 and the SDK's worker speaks it (Decision 15). `agentflow dev` does not exist yet. A step of kind `REMOTE` names a handler and an effect class. A worker holds an API key with the scope `steps:execute` and uses four `/v1` operations: claim, heartbeat, complete and fail. `packages/runtime/src/remote.ts` runs them through the same claim, fence and commit functions as our own workers, under row-level security.
+**Status.** The protocol exists since migration 0027 and the SDK's worker speaks it (Decision 15). `agentflow dev` runs one locally (Decision 16). A step of kind `REMOTE` names a handler and an effect class. A worker holds an API key with the scope `steps:execute` and uses four `/v1` operations: claim, heartbeat, complete and fail. `packages/runtime/src/remote.ts` runs them through the same claim, fence and commit functions as our own workers, under row-level security.
 **No queue.** Remote steps have no outbox row and never reach BullMQ. A worker asks for the handlers it has, and PostgreSQL gives it the oldest ready step with `SKIP LOCKED`. Workers poll, about once a second when idle; holding the request open until there is work can be added later.
 **Identity of a claim.** The attempt's id stands for one step under one epoch. Only the principal that claimed an attempt may settle it, so a second key in the same environment cannot.
 **Writes.** AgentFlow does not see when a worker sends a write, so for the two write classes it records one as in flight in the claim itself. Losing such a worker during an `UNSAFE_WRITE` therefore always leaves the outcome `UNKNOWN`, even if nothing was sent. So does a reported failure, unless the worker says that nothing was sent.
@@ -125,7 +125,7 @@ Each entry records the choice, the reason, and what would change it.
 **Choice.** The zod schemas generate the OpenAPI document. The TypeScript SDK, CLI, console and MCP server all use the public `/v1` API and nothing private.
 **Reason.** One source prevents drift and means every client exercises the same authorisation.
 **Compatibility.** Current unversioned routes remain as aliases for one minor release after `/v1` ships. Within `/v1`, changes are additive only.
-**Status.** `/v1` and its OpenAPI document exist. One table (`packages/shared/src/contract.ts`) defines both the routes and the document, and CI compares the document with the one before the change. The comparison allows only changes it knows to be additive, so it can refuse a harmless one but should not miss a harmful one. The console uses `/v1` through the SDK. The CLI still uses the unversioned routes and moves when it is compiled.
+**Status.** `/v1` and its OpenAPI document exist. One table (`packages/shared/src/contract.ts`) defines both the routes and the document, and CI compares the document with the one before the change. The comparison allows only changes it knows to be additive, so it can refuse a harmless one but should not miss a harmful one. The console and the CLI use `/v1` through the SDK.
 **Strict requests.** `/v1` refuses unknown fields and query parameters. Accepting them later is additive, refusing them later would not be. The cost: a newer client that sends a new field to an older installation gets an error, not silence.
 **Left out.** Routes of the reference workflow and of the installation (`/reference-corpora`, `/reference-workflows`, `/runs/:id/sources`, `/runs/:id/report.pdf`, `/runtime/providers`) and those for browser accounts are not in `/v1`, because adding one later is possible and removing one is not. Three answers also hold internals the document does not promise: a checkpoint's `snapshot`, `continuationState` of a harness operation, and `raw` of a usage record.
 
@@ -225,8 +225,19 @@ Each entry records the choice, the reason, and what would change it.
 **Two entry points.** `@agentflow/sdk` runs in browsers too, since the console uses it. `@agentflow/sdk/worker` needs Node.
 **Workflows.** `defineWorkflow` produces the declarative definition of Decision 4 and keeps the handlers beside it. It sends no code to AgentFlow.
 **Worker.** It behaves as `examples/remote-worker.mjs`, the reference for the protocol. One addition: output that AgentFlow refuses to store fails the step for good, as `INVALID_OUTPUT`, instead of letting the lease run out and running the step again.
-**Left out.** Webhook verification, until there are webhooks. Retries in the client, because only the caller knows which requests may be repeated. Choosing the next version number when a workflow changes, which `agentflow deploy` has to settle. Checking a handler's input at run time.
+**Left out.** Webhook verification, until there are webhooks. Retries in the client, because only the caller knows which requests may be repeated. Checking a handler's input at run time.
 **Open.** The npm organisation and the package's name are the owner's decision. Until then the package is `private`, so it cannot be published by accident.
+
+### Decision 16: The CLI is bundled, and runs a project's code with the project's own SDK
+
+**Choice.** `pnpm cli:pack` bundles `apps/cli` with esbuild into one file. The workspace packages it uses go into the bundle; `commander`, `zod` and `@napi-rs/keyring` stay ordinary dependencies.
+**Reason.** `packages/shared` is private, so npm could not install it. Public packages keep their own licence files and updates when npm installs them. `packages/shared` declares no side effects and has its telemetry in a file of its own, so OpenTelemetry stays out of the bundle.
+**Project code.** `dev` and `deploy` load `agentflow.ts` in a process of its own, which Node 24 runs without a compile step. There, `dev` uses the SDK that the project has installed. With a second copy from the CLI, a `StepError` thrown by a handler would not be recognised, and a step that must not be repeated would be. The process stops when its parent disappears.
+**Version numbers.** The API chooses them. `version` is optional in `POST /v1/workflows/{id}/versions`; without it, the answer is the version that has this definition, or a new one with the next number, decided under a lock. A client could not compare reliably: the API fills in defaults, does not list `cacheScope`, and two deployments could take the same number.
+**Names.** Workflow names are not unique in an environment. `deploy` uses the oldest workflow of a name, so two first deployments at once agree afterwards.
+**Credentials (S-19).** They go to the operating system's credential store, through `@napi-rs/keyring`: prebuilt binaries, no install script. The CLI never falls back to the config file by itself, because nobody would notice. `dev` gives the project's process a key that can only run steps, not the login.
+**Left out.** Uploading code, which would be hosted execution (Decision 3). Collecting what handlers print: `logs` shows the run's events. Starting the API and its databases from `dev`: that remains Compose. Commands for keys and members.
+**Not published.** `agentflow init` does not write the SDK into `package.json`, because whoever owns that name on npm could then run code on the developer's machine. It says to install the tarball. Change this when the name is decided.
 
 ## 6. Data model additions
 
@@ -281,7 +292,7 @@ A production availability objective is set only after the system has run under o
 
 ## 9. Deployment
 
-- **Local:** Compose bound to localhost, or `agentflow dev`.
+- **Local:** Compose bound to localhost. `agentflow dev` runs a project's steps against it.
 - **Self-hosted:** a production Compose file first. A Helm chart only if users ask for one.
 - **Hosted:** any container platform with managed PostgreSQL and Redis. No provider is selected; this needs approval because it costs money.
 - **Migrations:** a one-off job with schema rights runs before the new version starts. Application roles lose those rights. Schema changes expand first and remove old structures in a later release.

@@ -2,6 +2,8 @@ import { Command, CommanderError } from "commander";
 import { registerApprovalCommands } from "./commands/approvals.js";
 import { registerAuthCommands } from "./commands/auth.js";
 import { registerConfigCommands } from "./commands/config.js";
+import { registerLogsCommand } from "./commands/logs.js";
+import { registerProjectCommands } from "./commands/project.js";
 import { registerRunCommands } from "./commands/runs.js";
 import { registerStatusCommand } from "./commands/status.js";
 import { registerToolCommands } from "./commands/tools.js";
@@ -13,7 +15,7 @@ import { VERSION } from "./version.js";
 
 export function buildProgram(io: CliIO): Command {
   const program = new Command("agentflow")
-    .description("Operate AgentFlow durable workflow runs from the terminal")
+    .description("Build and operate AgentFlow durable workflows from the terminal")
     .option("--profile <name>", "config profile to use")
     .option("--url <url>", "AgentFlow API base URL")
     .option("--json", "print raw JSON responses", false)
@@ -32,6 +34,8 @@ export function buildProgram(io: CliIO): Command {
   const getContext = () => (context ??= createContext(io, globalFlags(program)));
   registerAuthCommands(program, getContext);
   registerConfigCommands(program, getContext);
+  registerProjectCommands(program, io, getContext);
+  registerLogsCommand(program, getContext);
   registerStatusCommand(program, getContext);
   registerWorkflowCommands(program, getContext);
   registerRunCommands(program, getContext);

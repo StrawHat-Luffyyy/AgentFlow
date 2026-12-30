@@ -70,7 +70,7 @@ export class AgentFlowClient extends Operations {
     // An empty id or ".." would make it the path of another operation.
     if (given.id !== undefined && !/^[\w-]+$/.test(given.id)) throw new TypeError(`Not an id: ${JSON.stringify(given.id)}`);
     const query = new URLSearchParams(
-      Object.entries(given.query ?? {}).filter(([, value]) => value !== undefined).map(([name, value]) => [name, String(value)]),
+      Object.entries(given.query ?? {}).filter(([, value]) => value !== undefined).map(([name, value]): [string, string] => [name, String(value)]),
     ).toString();
     // Before the request, so that a value JSON cannot hold is not taken for a failed connection.
     const body = given.body === undefined ? undefined : JSON.stringify(given.body);

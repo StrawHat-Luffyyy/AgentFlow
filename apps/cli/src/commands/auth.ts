@@ -6,9 +6,19 @@ import { CliError, ExitCode, UsageError } from "../errors.js";
 import { formatRelative } from "../output/duration.js";
 import { renderFields } from "../output/fields.js";
 import { ask, askSecret, readLine } from "../prompt.js";
-import type { Me } from "../schemas.js";
+import { inlineSecret, noStore, readSecret, secretName } from "../secrets.js";
+import type { Caller } from "@agentflow/sdk";
 
-async function saveAuth(ctx: CliContext, auth: StoredAuth): Promise<void> {
+async function saveAuth(ctx: CliContext, details: StoredAuth, secret: string, insecure: boolean): Promise<void> {
+  const name = secretName(ctx.store.path, ctx.settings.profileName);
+  let auth = details;
+  if (insecure) {
+    auth = auth.type === "token" ? { ...auth, token: secret, insecure } : { ...auth, sessionId: secret, insecure };
+    // One left there from an earlier login would be forgotten.
+    await ctx.io.secrets.delete(name).catch(() => undefined);
+  } else {
+    await ctx.io.secrets.set(name, secret).catch((error: unknown) => { throw noStore(error); });
+  }
   await ctx.store.update((config) => {
     const profile = (config.profiles[ctx.settings.profileName] ??= {});
     profile.url = ctx.settings.baseUrl;
@@ -16,7 +26,7 @@ async function saveAuth(ctx: CliContext, auth: StoredAuth): Promise<void> {
   });
 }
 
-function renderIdentity(ctx: CliContext, me: Me, authLabel: string): string {
+function renderIdentity(ctx: CliContext, me: Caller, authLabel: string): string {
   return renderFields([
     ["id", me.id],
     ...(me.username ? [["username", me.username] as [string, string]] : []),
@@ -34,7 +44,7 @@ function authLabel(ctx: CliContext): string {
   return auth ? "token" : "none";
 }
 
-async function loginWithToken(ctx: CliContext): Promise<void> {
+async function loginWithToken(ctx: CliContext, insecure: boolean): Promise<void> {
   let token: string;
   if (ctx.io.stdin.isTTY) {
     token = await askSecret(ctx.io, "API token: ");
@@ -44,17 +54,16 @@ async function loginWithToken(ctx: CliContext): Promise<void> {
     token = (await readLine(ctx.io)).trim();
   }
   if (token === "") throw new UsageError("No token provided");
-  const auth: StoredAuth = { type: "token", token };
-  const client = new ApiClient({ baseUrl: ctx.settings.baseUrl, io: ctx.io, out: ctx.out, auth });
-  const me = await client.me();
-  await saveAuth(ctx, auth);
+  const auth = { type: "token", secret: async () => token } as const;
+  const me = await new ApiClient({ baseUrl: ctx.settings.baseUrl, io: ctx.io, out: ctx.out, auth }).me();
+  await saveAuth(ctx, { type: "token" }, token, insecure);
   ctx.out.data(me, {
     render: () => `Logged in to ${ctx.settings.baseUrl} as ${me.username ?? me.id} (profile ${ctx.settings.profileName})`,
     ids: () => [me.id],
   });
 }
 
-async function loginWithPassword(ctx: CliContext, username: string | undefined): Promise<void> {
+async function loginWithPassword(ctx: CliContext, username: string | undefined, insecure: boolean): Promise<void> {
   if (!ctx.io.stdin.isTTY) {
     throw new UsageError("Password login needs an interactive terminal; pipe a token to `agentflow login --token` instead");
   }
@@ -63,7 +72,7 @@ async function loginWithPassword(ctx: CliContext, username: string | undefined):
   const password = await askSecret(ctx.io, "Password: ");
   const client = new ApiClient({ baseUrl: ctx.settings.baseUrl, io: ctx.io, out: ctx.out });
   const { user, sessionId, expiresAt } = await client.login(name, password);
-  await saveAuth(ctx, { type: "session", sessionId, username: user.username, expiresAt });
+  await saveAuth(ctx, { type: "session", username: user.username, expiresAt }, sessionId, insecure);
   ctx.out.data({ user }, {
     render: () => `Logged in to ${ctx.settings.baseUrl} as ${user.username} (profile ${ctx.settings.profileName})`,
     ids: () => [user.id],
@@ -76,10 +85,11 @@ export function registerAuthCommands(program: Command, getContext: ContextFactor
     .description("log in with a username and password, or store an API token")
     .option("--token", "store a bearer token (read from stdin when piped, otherwise prompted)")
     .option("--username <username>", "username for password login")
-    .action(async (opts: { token?: boolean; username?: string }) => {
+    .option("--insecure-storage", "keep the credential in the config file, for machines without a credential store", false)
+    .action(async (opts: { token?: boolean; username?: string; insecureStorage: boolean }) => {
       const ctx = await getContext();
-      if (opts.token) await loginWithToken(ctx);
-      else await loginWithPassword(ctx, opts.username);
+      if (opts.token) await loginWithToken(ctx, opts.insecureStorage);
+      else await loginWithPassword(ctx, opts.username, opts.insecureStorage);
     });
 
   program
@@ -88,14 +98,17 @@ export function registerAuthCommands(program: Command, getContext: ContextFactor
     .action(async () => {
       const ctx = await getContext();
       const stored = ctx.config.profiles[ctx.settings.profileName]?.auth;
+      const name = secretName(ctx.store.path, ctx.settings.profileName);
       if (stored?.type === "session") {
-        const client = new ApiClient({ baseUrl: ctx.settings.baseUrl, io: ctx.io, out: ctx.out, auth: stored });
+        const auth = { type: "session", secret: () => readSecret(ctx.io.secrets, name, stored) } as const;
         try {
-          await client.logout();
+          await new ApiClient({ baseUrl: ctx.settings.baseUrl, io: ctx.io, out: ctx.out, auth }).logout();
         } catch (error) {
           ctx.out.warn(`Could not end the server session: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
+      // First, so that a failure leaves the profile saying that there is still something to remove.
+      if (stored && !inlineSecret(stored)) await ctx.io.secrets.delete(name).catch((error: unknown) => { throw noStore(error); });
       await ctx.store.update((config) => {
         const profile = config.profiles[ctx.settings.profileName];
         if (profile) delete profile.auth;

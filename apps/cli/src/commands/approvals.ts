@@ -10,7 +10,7 @@ import { renderFields } from "../output/fields.js";
 import { renderTable } from "../output/table.js";
 import { aborted, confirm } from "../prompt.js";
 import { MIN_PREFIX, resolveRunId } from "../resolve-id.js";
-import type { Approval } from "../schemas.js";
+import type { Approval } from "@agentflow/sdk";
 
 function sha256(value: unknown): string {
   return createHash("sha256").update(canonicalJson(value)).digest("hex");

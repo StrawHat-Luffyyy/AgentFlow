@@ -4,15 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { run } from "../../apps/cli/src/run.js";
-import { fakeIO, startFakeApi, type FakeApi, type FakeIOOptions, type RecordedRequest, type FakeResponse } from "./cli-helpers.js";
+import { fakeIO, memorySecrets, noSecrets, startFakeApi, type FakeApi, type FakeIOOptions, type RecordedRequest, type FakeResponse } from "./cli-helpers.js";
 
 let dir: string;
 let configFile: string;
 let api: FakeApi | undefined;
+let secrets: ReturnType<typeof memorySecrets>;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "agentflow-cli-auth-"));
   configFile = join(dir, "config.json");
+  secrets = memorySecrets();
 });
 afterEach(async () => {
   await api?.close();
@@ -25,7 +27,7 @@ async function serve(handler: (request: RecordedRequest) => FakeResponse) {
 }
 
 function cli(options: FakeIOOptions = {}) {
-  return fakeIO({ ...options, env: { AGENTFLOW_CONFIG: configFile, ...options.env } });
+  return fakeIO({ secrets, ...options, env: { AGENTFLOW_CONFIG: configFile, ...options.env } });
 }
 
 async function readConfig() {
@@ -48,7 +50,8 @@ describe("login --token", () => {
     expect(code).toBe(0);
     expect(api!.requests[0]?.headers.authorization).toBe("Bearer t0k3n");
     const config = await readConfig();
-    expect(config.profiles.default).toEqual({ url: api!.url, auth: { type: "token", token: "t0k3n" } });
+    expect(config.profiles.default).toEqual({ url: api!.url, auth: { type: "token" } });
+    expect([...secrets.held]).toEqual([[`default in ${configFile}`, "t0k3n"]]);
     expect(fake.stdout() + fake.stderr()).not.toContain("t0k3n");
   });
 
@@ -90,8 +93,74 @@ describe("login with a password", () => {
     expect(await pending).toBe(0);
     expect(api!.requests[0]?.body).toEqual({ username: "admin", password: "pw" });
     const auth = (await readConfig()).profiles.default?.auth;
-    expect(auth).toMatchObject({ type: "session", sessionId: "sess1", username: "admin" });
+    expect(auth).toEqual({ type: "session", username: "admin", expiresAt: expect.any(String) });
+    expect([...secrets.held.values()]).toEqual(["sess1"]);
     expect(fake.stdout() + fake.stderr()).not.toContain("sess1");
+  });
+});
+
+describe("credential storage", () => {
+  const plain = (extra = {}) => ({ currentProfile: "default", profiles: { default: { url: api?.url ?? "http://a", auth: { type: "token", token: "t0k3n", ...extra } } } });
+  const login = async (args: string[], options: FakeIOOptions) => {
+    await serve(() => ({ status: 200, body: { id: "u1", roles: [] } }));
+    const fake = cli(options);
+    fake.feed("t0k3n\n");
+    return { fake, code: await run(["login", "--token", "--url", api!.url, ...args], fake.io) };
+  };
+
+  it("does not fall back to the config file on its own", async () => {
+    const { fake, code } = await login([], { secrets: noSecrets });
+    expect(code).toBe(1);
+    expect(fake.stderr()).toContain("--insecure-storage");
+    expect(existsSync(configFile)).toBe(false);
+  });
+
+  it("writes to the config file when told to, and then uses it", async () => {
+    const { code } = await login(["--insecure-storage"], { secrets: noSecrets });
+    expect(code).toBe(0);
+    expect((await readConfig()).profiles.default?.auth).toEqual({ type: "token", token: "t0k3n", insecure: true });
+    const later = cli({ secrets: noSecrets });
+    expect(await run(["whoami"], later.io)).toBe(0);
+    expect(later.stderr()).toBe("");
+    expect(api!.requests.at(-1)?.headers.authorization).toBe("Bearer t0k3n");
+    expect(await run(["logout"], cli({ secrets: noSecrets }).io)).toBe(0);
+    expect(await readFile(configFile, "utf8")).not.toContain("t0k3n");
+  });
+
+  it("moves what earlier versions left in the config file", async () => {
+    await serve(() => ({ status: 200, body: { id: "u1", roles: [] } }));
+    await writeConfig(plain());
+    const fake = cli();
+    expect(await run(["whoami"], fake.io)).toBe(0);
+    expect(api!.requests[0]?.headers.authorization).toBe("Bearer t0k3n");
+    expect(fake.stderr()).toContain("Moved the stored credentials of default");
+    expect(await readFile(configFile, "utf8")).not.toContain("t0k3n");
+    const again = cli();
+    expect(await run(["whoami"], again.io)).toBe(0);
+    expect(again.stderr()).toBe("");
+  });
+
+  it("keeps working and warns when it cannot move them", async () => {
+    await serve(() => ({ status: 200, body: { id: "u1", roles: [] } }));
+    await writeConfig(plain());
+    const fake = cli({ secrets: noSecrets });
+    expect(await run(["whoami"], fake.io)).toBe(0);
+    expect(fake.stderr()).toContain("plain text");
+    expect(await run(["logout"], cli({ secrets: noSecrets }).io)).toBe(0);
+  });
+
+  it("asks for a login when the store has lost the secret", async () => {
+    await serve(() => ({ status: 200, body: {} }));
+    await writeConfig({ currentProfile: "default", profiles: { default: { url: api!.url, auth: { type: "token" } } } });
+    const fake = cli();
+    expect(await run(["whoami"], fake.io)).toBe(3);
+    expect(fake.stderr()).toContain("agentflow login");
+    expect(api!.requests).toEqual([]);
+  });
+
+  it("does not touch the store for a token from the environment", async () => {
+    await serve(() => ({ status: 200, body: { id: "u1", roles: [] } }));
+    expect(await run(["whoami"], cli({ secrets: noSecrets, env: { AGENTFLOW_TOKEN: "x", AGENTFLOW_URL: api!.url } }).io)).toBe(0);
   });
 });
 
@@ -107,6 +176,7 @@ describe("logout", () => {
     expect(api!.requests[0]).toMatchObject({ method: "POST", path: "/auth/logout" });
     expect(api!.requests[0]?.headers.cookie).toBe("agentflow_session=sid");
     expect((await readConfig()).profiles.default).toEqual({ url: api!.url });
+    expect(secrets.held.size).toBe(0);
   });
 
   it("still clears auth when the API is unreachable", async () => {
@@ -151,8 +221,8 @@ describe("config", () => {
     await writeConfig({ currentProfile: "default", profiles: { default: { url: "http://a", auth: { type: "token", token: "secret-tok" } } } });
     const fake = cli();
     expect(await run(["config", "list"], fake.io)).toBe(0);
-    expect(fake.stdout()).toContain("***");
-    expect(fake.stdout()).not.toContain("secret-tok");
+    expect(fake.stdout()).toContain("token (in the credential store)");
+    expect(fake.stdout() + fake.stderr()).not.toContain("secret-tok");
   });
 
   it("set url persists to the selected profile", async () => {

@@ -476,7 +476,7 @@ export const operations = {
   },
   createWorkflowVersion: {
     method: "post", path: "/workflows/{id}/versions", scope: "workflows:write", summary: "Register a version of a workflow",
-    description: "A version cannot be changed. One that already exists answers 409.",
+    description: "A version cannot be changed. A `version` or a definition that already exists answers 409. Without `version`, the answer is the version that has this definition, or else a new one with the next number.",
     body: createWorkflowVersionSchema, status: 201, response: workflowVersionSchema,
   },
 

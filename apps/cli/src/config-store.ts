@@ -4,13 +4,20 @@ import { z } from "zod";
 import { CliError, ExitCode } from "./errors.js";
 import type { CliIO } from "./io.js";
 
+/** `token` or `sessionId` is absent when the operating system keeps it (secrets.ts). */
 const storedAuthSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("token"), token: z.string().min(1) }),
+  z.object({
+    type: z.literal("token"),
+    token: z.string().min(1).optional(),
+    /** Its owner chose to have the secret in this file. Without it, a secret found here is moved out. */
+    insecure: z.literal(true).optional(),
+  }),
   z.object({
     type: z.literal("session"),
-    sessionId: z.string().min(1),
+    sessionId: z.string().min(1).optional(),
     username: z.string(),
     expiresAt: z.string(),
+    insecure: z.literal(true).optional(),
   }),
 ]);
 
@@ -40,9 +47,9 @@ export function configPath(io: CliIO): string {
 
 export function maskSecrets(config: Config): Config {
   const profiles = Object.fromEntries(Object.entries(config.profiles).map(([name, profile]) => {
-    const auth = profile.auth?.type === "token" ? { ...profile.auth, token: "***" }
-      : profile.auth?.type === "session" ? { ...profile.auth, sessionId: "***" }
-        : undefined;
+    const auth = profile.auth?.type === "token" && profile.auth.token ? { ...profile.auth, token: "***" }
+      : profile.auth?.type === "session" && profile.auth.sessionId ? { ...profile.auth, sessionId: "***" }
+        : profile.auth;
     return [name, auth ? { ...profile, auth } : profile];
   }));
   return { ...config, profiles };

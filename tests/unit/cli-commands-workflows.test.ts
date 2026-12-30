@@ -101,7 +101,7 @@ describe("workflows publish", () => {
     const file = join(fake.dir, "def.json");
     await writeFile(file, JSON.stringify(definition));
     expect(await run(["workflows", "publish", WF, "--version", "1", "--definition", file], fake.io)).toBe(0);
-    expect(api!.requests[0]).toMatchObject({ method: "POST", path: `/workflows/${WF}/versions` });
+    expect(api!.requests[0]).toMatchObject({ method: "POST", path: `/v1/workflows/${WF}/versions` });
     expect(api!.requests[0]?.body).toMatchObject({ version: 1, definition });
     expect(fake.stdout()).toContain(VER);
   });

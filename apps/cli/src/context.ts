@@ -3,6 +3,7 @@ import { ConfigStore, configPath, type Config, type StoredAuth } from "./config-
 import type { CliIO } from "./io.js";
 import { Output } from "./output/emit.js";
 import { colorEnabled } from "./output/style.js";
+import { inlineSecret, moveSecrets, readSecret, secretName } from "./secrets.js";
 
 export const DEFAULT_URL = "http://localhost:3000";
 
@@ -55,12 +56,23 @@ export async function createContext(io: CliIO, flags: GlobalFlags): Promise<CliC
   });
   const store = new ConfigStore(configPath(io));
   const config = await store.load();
+  const moved = await moveSecrets(io.secrets, store.path, config);
+  if (moved.length > 0) {
+    await store.save(config);
+    out.info(`Moved the stored credentials of ${moved.join(", ")} from ${store.path} to the operating system's credential store`);
+  }
+  if (Object.values(config.profiles).some(({ auth }) => auth && !auth.insecure && inlineSecret(auth))) {
+    out.warn(`Warning: ${store.path} holds credentials in plain text, and there is no credential store to move them to. ` +
+      "Run `agentflow login --insecure-storage` to keep it that way");
+  }
   const settings = resolveSettings(config, flags, io.env);
+  const { auth, profileName, baseUrl } = settings;
   const client = new ApiClient({
-    baseUrl: settings.baseUrl,
+    baseUrl,
     io,
     out,
-    ...(settings.auth ? { auth: settings.auth } : {}),
+    // Read when a request needs it: some systems ask the user first.
+    ...(auth ? { auth: { type: auth.type, secret: () => readSecret(io.secrets, secretName(store.path, profileName), auth) } } : {}),
   });
   return { io, out, flags, store, config, settings, client };
 }

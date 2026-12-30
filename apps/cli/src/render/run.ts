@@ -2,7 +2,7 @@ import { formatRelative } from "../output/duration.js";
 import { renderFields } from "../output/fields.js";
 import { paintStatus } from "../output/style.js";
 import { renderTable } from "../output/table.js";
-import type { RunDetail } from "../schemas.js";
+import type { Run } from "@agentflow/sdk";
 
 export interface RenderOptions {
   color: boolean;
@@ -25,7 +25,7 @@ export function summarizeFailure(failure: unknown): string | undefined {
   return JSON.stringify(failure);
 }
 
-export function renderRunDetail(run: RunDetail, opts: RenderOptions): string {
+export function renderRunDetail(run: Run, opts: RenderOptions): string {
   const fields: Array<[string, string]> = [
     ["run", run.id],
     ["status", paintStatus(run.publicStatus, opts.color)],

@@ -40,9 +40,8 @@ const client = new AgentFlowClient({ baseUrl: process.env.AGENTFLOW_URL ?? "http
 if (process.argv[2] === "start") {
   const { workflows } = await client.listWorkflows();
   const { id } = workflows.find(({ name }) => name === orders.name) ?? await client.createWorkflow({ name: orders.name, description: orders.description });
-  // A version cannot change, so changed steps need the next number.
-  const { versions } = await client.getWorkflow(id);
-  const version = versions.find(({ version }) => version === 1) ?? await client.createWorkflowVersion(id, { version: 1, definition: orders.definition });
+  // A version cannot change. This answers with the one that has these steps, or registers the next.
+  const version = await client.createWorkflowVersion(id, { definition: orders.definition });
   const run = await client.createRun({ workflowVersionId: version.id, input: { items: [{ quantity: 2, unitCents: 150 }] } satisfies Order });
   console.log(`Started run ${run.id}`);
 } else {

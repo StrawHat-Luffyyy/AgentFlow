@@ -1,7 +1,7 @@
 import type { CliContext } from "./context.js";
 import { ApiError, CliError, ExitCode } from "./errors.js";
-import { renderRunDetail } from "./render/run.js";
-import type { HistoryEvent, RunDetail } from "./schemas.js";
+import { renderRunDetail, summarizeFailure } from "./render/run.js";
+import type { Run, RunEvent } from "@agentflow/sdk";
 
 const MAX_BACKOFF_MS = 30_000;
 
@@ -9,6 +9,8 @@ export interface WatchOptions {
   intervalMs: number;
   timeoutMs?: number;
   untilTerminal: boolean;
+  /** Print each event, on a terminal and as JSON too. */
+  events?: boolean;
 }
 
 const TERMINAL: Record<string, number> = {
@@ -32,9 +34,12 @@ function isTransient(error: unknown): boolean {
   return error instanceof CliError && error.code === "NETWORK";
 }
 
-function eventLine(event: HistoryEvent, run: RunDetail): string {
+export function eventLine(event: RunEvent, run: Run): string {
   const step = event.stepId ? run.steps.find((s) => s.id === event.stepId)?.nodeKey ?? event.stepId.slice(0, 8) : "";
-  return `${event.createdAt}  ${event.type}${step ? `  ${step}` : ""}`.trimEnd();
+  const failure = (event.payload ?? {}) as { code?: unknown; errorClass?: unknown; message?: unknown };
+  const detail = failure.code || failure.errorClass || failure.message ? summarizeFailure(event.payload) : undefined;
+  // A message is whatever a worker sent, so it must not steer the terminal.
+  return [event.createdAt, event.type, step, detail].filter(Boolean).join("  ").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ");
 }
 
 /** Polls a run until it reaches a stopping state; returns the CLI exit code. */
@@ -49,8 +54,8 @@ export async function watchRun(ctx: CliContext, runId: string, opts: WatchOption
 
 async function poll(ctx: CliContext, runId: string, opts: WatchOptions): Promise<number> {
   const { io, out, client } = ctx;
-  const live = !out.opts.json && out.tty;
-  const appendMode = !out.opts.json && !out.tty;
+  const live = !out.opts.json && out.tty && !opts.events;
+  const appendMode = opts.events || (!out.opts.json && !out.tty);
   const deadline = opts.timeoutMs === undefined ? undefined : io.now() + opts.timeoutMs;
   const seen = new Set<string>();
   let drawnLines = 0;
@@ -64,8 +69,8 @@ async function poll(ctx: CliContext, runId: string, opts: WatchOptions): Promise
       out.warn(`Stopped watching; run ${runId} is unaffected`);
       return ExitCode.INTERRUPTED;
     }
-    let run: RunDetail;
-    let events: HistoryEvent[] = [];
+    let run: Run;
+    let events: RunEvent[] = [];
     try {
       run = await client.getRun(runId);
       if (appendMode) events = (await client.runHistory(runId)).events;
@@ -94,14 +99,15 @@ async function poll(ctx: CliContext, runId: string, opts: WatchOptions): Promise
       for (const event of events) {
         if (seen.has(event.id)) continue;
         seen.add(event.id);
-        io.stdout.write(`${eventLine(event, run)}\n`);
+        io.stdout.write(`${out.opts.json ? JSON.stringify(event) : eventLine(event, run)}\n`);
       }
     }
 
     const code = stopCode(run.publicStatus, opts.untilTerminal);
     if (code !== undefined) {
-      if (out.opts.json) out.data(run, { render: () => "" });
-      else if (appendMode) io.stdout.write(`Run ${run.id} ${run.publicStatus}\n`);
+      if (out.opts.json) {
+        if (!opts.events) out.data(run, { render: () => "" });
+      } else if (appendMode) io.stdout.write(`Run ${run.id} ${run.publicStatus}\n`);
       return code;
     }
     if (timedOut()) {
