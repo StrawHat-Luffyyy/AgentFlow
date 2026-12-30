@@ -38,6 +38,13 @@ export class UnknownEffectError extends Error {
   }
 }
 
+/** Thrown by an external write that knows the receiver never got it, so its outcome is not in doubt. */
+export class WriteNotSentError extends Error {
+  constructor(message: string, readonly retryable: boolean, options?: ErrorOptions) {
+    super(message, options);
+  }
+}
+
 /**
  * Thrown by the worker after enforceRunBudget has already moved the run to
  * BUDGET_EXCEEDED. The run is terminal, so this must not go through failure settlement.

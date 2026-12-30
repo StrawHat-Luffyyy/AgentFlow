@@ -97,7 +97,7 @@ Small, independent fixes. Each begins with a failing test.
 - TypeScript SDK: typed client, `defineWorkflow`, step handlers, worker, webhook verification.
 - CLI as a compiled package with `init`, `dev`, `deploy` and `logs`, and operating-system credential storage (D-07, S-19).
 - Webhooks with signing, retries, redelivery and outbound protections (Decision 9).
-- Provider and tool plugin interface. Side-effect class is a required field for any tool that writes.
+- Provider and tool plugin interface. Side-effect class is a required field for any tool that writes. Done (Decision 14).
 - Three templates: agent with approval, idempotent external write, scheduled-style batch started by API.
 
 **Done when:** on a clean machine, a person who has not seen the project goes from install to their own completed step in under 10 minutes, timed with at least five people; a killed customer worker causes no duplicate commit; the documentation examples run in CI.

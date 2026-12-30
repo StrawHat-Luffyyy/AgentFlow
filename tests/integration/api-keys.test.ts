@@ -1,4 +1,6 @@
 // API keys, their scopes on every route, and the audit log (AUDIT.md S-08, S-09, S-18).
+import { PluginRegistry } from "@agentflow/plugins";
+import { researchPlugin } from "@agentflow/research";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
@@ -77,7 +79,7 @@ beforeAll(async () => {
   // Tokens equal the ids here, for short tests.
   app = createApp(database, queue, [[owner, ["operator", "reviewer-a"]], [plain, []]].map(([id, roles]) => ({
     id: id as string, roles: roles as string[], tokenHash: createHash("sha256").update(id as string).digest("hex"),
-  })));
+  })), { plugins: new PluginRegistry([researchPlugin]) });
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

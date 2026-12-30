@@ -1,6 +1,8 @@
 // Regression tests for run control, budget and error-handling defects found in AUDIT.md:
 // R-01 (pause), R-02 (cost of aliased models), R-08 (truncated output), R-11 (creation key race),
 // R-12 (usage of rejected responses), S-17 (who reconciled), R-09 (lease loss) and R-10 (tool timeouts).
+import { PluginRegistry } from "@agentflow/plugins";
+import { researchPlugin } from "@agentflow/research";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
@@ -76,7 +78,7 @@ async function work(
      WHERE ws.run_id = $1 AND ws.status = 'READY' ORDER BY ws.position LIMIT 1`, [runId])).rows[0];
   const job = { data: { runId, operationId: step.id, workflowVersionId: step.workflow_version_id, dispatchGeneration: step.dispatch_generation } } as Job;
   return processOperationJob(db, "safety-worker", leaseMs, job, heartbeatMs, 60_000,
-    new AgentHarness(new ProviderRegistry().register(provider), tools), hooks);
+    new AgentHarness(new ProviderRegistry().register(provider), tools), hooks, undefined, undefined, new PluginRegistry([researchPlugin]));
 }
 
 beforeAll(async () => {
@@ -86,6 +88,10 @@ beforeAll(async () => {
   queue = new Queue(`execution-safety-${suffix}`, { connection: redisConnection(process.env.REDIS_URL ?? "redis://localhost:6379") });
   const credential = (id: string, secret: string) => ({ id, tokenHash: createHash("sha256").update(secret).digest("hex"), roles: ["operator"] });
   server = createApp(database, queue, [credential(owner, token), credential(`${owner}-other`, otherToken)], {
+    plugins: new PluginRegistry([researchPlugin, { name: "test", apiVersion: 1, tools: [{
+      name: "hang", version: "1", description: "Test", effectClass: "PURE", providerSchema: { type: "object" },
+      inputSchema: z.unknown(), outputSchema: z.unknown(), execute: () => ({}),
+    }] }]),
     modelPrices: { "safety/model-x": { inputPer1M: 1, outputPer1M: 1 } },
   }).listen(0, "127.0.0.1");
   await once(server, "listening");

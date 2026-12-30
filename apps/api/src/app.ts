@@ -91,11 +91,7 @@ import {
   type ApiScope,
   type ModelPriceTable,
 } from "@agentflow/shared";
-import {
-  cloudComparisonCorpusManifest,
-  cloudComparisonSetupSchema,
-  ensureCloudComparisonWorkflow,
-} from "@agentflow/research";
+import { PluginRegistry } from "@agentflow/plugins";
 import type { Queue } from "bullmq";
 import { openApiDocument } from "./openapi.js";
 import { PdfRendererUnavailableError, hasReport, playwrightReportRenderer, type ReportPdfRenderer } from "./report-pdf.js";
@@ -118,6 +114,8 @@ export interface AppOptions {
   readinessTimeoutMs?: number;
   /** Sign-up, email and sign-in through a provider; each is off unless given. */
   accounts?: AccountFeatures;
+  /** What may be used in a workflow besides the built-in handlers. The workers must have the same. */
+  plugins?: PluginRegistry;
 }
 
 /** The tenant every data-access call below must be given. Behind `requires`, there always is one. */
@@ -153,6 +151,7 @@ export function createApp(
   const loginThrottle = createLoginThrottle(options.loginThrottle ?? defaultLoginThrottle);
   const addressThrottle = createLoginThrottle(addressLoginThrottle);
   const accounts = accountRoutes(database, options.accounts ?? {}, options.loginThrottle ?? defaultLoginThrottle);
+  const plugins = options.plugins ?? new PluginRegistry();
   const readinessTimeoutMs = options.readinessTimeoutMs ?? 2_000;
 
   app.use((request, response, next) => {
@@ -393,15 +392,17 @@ export function createApp(
     response.json(await listAvailableProviders(database));
   });
 
-  app.get("/reference-corpora/cloud-comparison-v1", (_request, response) => {
-    response.json(cloudComparisonCorpusManifest);
-  });
-
-  app.post("/reference-workflows/cloud-comparison", requires("workflows:write"), async (request, response) => {
-    const setup = cloudComparisonSetupSchema.parse(request.body ?? {});
-    const result = await ensureCloudComparisonWorkflow(database, setup, { ...tenantOf(response), ownerId: response.locals.principal.id });
-    response.status(result.created ? 201 : 200).json(result);
-  });
+  for (const { name, corpus, ensure } of plugins.references) {
+    if (corpus) {
+      app.get(`/reference-corpora/${corpus.name}`, (_request, response) => {
+        response.json(corpus.manifest);
+      });
+    }
+    app.post(`/reference-workflows/${name}`, requires("workflows:write"), async (request, response) => {
+      const result = await ensure(database, request.body ?? {}, { ...tenantOf(response), ownerId: response.locals.principal.id });
+      response.status(result.created ? 201 : 200).json(result);
+    });
+  }
 
   // Part of the reference workflow, not of the contract.
   app.get("/runs/:id/sources", requires("runs:read"), async (request: express.Request, response: express.Response) => {
@@ -435,8 +436,10 @@ export function createApp(
     createWorkflow(database, tenantOf(response), { ...body, ownerId: principalOf(response).id }));
   serve("listWorkflows", (_input, _request, response) => listWorkflows(database, tenantOf(response)));
   serve("getWorkflow", ({ id }, _request, response) => getWorkflow(database, tenantOf(response), id));
-  serve("createWorkflowVersion", ({ id, body }, _request, response) =>
-    createWorkflowVersion(database, tenantOf(response), id, body.version, body.definition));
+  serve("createWorkflowVersion", ({ id, body }, _request, response) => {
+    plugins.assertSupported(body.definition);
+    return createWorkflowVersion(database, tenantOf(response), id, body.version, body.definition);
+  });
 
   serve("createRun", ({ body }, _request, response) => createRun(database, tenantOf(response), {
     ...body,

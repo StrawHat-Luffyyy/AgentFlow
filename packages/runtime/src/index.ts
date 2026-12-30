@@ -8,6 +8,7 @@ export {
   PermanentOperationError,
   AttemptTimeoutError,
   UnknownEffectError,
+  WriteNotSentError,
   BudgetExceededError,
 } from "./errors.js";
 export {
@@ -46,6 +47,9 @@ export {
   prepareToolExecution,
   publishToControlledReceiver,
   executeToolOperation,
+  type ExternalWrite,
+  executeExternalWrite,
+  settleUnsentWrite,
   settleUnknownToolOutcome,
 } from "./effects.js";
 export {

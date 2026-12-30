@@ -25,8 +25,9 @@ Sections 1 to 3 describe the code as it is at `c7f3b85`. Sections 4 to 9 describ
 | `packages/runtime` | Every state transition, as transactional functions over PostgreSQL |
 | `packages/shared` | Schemas, queue contract, canonical JSON |
 | `packages/harness` | Provider and tool registries, provider adapters |
+| `packages/plugins` | The interface for code the operator installs, and what runs `DETERMINISTIC` and `TOOL` steps |
 | `packages/db` | Connection pool and migration runner |
-| `packages/research` | Reference workflow, fixed corpus, scripted providers |
+| `packages/research` | Reference workflow, fixed corpus, scripted providers. A plugin |
 | `packages/evaluation` | Fault injection, campaigns, simulator |
 | `apps/api`, `apps/worker` | Thin processes around `runtime` |
 | `apps/web`, `apps/cli`, `apps/site`, `apps/demo` | Console, terminal client, public site, presenter demo |
@@ -203,6 +204,17 @@ Each entry records the choice, the reason, and what would change it.
 **Delivery.** Emails are sent after the request is answered, so that its timing does not tell whether an account exists. One that fails is logged and not retried; the person asks again.
 **Status.** Exists since migration 0026. Limits on emails and password checks count per API process.
 
+### Decision 14: Plugins are the operator's code
+
+**Choice.** Providers, agent tools, step handlers and external writes can be added as plugins: modules named in `AGENTFLOW_PLUGINS` and loaded into the API and the workers at start-up. Tenants cannot add any. Their code runs on their workers (Decision 3).
+**Reason.** The reference workflow was compiled into both processes (M-03), and every tool for an agent step needed a change to the core. Loading tenants' code into our process would need isolation we do not have, and an in-process sandbox is not that.
+**Writes.** A plugin's write goes through the same journal, fence and reconciliation as a built-in one (`executeExternalWrite` in `effects.ts`). It must declare its effect class, whether it needs an approval of the exact payload, and its destinations. A write that does not is refused at start-up.
+**Prompt injection (S-16).** The limits are enforced by code and do not depend on what a model was told: tools can only read, a step names the tools it allows, requests go only to declared hosts under the rules of THREAT_MODEL.md section 6, and results are limited in size.
+**Checked twice.** The API refuses a workflow version that names something not installed or contradicts its contract. The worker checks a write's effect class and version again, because the plugin may have changed since.
+**Production.** Nothing is loaded by default, and scripted providers are never registered.
+**Left out.** The schema in `packages/shared` still lists the reference handlers, because `/v1` may not drop accepted values and `stepOutputKeys` knows what they return. `publish-approved-report` stays built in, since the evaluation systems share it. Which plugins a process has is not recorded anywhere, so nothing warns when the API and a worker differ.
+**Revisit if.** Tenants ask for tools of their own that a model can call. These would be calls to the tenant's worker, not plugins.
+
 ## 6. Data model additions
 
 | Table | Purpose |
@@ -221,7 +233,7 @@ Each entry records the choice, the reason, and what would change it.
 
 `packages/runtime/src/index.ts` lists the package's exports. The code is split by concern: `runs`, `claims`, `completion`, `failure`, `control`, `approvals`, `effects`, `remote`, `harness-ops`, `repair` and `usage`. One shared fence (`fence.ts`: `lockClaim`, `assertFence`) replaced the repeated predicates, with the allowed control states as an explicit argument. That prevents a repeat of R-01.
 
-Planned: the reference workflow and scripted providers move behind a plugin registration that the production entry points do not load by default.
+The reference workflow and scripted providers are a plugin, which production does not load by default (Decision 14).
 
 ## 8. Service targets
 

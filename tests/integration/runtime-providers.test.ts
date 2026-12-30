@@ -1,3 +1,5 @@
+import { PluginRegistry } from "@agentflow/plugins";
+import { researchPlugin } from "@agentflow/research";
 import { once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
@@ -67,7 +69,7 @@ beforeAll(async () => {
   database = createDatabase(databaseUrl);
   await migrate(database);
   queue = new Queue(queueName, { connection: redisConnection(redisUrl) });
-  server = createApp(database, queue, credentials).listen(0);
+  server = createApp(database, queue, credentials, { plugins: new PluginRegistry([researchPlugin]) }).listen(0);
   await once(server, "listening");
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 30_000);

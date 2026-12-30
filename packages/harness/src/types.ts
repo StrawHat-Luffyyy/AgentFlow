@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { OutboundFetch } from "./outbound.js";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -107,6 +108,8 @@ export interface LLMProvider {
 
 export interface ToolExecutionContext extends ProviderExecutionContext {
   toolCallId: string;
+  /** Reaches the tool's `destinations` and nothing else. */
+  fetch: OutboundFetch;
 }
 
 export interface ToolDefinition<TInput = unknown, TOutput = unknown> {
@@ -119,6 +122,10 @@ export interface ToolDefinition<TInput = unknown, TOutput = unknown> {
   providerSchema: JsonSchemaObject;
   /** Longest one call may take, target validation included. Default: defaultToolTimeoutMs. */
   timeoutMs?: number;
+  /** Host names the tool may send requests to. It has the arguments a model chose, so they are fixed here. */
+  destinations?: readonly string[];
+  /** Largest result, as JSON. Every later turn pays for it again. Default: defaultToolResultBytes. */
+  maxResultBytes?: number;
   validateTarget?: (input: TInput, context: ToolExecutionContext) => void | Promise<void>;
   execute: (input: TInput, context: ToolExecutionContext) => TOutput | Promise<TOutput>;
 }

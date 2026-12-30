@@ -13,6 +13,7 @@
     "@agentflow/config": "workspace:*",
     "@agentflow/db": "workspace:*",
     "@agentflow/harness": "workspace:*",
+    "@agentflow/plugins": "workspace:*",
     "@agentflow/research": "workspace:*",
     "@agentflow/runtime": "workspace:*",
     "@agentflow/shared": "workspace:*",

@@ -2,6 +2,8 @@
 // tenant's ids (AUDIT.md S-01). Routes are read from the app, so a new one is covered or fails here.
 // Everything runs twice: as written, and with the tenant predicates cut out of the SQL, when only
 // row-level security is left to refuse (S-11).
+import { PluginRegistry } from "@agentflow/plugins";
+import { researchPlugin } from "@agentflow/research";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
@@ -98,7 +100,7 @@ beforeAll(async () => {
   const unwrapped = await database.connect();
   unwrapped.release(true);
   queue = new Queue(`tenant-isolation-${suffix}`, { connection: redisConnection(process.env.REDIS_URL ?? "redis://localhost:6379") });
-  app = createApp(database, queue, credentials);
+  app = createApp(database, queue, credentials, { plugins: new PluginRegistry([researchPlugin]) });
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

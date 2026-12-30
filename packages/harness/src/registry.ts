@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { z } from "zod";
 import { HarnessValidationError, ToolTimeoutError } from "./errors.js";
+import { createOutboundFetch, isDestination } from "./outbound.js";
 import type {
   JsonObject,
   LLMProvider,
@@ -14,6 +15,7 @@ import type {
 const toolName = z.string().min(1).max(128).regex(/^[a-zA-Z][a-zA-Z0-9_.-]*$/);
 
 export const defaultToolTimeoutMs = 30_000;
+export const defaultToolResultBytes = 262_144;
 
 export class ProviderRegistry {
   readonly #providers = new Map<string, LLMProvider>();
@@ -56,8 +58,16 @@ export class ToolRegistry {
         "UNSAFE_AGENT_TOOL",
       );
     }
+    const destination = definition.destinations?.find((host) => !isDestination(host));
+    if (destination !== undefined) {
+      throw new HarnessValidationError(`Agent tool ${name}: not a host name: ${destination}`, "INVALID_DESTINATION");
+    }
     this.#tools.set(name, definition as ToolDefinition);
     return this;
+  }
+
+  has(name: string): boolean {
+    return this.#tools.has(name);
   }
 
   get(name: string): ToolDefinition {
@@ -93,7 +103,7 @@ export class ToolRegistry {
   async execute(
     call: NormalizedToolCall,
     allowlist: readonly string[],
-    context: ToolExecutionContext,
+    context: Omit<ToolExecutionContext, "fetch">,
   ): Promise<ToolExecutionResult> {
     const validated = this.validateCall(call, allowlist);
     const tool = this.get(validated.name);
@@ -107,6 +117,11 @@ export class ToolRegistry {
         { cause: parsedOutput.error },
       );
     }
+    const size = Buffer.byteLength(JSON.stringify(parsedOutput.data) ?? "");
+    const limit = tool.maxResultBytes ?? defaultToolResultBytes;
+    if (size > limit) {
+      throw new HarnessValidationError(`Tool ${validated.name} returned ${size} bytes, more than its limit of ${limit}`, "TOOL_RESULT_TOO_LARGE");
+    }
     return {
       toolCallId: validated.id,
       name: validated.name,
@@ -119,7 +134,7 @@ export class ToolRegistry {
    * Rejects as soon as the time limit, the attempt deadline or the caller's signal ends the call,
    * whether or not the tool reacts. The tool receives the same signal, so it can stop its own work.
    */
-  async #executeInTime(tool: ToolDefinition, input: unknown, context: ToolExecutionContext): Promise<unknown> {
+  async #executeInTime(tool: ToolDefinition, input: unknown, context: Omit<ToolExecutionContext, "fetch">): Promise<unknown> {
     const timeoutMs = Math.max(0, Math.min(
       tool.timeoutMs ?? defaultToolTimeoutMs,
       context.deadlineAt.getTime() - Date.now(),
@@ -127,11 +142,12 @@ export class ToolRegistry {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new ToolTimeoutError(tool.name, timeoutMs)), timeoutMs);
     const signal = context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal;
+    const fetch = createOutboundFetch({ destinations: tool.destinations ?? [], signal, timeoutMs });
     const call = async () => {
       signal.throwIfAborted();
-      await tool.validateTarget?.(input, { ...context, signal });
+      await tool.validateTarget?.(input, { ...context, signal, fetch });
       signal.throwIfAborted();
-      return tool.execute(input, { ...context, signal });
+      return tool.execute(input, { ...context, signal, fetch });
     };
     let stop: (() => void) | undefined;
     try {

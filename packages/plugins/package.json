@@ -1,0 +1,21 @@
+{
+  "name": "@agentflow/plugins",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@agentflow/db": "workspace:*",
+    "@agentflow/harness": "workspace:*",
+    "@agentflow/runtime": "workspace:*",
+    "@agentflow/shared": "workspace:*",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.0"
+  }
+}

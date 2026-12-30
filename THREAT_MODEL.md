@@ -131,8 +131,10 @@ Model output is untrusted input. No prompt wording is treated as a security cont
 |---|---|
 | Injected text makes a model call a dangerous tool | Agent steps can call only read-only tools. Writes are separate steps with declared effect classes. Keep this rule in the SDK |
 | Injected text changes what gets published | Approval binds to a hash of the exact payload, and the reviewer sees that payload |
-| Tool arguments chosen by the model reach an internal service | Validate arguments against a schema, enforce egress policy outside the model, use tenant-scoped credentials |
-| Data exfiltration through tool arguments or rendered images | Destination allowlists per tool. The console must not load remote images from model output. Fixed in M0 (S-20) |
+| Tool arguments chosen by the model reach an internal service | Arguments are validated against a schema. The `fetch` a tool is given reaches its declared hosts only and never a private address (section 6). Tenant-scoped credentials do not exist yet: a plugin uses the operator's |
+| A plugin does something harmful | Accepted: it is the operator's code, with all the rights of the process. Tenants cannot install one |
+| A tool returns so much text that it takes over the context or the budget | Results are limited to 256 KiB unless the tool sets another limit |
+| Data exfiltration through tool arguments or rendered images | Destination allowlists per tool, exact host names only. Data can still leave in a request to an allowed host. The console must not load remote images from model output. Fixed in M0 (S-20) |
 | Runaway loops and spend | Turn limits, attempt deadlines and budgets that fail closed (R-02) |
 | An MCP client acts beyond the user's intent | Separate read, run and approve scopes. Approval and reconciliation are off by default for MCP credentials |
 | Workflow content returned through MCP steers the calling model | Return tenant content as clearly delimited data, never in tool descriptions or server instructions |
@@ -146,7 +148,7 @@ Model output is untrusted input. No prompt wording is treated as a security cont
 5. Send from a network segment with no route to PostgreSQL, Redis or cloud metadata.
 6. Sign deliveries. Receivers reject timestamps more than five minutes old and deduplicate by event id.
 
-The existing `createHttpTargetValidator` satisfies only the allowlist part of these rules.
+`createOutboundFetch` (`packages/harness/src/outbound.ts`) applies rules 1 to 4 for plugins' tools and writes. It refuses a host if any of its addresses is not public. Rule 5 depends on the deployment (M5), and rule 6 comes with webhooks. Trusted code can still use the global `fetch`, which has none of this. The older `createHttpTargetValidator` satisfies only the allowlist part.
 
 ## 7. OWASP API Security Top 10 (2023) mapping
 
@@ -158,7 +160,7 @@ The existing `createHttpTargetValidator` satisfies only the allowlist part of th
 | API4 Unrestricted resource consumption | Partial (S-02) |
 | API5 Broken function level authorization | Partial: self-approval is possible unless the operator turns on separate approvers (S-12) |
 | API6 Unrestricted access to sensitive business flows | Partial (S-02) |
-| API7 Server side request forgery | No exposure today; required design above |
+| API7 Server side request forgery | Plugins' requests follow the rules above; there is no route by which a tenant supplies a URL |
 | API8 Security misconfiguration | Partial: no production deployment files yet (M5) |
 | API9 Improper inventory management | Partial: `/v1` is versioned and described by a generated OpenAPI document (D-03). The older paths still answer beside it |
 | API10 Unsafe consumption of APIs | Partial: provider responses are normalised and bounded by turn, and truncated output fails the step |

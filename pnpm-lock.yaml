@@ -17,6 +17,9 @@ importers:
       '@agentflow/harness':
         specifier: workspace:*
         version: link:packages/harness
+      '@agentflow/plugins':
+        specifier: workspace:*
+        version: link:packages/plugins
       '@agentflow/research':
         specifier: workspace:*
         version: link:packages/research
@@ -62,6 +65,9 @@ importers:
       '@agentflow/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@agentflow/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
       '@agentflow/research':
         specifier: workspace:*
         version: link:../../packages/research
@@ -260,6 +266,9 @@ importers:
       '@agentflow/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@agentflow/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
       '@agentflow/research':
         specifier: workspace:*
         version: link:../../packages/research
@@ -310,6 +319,9 @@ importers:
       '@agentflow/harness':
         specifier: workspace:*
         version: link:../harness
+      '@agentflow/plugins':
+        specifier: workspace:*
+        version: link:../plugins
       '@agentflow/research':
         specifier: workspace:*
         version: link:../research
@@ -352,6 +364,28 @@ importers:
         specifier: ^24.19.0
         version: 24.19.0
 
+  packages/plugins:
+    dependencies:
+      '@agentflow/db':
+        specifier: workspace:*
+        version: link:../db
+      '@agentflow/harness':
+        specifier: workspace:*
+        version: link:../harness
+      '@agentflow/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@agentflow/shared':
+        specifier: workspace:*
+        version: link:../shared
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.0
+        version: 24.19.0
+
   packages/research:
     dependencies:
       '@agentflow/db':
@@ -360,6 +394,9 @@ importers:
       '@agentflow/harness':
         specifier: workspace:*
         version: link:../harness
+      '@agentflow/plugins':
+        specifier: workspace:*
+        version: link:../plugins
       '@agentflow/runtime':
         specifier: workspace:*
         version: link:../runtime

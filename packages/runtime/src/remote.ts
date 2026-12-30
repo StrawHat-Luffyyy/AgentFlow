@@ -2,9 +2,8 @@ import { withTenantTransaction, type Database, type Transaction } from "@agentfl
 import { claim, ConcurrencyLimitReached, renewOperationLease, type ClaimedOperation } from "./claims.js";
 import { commitCompletion } from "./completion.js";
 import { hash, type TenantScope } from "./core.js";
-import { beginExternalWrite, commitUnknownEffect, stepIdempotencyKey } from "./effects.js";
+import { beginExternalWrite, commitUnknownEffect, commitUnsentWrite, settleWrite, stepIdempotencyKey } from "./effects.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors.js";
-import { commitFailure } from "./failure.js";
 import { claimedSettlement, claimedWork, lockClaim } from "./fence.js";
 import type { EnvironmentLimitDefaults } from "./limits.js";
 
@@ -144,38 +143,17 @@ export async function failRemoteStep(
   return withTenantTransaction(database, tenant.environmentId, async (transaction) => {
     const attempt = await lockAttempt(transaction, tenant, principalId, attemptId);
     await lockClaim(transaction, attempt, claimedSettlement, "Failure");
-    // An idempotent write is safe to repeat, and an earlier attempt may have made it, so "NONE" says nothing there.
-    if (attempt.effectClass === "UNSAFE_WRITE") {
-      if (failure.effect !== "NONE") {
-        await commitUnknownEffect(transaction, attempt, `${failure.code}: ${failure.message}`);
-        return settledStep(transaction, attempt);
-      }
-      await settleWrite(transaction, attempt, "FAILED");
+    if (attempt.effectClass === "UNSAFE_WRITE" && failure.effect !== "NONE") {
+      await commitUnknownEffect(transaction, attempt, `${failure.code}: ${failure.message}`);
+      return settledStep(transaction, attempt);
     }
-    const settlement = await commitFailure(transaction, attempt, {
+    await commitUnsentWrite(transaction, attempt, {
       code: failure.code,
       errorClass: failure.retryable ? "TRANSIENT" : "PERMANENT",
       message: failure.message,
       retryable: failure.retryable,
       retryAfterMs: failure.retryAfterMs,
     });
-    if (!settlement.retryScheduled) {
-      await transaction.query(
-        "UPDATE idempotency_records SET status = 'FAILED_FINAL', updated_at = now() WHERE operation_id = $1 AND status = 'PREPARED'",
-        [attempt.operationId]);
-    }
     return settledStep(transaction, attempt);
   });
-}
-
-/** Settles the write of an attempt whose outcome the worker knows. FAILED means nothing was written, so a retry may write. */
-async function settleWrite(transaction: Transaction, attempt: RemoteAttempt, outcome: "SUCCEEDED" | "FAILED", output?: Record<string, unknown>) {
-  // What the worker returned is the only receipt there is.
-  const receipt = output === undefined ? null : JSON.stringify(output);
-  await transaction.query(
-    `UPDATE tool_executions SET invocation_status = $2, receipt_json = $3::jsonb, completed_at = now()
-     WHERE attempt_id = $1 AND invocation_status = 'IN_FLIGHT'`, [attempt.attemptId, outcome, receipt]);
-  await transaction.query(
-    `UPDATE idempotency_records SET status = $2, result_json = $3::jsonb, receipt_json = $3::jsonb, updated_at = now()
-     WHERE operation_id = $1 AND status = 'IN_FLIGHT'`, [attempt.operationId, outcome === "SUCCEEDED" ? "SUCCEEDED" : "PREPARED", receipt]);
 }

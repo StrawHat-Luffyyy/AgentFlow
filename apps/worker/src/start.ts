@@ -1,14 +1,12 @@
 import { telemetry } from "./instrumentation.js";
-import { databaseOptions, limitDefaults, loadConfig } from "@agentflow/config";
+import { databaseOptions, limitDefaults, loadConfig, pluginModules } from "@agentflow/config";
 import { createDatabase, migrate } from "@agentflow/db";
 import {
   AgentHarness,
   GeminiProvider,
   GroqProvider,
-  ProviderRegistry,
-  ToolRegistry,
 } from "@agentflow/harness";
-import { readSourceTool, ScriptedResearchProvider, ScriptedToolResearchProvider } from "@agentflow/research";
+import { loadPlugins } from "@agentflow/plugins";
 import { recordWorkerHeartbeat, type ExecutionFaultHooks } from "@agentflow/runtime";
 import type { ConnectionOptions } from "bullmq";
 import { advertisedProviders, processWorkerId, startHeartbeat } from "./heartbeat.js";
@@ -31,14 +29,12 @@ function redisConnection(redisUrl: string): ConnectionOptions {
 export async function startWorkerProcess(options: { faultHooks?: ExecutionFaultHooks } = {}): Promise<void> {
   const config = loadConfig();
   const workerId = processWorkerId(config.WORKER_ID);
+  // Before the database is touched: a plugin that cannot be loaded stops the start.
+  const plugins = await loadPlugins(pluginModules(config), (specifier) => import(specifier), { production: config.NODE_ENV === "production" });
   const database = createDatabase(config.DATABASE_URL, databaseOptions(config));
   await migrate(database);
 
-  const providers = new ProviderRegistry();
-  // Canned answers for the offline demo and tests; a production worker must not offer them as models.
-  if (config.NODE_ENV !== "production") {
-    providers.register(new ScriptedResearchProvider()).register(new ScriptedToolResearchProvider());
-  }
+  const providers = plugins.providers;
   if (config.GEMINI_API_KEY) {
     providers.register(new GeminiProvider({
       apiKey: config.GEMINI_API_KEY,
@@ -51,8 +47,7 @@ export async function startWorkerProcess(options: { faultHooks?: ExecutionFaultH
       model: config.GROQ_MODEL,
     }));
   }
-  // read-source is a PURE fixed-corpus lookup used by the tool-research evaluation workload.
-  const harness = new AgentHarness(providers, new ToolRegistry().register(readSourceTool));
+  const harness = new AgentHarness(providers, plugins.tools);
 
   const worker = createOperationWorker({
     database,
@@ -63,6 +58,7 @@ export async function startWorkerProcess(options: { faultHooks?: ExecutionFaultH
     heartbeatMs: config.LEASE_HEARTBEAT_MS,
     concurrency: config.WORKER_CONCURRENCY,
     harness,
+    plugins,
     limits: limitDefaults(config),
     ...(options.faultHooks ? { faultHooks: options.faultHooks } : {}),
   });
@@ -82,10 +78,9 @@ export async function startWorkerProcess(options: { faultHooks?: ExecutionFaultH
   // Advisory readiness for the operations UI only; execution never reads it.
   const heartbeat = startHeartbeat({
     providers: advertisedProviders(providers, {
+      ...plugins.models,
       gemini: [config.GEMINI_MODEL],
       groq: [config.GROQ_MODEL],
-      "scripted-research": ["cloud-comparison-scripted-v1"],
-      "scripted-tool-research": ["tool-research-scripted-v1"],
     }),
     write: (advertised) => recordWorkerHeartbeat(database, { workerId, providers: advertised }),
   });

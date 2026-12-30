@@ -1,14 +1,14 @@
 # Project status
 
-Last updated: 2026-12-30, on branch `feature/m3-remote-steps`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-30, on branch `feature/m3-plugins`. Update this file in the same pull request that completes an item.
 
 ## Now
 
 | | |
 |---|---|
-| Phase | M0, M1 and M2 merged. M3 in progress: the `/v1` API is merged, customer-defined steps are on this branch |
+| Phase | M0, M1 and M2 merged. M3 in progress: the `/v1` API and customer-defined steps are merged, plugins are on this branch |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge customer-defined steps, then the provider and tool plugin interface |
+| Next | Merge plugins, then the TypeScript SDK |
 
 ## Milestones
 
@@ -30,8 +30,8 @@ In the order they build on each other. Each is a change of its own.
 | Item | State |
 |---|---|
 | 1. `/v1` API, generated OpenAPI document, CI check for breaking changes (D-03) | Done. Merged in pull request 12 as `3b8c2d0`. The CI step has run on GitHub and passed |
-| 2. Customer-defined steps and the remote worker protocol (D-01) | Done in the API, with an example worker. The SDK that makes it comfortable is item 4 |
-| 3. Provider and tool plugin interface; the reference workflow moves behind it (M-03, S-16) | Not started |
+| 2. Customer-defined steps and the remote worker protocol (D-01) | Done in the API, with an example worker. Merged in pull request 13 as `7af2d5e`. The SDK that makes it comfortable is item 4 |
+| 3. Provider and tool plugin interface; the reference workflow moves behind it (M-03, S-16) | Done, with an example plugin |
 | 4. TypeScript SDK (D-04). The console moves to `/v1` | Not started |
 | 5. Compiled CLI on the SDK: `init`, `dev`, `deploy`, `logs`, credential storage (D-07, S-19) | Not started |
 | 6. Webhooks (D-05) | Not started |
@@ -63,7 +63,7 @@ In the order they build on each other. Each is a change of its own.
 | R-01 | Pause fails the run during a model call | Fixed |
 | R-02 | Cost budget not enforced for resolved model ids | Fixed |
 | O-01 | No CI | Fixed. The checks are not required, so GitHub allows a merge while they fail |
-| D-01 | No custom step handlers | Fixed: customers run their own steps on their own workers. Custom tools for agent steps are the next item |
+| D-01 | No custom step handlers | Fixed: customers run their own steps on their own workers. Operators can add tools for agent steps as plugins |
 | D-02 | No licence | Fixed: Apache-2.0 |
 
 Also fixed in M0: R-03, R-07, R-08, R-11, R-12, S-07 (no idle timeout yet), S-10, S-15, S-17 (actor recorded, reason not), S-20, P-08 (cap only), M-04 and M-05. S-14 is partly fixed: the image runs as an unprivileged user without development packages.
@@ -76,6 +76,9 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 ### Behaviour changes to know about
 
+- **Production no longer has the reference workflow** unless `AGENTFLOW_PLUGINS=@agentflow/research` is set for the API and every worker. Set it before upgrading if such runs are open there: without it their next step fails for good.
+- Publishing a workflow version that names a handler or agent tool that is not installed answers `400`. An unknown agent tool used to be accepted and to fail the run.
+- Agent tool results over 256 KiB fail the step unless the tool sets `maxResultBytes`.
 - Workflows may have steps of kind `REMOTE`, which the customer's own workers run over `/v1/step-attempts`. A step whose handler no worker asks for waits until the run's deadline, five minutes by default.
 - There is a new scope, `steps:execute`, and a role `worker` that holds only it and is for API keys. The `admin` role has the scope too. An admin key issued before this does not, so it can no longer issue admin keys or invite admins. Issue a new one.
 - Steps on customers' workers count towards `max_running_steps`.
@@ -122,8 +125,8 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 | Check | Result (suites and rehearsal on 2026-12-30, the rest on 2026-12-29) |
 |---|---|
 | Typecheck | Pass |
-| Unit | 428 passed |
-| Integration | 253 passed. The 6 live-provider tests were not run |
+| Unit | 496 passed |
+| Integration | 266 passed. The 6 live-provider tests were not run |
 | Browser | 15 passed |
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
@@ -156,3 +159,5 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-30:** M3 started with the `/v1` API. Routes and OpenAPI document come from one table, and a check in CI refuses changes that are not additive.
 - **2026-12-30:** The `/v1` API merged as `3b8c2d0`.
 - **2026-12-30:** Added customer-defined steps and the remote worker protocol (migration 0027). A test kills a customer's worker process in the middle of a step: another finishes it, and one result is committed. Rehearsed on a copy of a development database with 23 runs and 161 steps: steps and attempts unchanged.
+- **2026-12-30:** Customer-defined steps merged as `7af2d5e`.
+- **2026-12-30:** Added the plugin interface (Decision 14) and moved the reference workflow behind it. No migration. The new HTTP client for plugins applies the outbound rules that webhooks will need too.

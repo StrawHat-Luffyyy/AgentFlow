@@ -13,6 +13,8 @@ import { ensureAdminUser, readCredentials } from "../../../apps/api/src/auth.js"
 import { createOutboxDispatcher } from "../../../apps/api/src/outbox.js";
 import { createRecoveryScheduler } from "../../../apps/api/src/scheduler.js";
 import { redisConnection } from "../../../apps/api/src/redis.js";
+import { PluginRegistry } from "@agentflow/plugins";
+import { researchPlugin } from "@agentflow/research";
 import { processOperationJob } from "../../../apps/worker/src/worker.js";
 import { referenceDefinition, Evidence, evidenceDatabase, executeCommonOperation, measuredHarness,
   publicationTarget, digest, dbosApplicationVersion, isNaiveSystem, type LlmRecorder, type RealConfig } from "./real-common.js";
@@ -109,7 +111,7 @@ if (role === "api") {
   const dispatcher = createOutboxDispatcher(db, queue, 20);
   const scheduler = createRecoveryScheduler(db, 50, 300, queue);
   const port = Number(process.env.AGENTFLOW_API_PORT || config.apiPort || 0);
-  const app = createApp(db, queue, readCredentials());
+  const app = createApp(db, queue, readCredentials(), { plugins: new PluginRegistry([researchPlugin]) });
   // A killed API can leave the port held briefly; retry the bind while it is EADDRINUSE.
   await listenWithRetry(() => new Promise<void>((resolve, reject) => {
     const server = app.listen(port, "0.0.0.0", () => {
@@ -134,6 +136,7 @@ if (role === "api") {
   };
   // A1-nojournal is an evaluation-only ablation: production never disables journal replay.
   const agentOptions = config.system === "A1-nojournal" ? { llmJournalReplay: false } : {};
+  const plugins = new PluginRegistry([researchPlugin]);
   const worker = new Worker(config.queue, async (job) => {
     // A0 removes only receiver cooperation in this evaluation adapter. Production A1 is unchanged.
     const step = config.system === "A0"
@@ -149,7 +152,7 @@ if (role === "api") {
       return completeOperation(db, operation, { published: true, receiverId: result.receiverId, receipt: result.receipt }, hooks);
     }
     return processOperationJob(db, `eval-${process.pid}`, config.leaseMs, job,
-      Math.max(100, Math.floor(config.leaseMs / 3)), 60_000, measuredHarness(evidence), hooks, agentOptions);
+      Math.max(100, Math.floor(config.leaseMs / 3)), 60_000, measuredHarness(evidence), hooks, agentOptions, {}, plugins);
   }, { connection, concurrency: 1, lockDuration: config.leaseMs });
   worker.on("error", (error) => console.error(error));
   worker.on("failed", (_job, error) => console.error(error));

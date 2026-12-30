@@ -397,15 +397,24 @@
                                   "const": "DETERMINISTIC"
                                 },
                                 "handler": {
-                                  "type": "string",
-                                  "enum": [
-                                    "generate-summary",
-                                    "finalize",
-                                    "select-aws-sources",
-                                    "select-azure-sources",
-                                    "select-gcp-sources",
-                                    "collect-sources",
-                                    "generate-cloud-report"
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "generate-summary",
+                                        "finalize",
+                                        "select-aws-sources",
+                                        "select-azure-sources",
+                                        "select-gcp-sources",
+                                        "collect-sources",
+                                        "generate-cloud-report"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "maxLength": 100,
+                                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                                    }
                                   ]
                                 }
                               },
@@ -466,10 +475,19 @@
                                   "const": "TOOL"
                                 },
                                 "handler": {
-                                  "type": "string",
-                                  "enum": [
-                                    "publish-report",
-                                    "publish-approved-report"
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "publish-report",
+                                        "publish-approved-report"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "maxLength": 100,
+                                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                                    }
                                   ]
                                 },
                                 "toolVersion": {

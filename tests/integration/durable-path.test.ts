@@ -1,3 +1,5 @@
+import { PluginRegistry } from "@agentflow/plugins";
+import { researchPlugin } from "@agentflow/research";
 import type { Credential } from "../../apps/api/src/auth.ts";
 import { once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
@@ -71,6 +73,12 @@ function assertTestDatabaseUrl(connectionString: string): void {
   }
 }
 
+/** The reference workflow, and the tool an agent of these tests is allowed. */
+const plugins = new PluginRegistry([researchPlugin, { name: "test", apiVersion: 1, tools: [{
+  name: "lookup", version: "1", description: "Test", effectClass: "PURE", providerSchema: { type: "object" },
+  inputSchema: z.unknown(), outputSchema: z.unknown(), execute: () => ({}),
+}] }]);
+
 let database: Database;
 let queue: Queue;
 let queueEvents: QueueEvents;
@@ -99,7 +107,7 @@ async function restartApi(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });
-  server = createApp(database, queue, testCredentials).listen(0);
+  server = createApp(database, queue, testCredentials, { plugins }).listen(0);
   await once(server, "listening");
   const address = server.address() as AddressInfo;
   baseUrl = `http://127.0.0.1:${address.port}`;
@@ -244,6 +252,7 @@ beforeAll(async () => {
     leaseMs: 15_000,
     concurrency: 2,
     queueName: testQueueName,
+    plugins,
     harness: new AgentHarness(
       new ProviderRegistry().register(new ScriptedResearchProvider()),
       new ToolRegistry(),
@@ -253,7 +262,7 @@ beforeAll(async () => {
   dispatcher = createOutboxDispatcher(database, queue, 25);
   dispatcher.start();
 
-  const app = createApp(database, queue, testCredentials);
+  const app = createApp(database, queue, testCredentials, { plugins });
   server = app.listen(0);
   await once(server, "listening");
   const address = server.address() as AddressInfo;
