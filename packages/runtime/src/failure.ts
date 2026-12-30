@@ -160,130 +160,55 @@ export async function cancelLockedOperation(
   return { cancelled: true };
 }
 
+export type FailureSettlement =
+  | { retryScheduled: true; nextAttemptAt: Date }
+  | { retryScheduled: false; runFailed: true }
+  | { retryScheduled: false; timedOut: true }
+  | { retryScheduled: false; cancelled: true };
+
 export async function settleOperationFailure(
   database: Database,
   operation: ClaimedOperation,
   failure: OperationFailure,
-): Promise<
-  | { retryScheduled: true; nextAttemptAt: Date }
-  | { retryScheduled: false; runFailed: true }
-  | { retryScheduled: false; timedOut: true }
-  | { retryScheduled: false; cancelled: true }
-> {
-  return withTransaction(database, async (transaction) => {
-    const locked = await transaction.query<FenceRow & RetryPolicyState & { max_attempts: number }>(
-      `SELECT ${fenceColumnsSql},
-         ws.attempt_count, ws.max_attempts, ws.retry_initial_ms,
-         ws.retry_multiplier, ws.retry_cap_ms
-       FROM workflow_runs wr
-       JOIN workflow_steps ws ON ws.run_id = wr.id
-       WHERE wr.id = $1 AND ws.id = $2
-       FOR UPDATE OF wr, ws`,
-      [operation.runId, operation.operationId],
-    );
-    const row = locked.rows[0];
-    if (!row) throw new NotFoundError("Operation not found");
-    assertFence(row, operation, claimedSettlement, "Operation failure");
-    if (row.control === "CANCEL_REQUESTED") {
-      const cancelled = await cancelLockedOperation(transaction, operation);
-      return { retryScheduled: false, ...cancelled };
-    }
+): Promise<FailureSettlement> {
+  return withTransaction(database, (transaction) => commitFailure(transaction, operation, failure));
+}
 
-    const payload = { ...failure, attemptNo: operation.attemptNo };
-    await transaction.query(
-      `UPDATE step_attempts
-       SET status = 'FAILED', finished_at = now(), error_class = $1,
-         retryable = $2, error_json = $3::jsonb
-       WHERE id = $4 AND status = 'RUNNING' AND epoch = $5`,
-      [failure.errorClass, failure.retryable, JSON.stringify(payload), operation.attemptId, operation.leaseEpoch],
-    );
+/** Records a failed attempt, and the retry or the end of the run, in the caller's transaction under the lease fence. */
+export async function commitFailure(
+  transaction: Transaction,
+  operation: ClaimedOperation,
+  failure: OperationFailure,
+): Promise<FailureSettlement> {
+  const locked = await transaction.query<FenceRow & RetryPolicyState & { max_attempts: number }>(
+    `SELECT ${fenceColumnsSql},
+       ws.attempt_count, ws.max_attempts, ws.retry_initial_ms,
+       ws.retry_multiplier, ws.retry_cap_ms
+     FROM workflow_runs wr
+     JOIN workflow_steps ws ON ws.run_id = wr.id
+     WHERE wr.id = $1 AND ws.id = $2
+     FOR UPDATE OF wr, ws`,
+    [operation.runId, operation.operationId],
+  );
+  const row = locked.rows[0];
+  if (!row) throw new NotFoundError("Operation not found");
+  assertFence(row, operation, claimedSettlement, "Operation failure");
+  if (row.control === "CANCEL_REQUESTED") {
+    const cancelled = await cancelLockedOperation(transaction, operation);
+    return { retryScheduled: false, ...cancelled };
+  }
 
-    if (!row.deadline_valid) {
-      const timeout = { code: "RUN_DEADLINE_EXCEEDED", cause: payload };
-      await transaction.query(
-        `UPDATE tool_executions SET invocation_status = 'UNKNOWN', completed_at = now()
-         WHERE attempt_id = $1 AND invocation_status = 'IN_FLIGHT'`,
-        [operation.attemptId],
-      );
-      await transaction.query(
-        `UPDATE idempotency_records SET status = 'UNKNOWN', updated_at = now()
-         WHERE operation_id = $1 AND status = 'IN_FLIGHT'`,
-        [operation.operationId],
-      );
-      await transaction.query(
-        `UPDATE workflow_steps
-         SET status = 'FAILED', lease_owner = NULL, lease_expires_at = NULL,
-           next_attempt_at = NULL, completed_at = now(), failure_json = $1::jsonb
-         WHERE id = $2`,
-        [JSON.stringify(timeout), operation.operationId],
-      );
-      await transaction.query(
-        `UPDATE workflow_runs
-         SET lifecycle = 'TIMED_OUT', wait_reason = 'NONE', failure_json = $1::jsonb,
-           finished_at = now() WHERE id = $2`,
-        [JSON.stringify(timeout), operation.runId],
-      );
-      const sequence = await nextEventSequence(transaction, operation.runId);
-      await transaction.query(
-        `INSERT INTO audit_events
-           (id, run_id, sequence, step_id, attempt_id, type, payload_json)
-         VALUES ($1, $2, $3, $4, $5, 'RUN_TIMED_OUT', $6::jsonb)`,
-        [randomUUID(), operation.runId, sequence, operation.operationId, operation.attemptId, JSON.stringify(timeout)],
-      );
-      return { retryScheduled: false, timedOut: true };
-    }
+  const payload = { ...failure, attemptNo: operation.attemptNo };
+  await transaction.query(
+    `UPDATE step_attempts
+     SET status = 'FAILED', finished_at = now(), error_class = $1,
+       retryable = $2, error_json = $3::jsonb
+     WHERE id = $4 AND status = 'RUNNING' AND epoch = $5`,
+    [failure.errorClass, failure.retryable, JSON.stringify(payload), operation.attemptId, operation.leaseEpoch],
+  );
 
-    const canRetry = failure.retryable && row.attempt_count < row.max_attempts;
-    if (canRetry) {
-      await transaction.query(
-        `UPDATE tool_executions SET invocation_status = 'ABANDONED', completed_at = now()
-         WHERE attempt_id = $1 AND invocation_status = 'IN_FLIGHT'`,
-        [operation.attemptId],
-      );
-      const delayMs = retryDelayMs(row, failure.retryAfterMs);
-      const due = await transaction.query<{ next_attempt_at: Date }>(
-        `UPDATE workflow_steps
-         SET status = 'RETRY_WAIT', lease_owner = NULL, lease_expires_at = NULL,
-           next_attempt_at = LEAST(
-             now() + ($1 * interval '1 millisecond'),
-             (SELECT deadline_at FROM workflow_runs WHERE id = $2)
-           ), failure_json = $3::jsonb
-         WHERE id = $4
-         RETURNING next_attempt_at`,
-        [delayMs, operation.runId, JSON.stringify(payload), operation.operationId],
-      );
-      if (row.control === "PAUSE_REQUESTED") {
-        await transaction.query(
-          "UPDATE workflow_runs SET control = 'PAUSED', wait_reason = 'RETRY' WHERE id = $1",
-          [operation.runId],
-        );
-      } else {
-        await transaction.query(
-          "UPDATE workflow_runs SET wait_reason = 'RETRY' WHERE id = $1",
-          [operation.runId],
-        );
-      }
-      const sequence = await nextEventSequence(transaction, operation.runId);
-      await transaction.query(
-        `INSERT INTO audit_events
-           (id, run_id, sequence, step_id, attempt_id, type, payload_json)
-         VALUES ($1, $2, $3, $4, $5, 'OPERATION_RETRY_SCHEDULED', $6::jsonb)`,
-        [
-          randomUUID(),
-          operation.runId,
-          sequence,
-          operation.operationId,
-          operation.attemptId,
-          JSON.stringify({ ...payload, delayMs, nextAttemptAt: due.rows[0]?.next_attempt_at }),
-        ],
-      );
-      return { retryScheduled: true, nextAttemptAt: due.rows[0]!.next_attempt_at };
-    }
-
-    const terminalFailure = {
-      ...payload,
-      exhausted: failure.retryable && row.attempt_count >= row.max_attempts,
-    };
+  if (!row.deadline_valid) {
+    const timeout = { code: "RUN_DEADLINE_EXCEEDED", cause: payload };
     await transaction.query(
       `UPDATE tool_executions SET invocation_status = 'UNKNOWN', completed_at = now()
        WHERE attempt_id = $1 AND invocation_status = 'IN_FLIGHT'`,
@@ -299,24 +224,107 @@ export async function settleOperationFailure(
        SET status = 'FAILED', lease_owner = NULL, lease_expires_at = NULL,
          next_attempt_at = NULL, completed_at = now(), failure_json = $1::jsonb
        WHERE id = $2`,
-      [JSON.stringify(terminalFailure), operation.operationId],
+      [JSON.stringify(timeout), operation.operationId],
     );
     await transaction.query(
       `UPDATE workflow_runs
-       SET lifecycle = 'FAILED', wait_reason = 'NONE', failure_json = $1::jsonb,
-         finished_at = now()
-       WHERE id = $2`,
-      [JSON.stringify(terminalFailure), operation.runId],
+       SET lifecycle = 'TIMED_OUT', wait_reason = 'NONE', failure_json = $1::jsonb,
+         finished_at = now() WHERE id = $2`,
+      [JSON.stringify(timeout), operation.runId],
     );
     const sequence = await nextEventSequence(transaction, operation.runId);
     await transaction.query(
       `INSERT INTO audit_events
          (id, run_id, sequence, step_id, attempt_id, type, payload_json)
-       VALUES ($1, $2, $3, $4, $5, 'OPERATION_FAILED', $6::jsonb)`,
-      [randomUUID(), operation.runId, sequence, operation.operationId, operation.attemptId, JSON.stringify(terminalFailure)],
+       VALUES ($1, $2, $3, $4, $5, 'RUN_TIMED_OUT', $6::jsonb)`,
+      [randomUUID(), operation.runId, sequence, operation.operationId, operation.attemptId, JSON.stringify(timeout)],
     );
-    return { retryScheduled: false, runFailed: true };
-  });
+    return { retryScheduled: false, timedOut: true };
+  }
+
+  const canRetry = failure.retryable && row.attempt_count < row.max_attempts;
+  if (canRetry) {
+    await transaction.query(
+      `UPDATE tool_executions SET invocation_status = 'ABANDONED', completed_at = now()
+       WHERE attempt_id = $1 AND invocation_status = 'IN_FLIGHT'`,
+      [operation.attemptId],
+    );
+    const delayMs = retryDelayMs(row, failure.retryAfterMs);
+    const due = await transaction.query<{ next_attempt_at: Date }>(
+      `UPDATE workflow_steps
+       SET status = 'RETRY_WAIT', lease_owner = NULL, lease_expires_at = NULL,
+         next_attempt_at = LEAST(
+           now() + ($1 * interval '1 millisecond'),
+           (SELECT deadline_at FROM workflow_runs WHERE id = $2)
+         ), failure_json = $3::jsonb
+       WHERE id = $4
+       RETURNING next_attempt_at`,
+      [delayMs, operation.runId, JSON.stringify(payload), operation.operationId],
+    );
+    if (row.control === "PAUSE_REQUESTED") {
+      await transaction.query(
+        "UPDATE workflow_runs SET control = 'PAUSED', wait_reason = 'RETRY' WHERE id = $1",
+        [operation.runId],
+      );
+    } else {
+      await transaction.query(
+        "UPDATE workflow_runs SET wait_reason = 'RETRY' WHERE id = $1",
+        [operation.runId],
+      );
+    }
+    const sequence = await nextEventSequence(transaction, operation.runId);
+    await transaction.query(
+      `INSERT INTO audit_events
+         (id, run_id, sequence, step_id, attempt_id, type, payload_json)
+       VALUES ($1, $2, $3, $4, $5, 'OPERATION_RETRY_SCHEDULED', $6::jsonb)`,
+      [
+        randomUUID(),
+        operation.runId,
+        sequence,
+        operation.operationId,
+        operation.attemptId,
+        JSON.stringify({ ...payload, delayMs, nextAttemptAt: due.rows[0]?.next_attempt_at }),
+      ],
+    );
+    return { retryScheduled: true, nextAttemptAt: due.rows[0]!.next_attempt_at };
+  }
+
+  const terminalFailure = {
+    ...payload,
+    exhausted: failure.retryable && row.attempt_count >= row.max_attempts,
+  };
+  await transaction.query(
+    `UPDATE tool_executions SET invocation_status = 'UNKNOWN', completed_at = now()
+     WHERE attempt_id = $1 AND invocation_status = 'IN_FLIGHT'`,
+    [operation.attemptId],
+  );
+  await transaction.query(
+    `UPDATE idempotency_records SET status = 'UNKNOWN', updated_at = now()
+     WHERE operation_id = $1 AND status = 'IN_FLIGHT'`,
+    [operation.operationId],
+  );
+  await transaction.query(
+    `UPDATE workflow_steps
+     SET status = 'FAILED', lease_owner = NULL, lease_expires_at = NULL,
+       next_attempt_at = NULL, completed_at = now(), failure_json = $1::jsonb
+     WHERE id = $2`,
+    [JSON.stringify(terminalFailure), operation.operationId],
+  );
+  await transaction.query(
+    `UPDATE workflow_runs
+     SET lifecycle = 'FAILED', wait_reason = 'NONE', failure_json = $1::jsonb,
+       finished_at = now()
+     WHERE id = $2`,
+    [JSON.stringify(terminalFailure), operation.runId],
+  );
+  const sequence = await nextEventSequence(transaction, operation.runId);
+  await transaction.query(
+    `INSERT INTO audit_events
+       (id, run_id, sequence, step_id, attempt_id, type, payload_json)
+     VALUES ($1, $2, $3, $4, $5, 'OPERATION_FAILED', $6::jsonb)`,
+    [randomUUID(), operation.runId, sequence, operation.operationId, operation.attemptId, JSON.stringify(terminalFailure)],
+  );
+  return { retryScheduled: false, runFailed: true };
 }
 
 /**

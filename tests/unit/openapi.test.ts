@@ -81,7 +81,7 @@ describe("breakingChanges", () => {
     ["a field that can now be absent", (next) => { next.components.schemas.Run.required.shift(); }, "answer 200.id: no longer always present"],
     ["a field that can now be null", (next) => { next.components.schemas.Run.properties.workflowName.type = ["string", "null"]; }, "answer 200.workflowName: type changed"],
     ["another format in an answer", (next) => { next.components.schemas.Run.properties.id.format = "ulid"; }, "answer 200.id: format changed"],
-    ["a removed value of an open enum", (next) => { next.components.schemas.Step.properties.kind["x-extensible-enum"].pop(); }, "value AGENT removed"],
+    ["a removed value of an open enum", (next) => { next.components.schemas.Step.properties.kind["x-extensible-enum"].pop(); }, "value REMOTE removed"],
     ["another success status", (next) => { const { responses } = next.paths["/runs"].post; responses["202"] = responses["201"]; delete responses["201"]; }, "answer 201 removed"],
     ["a keyword it does not know", (next) => { runBody(next).properties.input.not = {}; }, "body.input: not changed"],
   ])("refuses %s", (_name, change, message) => expect(after(change).join("\n")).toContain(message));

@@ -93,7 +93,7 @@ Small, independent fixes. Each begins with a failing test.
 ### M3: Developer platform
 
 - `/v1` API with an OpenAPI document generated from the schemas and checked for breaking changes in CI (Decision 5). Done, except that the console and CLI do not use it yet.
-- Remote worker protocol: claim, heartbeat, complete, fail, with epochs (Decision 3).
+- Remote worker protocol: claim, heartbeat, complete, fail, with epochs (Decision 3). Done.
 - TypeScript SDK: typed client, `defineWorkflow`, step handlers, worker, webhook verification.
 - CLI as a compiled package with `init`, `dev`, `deploy` and `logs`, and operating-system credential storage (D-07, S-19).
 - Webhooks with signing, retries, redelivery and outbound protections (Decision 9).

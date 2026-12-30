@@ -34,7 +34,7 @@ Review this document whenever a new entry point, credential type, tenant-supplie
 
 ```
  internet client / console / CLI / MCP client
-        |  (1) authentication, tenant resolution, limits
+        |  (1) authentication, tenant resolution, limits; customer workers also enter here
         v
       API  ----(2) tenant-scoped queries---->  PostgreSQL   (source of truth)
         |                                          ^
@@ -44,10 +44,10 @@ Review this document whenever a new entry point, credential type, tenant-supplie
                                                    |
                           (5) prompts leave        |  (6) tool calls and webhooks leave
                           v                        v
-                    model provider         customer endpoint / customer worker
+                    model provider         customer endpoint
 ```
 
-Isolation failed at boundaries 1 and 2 until M0 put the tenant in every query. Boundary 3 is well designed: a forged or replayed job cannot authorise work, because eligibility is checked again in PostgreSQL. Boundary 6 does not exist yet and will be the most dangerous one when it does.
+Isolation failed at boundaries 1 and 2 until M0 put the tenant in every query. Boundary 3 is well designed: a forged or replayed job cannot authorise work, because eligibility is checked again in PostgreSQL. A customer's worker comes in through boundary 1 like any client: it calls us, we never call it. Boundary 6 does not exist yet and will be the most dangerous one when it does.
 
 ## 4. Threats by category (STRIDE)
 
@@ -72,7 +72,9 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Threat | Status | Control |
 |---|---|---|
 | Cross-tenant modification through URL variants | Mitigated in two layers (S-01, S-11) | Tenant predicate in every query, row-level security, and a route test matrix that also passes with the predicates removed |
-| Stale worker commits after losing its lease | Mitigated | Fencing epochs |
+| Stale worker commits after losing its lease | Mitigated, for customers' workers too | Fencing epochs |
+| One worker settles a step that another claimed | Mitigated | An attempt belongs to the key that claimed it, and its id is random |
+| Leaked worker key | Partial. It can take the environment's remote steps, read their inputs and return false results, until it is revoked | The key reaches nothing else; expiry and revocation; the attempt records which key claimed it |
 | Forged queue message | Mitigated | Claim is re-checked in PostgreSQL. Redis still needs authentication (S-06) |
 | Changing an approved payload | Mitigated | Hash match and immutability triggers |
 | Rewriting history | Mitigated against the application (S-18). The login owns the tables, so whoever holds it can still turn triggers off | Append-only triggers on `audit_events` and `audit_log`; the role that requests run as may only read and add |
@@ -104,6 +106,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Many sign-ups to multiply the token limit | Partial. Sign-up is off by default and needs a daily token limit, but that is per organisation and nothing caps the total | Domain list, emails limited per address and client; a cap for the installation is later work |
 | Unlimited runs or spend | Partial (S-02): ceilings per environment on open runs, running steps and tokens per day. The last two are unlimited until the operator sets them. Calls already in flight can pass the token limit, and requests are counted per API process | Rate limits, quotas, hard spend ceiling |
 | One tenant fills the shared queue | Mitigated (P-03): dispatch shares the queue between environments. One with very long steps can still hold every worker slot unless its running steps are limited | Fair dispatch, per-tenant concurrency |
+| A customer's worker holds claims or polls without pause | Mitigated within its environment | A deadline for each attempt, however often the lease is renewed; requests and running steps limited per environment |
 | Backlog amplification | Open (R-04) | Correct lost-delivery detection (M1) |
 | Expensive list queries | Open (P-01) | Keyset pagination and indexes (M1) |
 | PDF rendering exhausts memory | Partial (P-08) | Concurrency cap, separate role (M0 cap, M5 role) |
@@ -116,7 +119,7 @@ Status: **Mitigated**, **Partial**, **Open**, or **Future** (arises with planned
 | Broad scopes on every credential | Mitigated (S-08): keys and members are scoped. A configured credential and the console administrator still hold nearly everything, in their own organisation only | Scoped keys, member roles |
 | Access kept after leaving an organisation | Mitigated. Membership is read on every request, and removal revokes the invitations the person left open. API keys they created keep working unless the administrator asks for them to be revoked; the answer names them | Per-request membership check, `revokeKeys` |
 | Intercepted invitation | Partial. Whoever holds the token can use it, once, for up to 30 days | Single use, expiry, revocation, audit entry for whoever accepted. Emailing invitations is later work |
-| Customer code escapes into the platform | Avoided by design | Customer code runs in customer-operated workers, never in ours |
+| Customer code escapes into the platform | Avoided by design | Customer code runs in customer-operated workers, never in ours. Their output is stored and passed on as data |
 | Container breakout as root | Partial (S-14): runs as `node` | Non-root user, read-only filesystem, dropped capabilities (M0 user, M5 rest) |
 | Crash switch through environment | Mitigated (S-05) | Remove evaluation hooks from the production entry point (M0) |
 

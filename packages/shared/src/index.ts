@@ -46,7 +46,7 @@ export function setExecutionSpanAttributes(
   }
 }
 
-export const stepKinds = ["DETERMINISTIC", "APPROVAL", "TOOL", "AGENT"] as const;
+export const stepKinds = ["DETERMINISTIC", "APPROVAL", "TOOL", "AGENT", "REMOTE"] as const;
 export const effectClasses = [
   "PURE",
   "REPEATABLE_READ",
@@ -158,11 +158,26 @@ const agentStepDefinitionSchema = z.object({
   }
 });
 
+/** What a customer calls a step of their own. Their worker names the handlers it has when it claims. */
+const remoteHandlerSchema = z.string().max(100).regex(/^[a-z0-9][a-z0-9._-]*$/);
+
+/** A step that the customer's own worker runs (ARCHITECTURE.md, Decision 3). */
+const remoteStepDefinitionSchema = z.object({
+  key: z.string().min(1).max(100).regex(/^[a-z0-9][a-z0-9-]*$/),
+  kind: z.literal("REMOTE"),
+  handler: remoteHandlerSchema,
+  /** Required, because it decides whether the step may run again after its worker disappears. */
+  effectClass: z.enum(["PURE", "REPEATABLE_READ", "RECEIVER_IDEMPOTENT_WRITE", "UNSAFE_WRITE"]),
+  /** How long one attempt may take, however often its lease is renewed. */
+  timeoutMs: z.number().int().min(1_000).max(86_400_000).default(60_000),
+});
+
 export const workflowStepDefinitionSchema = z.union([
   deterministicStepDefinitionSchema,
   approvalStepDefinitionSchema,
   toolStepDefinitionSchema,
   agentStepDefinitionSchema,
+  remoteStepDefinitionSchema,
 ]);
 
 /**
@@ -232,6 +247,9 @@ export function stepOutputKeys(step: WorkflowStepDefinition, previous: StateKeys
       return step.outputKey
         ? { open: previous.open, keys: new Set([...previous.keys, step.outputKey]) }
         : closed(agentResultKeys);
+    case "REMOTE":
+      // Whatever the customer's worker returns.
+      return { open: true, keys: new Set() };
     default:
       switch (step.handler) {
         case "generate-summary":
@@ -327,6 +345,7 @@ export const createWorkflowSchema = z.object({
 /** What a caller may do. Every API route except the few that hold no tenant data names one. */
 export const apiScopes = [
   "runs:read", "runs:write", "workflows:write", "approvals:decide", "effects:reconcile", "keys:manage", "members:manage", "audit:read",
+  "steps:execute",
 ] as const;
 export type ApiScope = (typeof apiScopes)[number];
 
@@ -336,25 +355,30 @@ export const apiRoles = {
   developer: ["runs:read", "runs:write", "workflows:write"],
   operator: ["runs:read", "runs:write", "workflows:write", "effects:reconcile"],
   reviewer: ["runs:read", "approvals:decide"],
+  /** For the key of a customer worker. Not for people, and not part of developer: it decides what steps return. */
+  worker: ["steps:execute"],
   admin: apiScopes,
 } as const satisfies Record<string, readonly ApiScope[]>;
 export type ApiRole = keyof typeof apiRoles;
+/** The roles a person can have in an organisation. */
+export const memberRoles = ["viewer", "developer", "operator", "reviewer", "admin"] as const satisfies readonly ApiRole[];
 
 const roleSchema = z.enum(Object.keys(apiRoles) as [ApiRole, ...ApiRole[]]);
+const memberRoleSchema = z.enum(memberRoles);
 /** Roles of approval steps the holder may decide. */
 const reviewerRolesSchema = z.array(z.string().trim().min(1).max(100)).max(20).default([]);
 
 export const createInvitationSchema = z.object({
   /** Whom it is for. A note for the list, not checked against whoever accepts. */
   name: z.string().trim().min(1).max(100),
-  role: roleSchema,
+  role: memberRoleSchema,
   reviewerRoles: reviewerRolesSchema,
   /** A week unless given, at most 30 days. */
   expiresInMs: z.number().int().min(60_000).max(2_592_000_000).default(604_800_000),
 }).strict();
 
 /** Both parts, so that nothing is kept or dropped by accident. */
-export const changeMemberSchema = z.object({ role: roleSchema, reviewerRoles: reviewerRolesSchema.unwrap() }).strict();
+export const changeMemberSchema = z.object({ role: memberRoleSchema, reviewerRoles: reviewerRolesSchema.unwrap() }).strict();
 
 export const acceptInvitationSchema = z.object({ token: z.string().regex(/^afi_[a-f0-9]{64}$/) }).strict();
 
@@ -416,6 +440,35 @@ export const createRunSchema = z.object({
   /** Run-level budget in USD; requires a configured price for every AGENT model. */
   maxCostUsd: z.number().positive().max(1_000_000).optional(),
 });
+
+/** PostgreSQL cannot store U+0000 or half of a surrogate pair in JSON. JSON.stringify escapes both. */
+const storable = (value: unknown) => !/(?:^|[^\\])(?:\\\\)*\\u(?:0000|d[89a-f])/i.test(JSON.stringify(value));
+const notStorable = "Text may not contain U+0000 or an unpaired surrogate";
+
+/** How long a claim is good for without a heartbeat. Longer means fewer requests and slower recovery. */
+const leaseMsSchema = z.number().int().min(1_000).max(600_000).default(60_000);
+
+export const claimStepSchema = z.object({
+  /** A name for the worker process, shown with the attempt. */
+  workerId: z.string().trim().min(1).max(100),
+  handlers: z.array(remoteHandlerSchema).min(1).max(100),
+  leaseMs: leaseMsSchema,
+});
+
+export const heartbeatStepSchema = z.object({ leaseMs: leaseMsSchema });
+
+export const completeStepSchema = z.object({ output: z.record(z.string(), z.unknown()) })
+  .refine(storable, { message: notStorable, path: ["output"] });
+
+export const failStepSchema = z.object({
+  code: z.string().regex(/^[A-Z][A-Z0-9_]{0,99}$/).default("STEP_FAILED"),
+  message: z.string().trim().min(1).max(1_000),
+  retryable: z.boolean(),
+  /** Wait at least this long before the next attempt. */
+  retryAfterMs: z.number().int().min(0).max(86_400_000).optional(),
+  /** Only the worker can know that an unsafe write never left. Unless it says so, nobody resends it. */
+  effect: z.enum(["NONE", "UNKNOWN"]).default("UNKNOWN"),
+}).refine(storable, { message: notStorable, path: ["message"] });
 
 /** Operator-configured price for one provider/model, in USD per million tokens. */
 export const modelPriceSchema = z.object({

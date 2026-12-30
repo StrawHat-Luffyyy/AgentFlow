@@ -59,19 +59,20 @@ export function createOutboxDispatcher(
            ORDER BY o.environment_id LIMIT 1)
          FROM waiting w WHERE w.environment_id IS NOT NULL
        ), busy AS (
-         SELECT environment_id, count(*) AS steps FROM (
-           SELECT environment_id FROM workflow_steps WHERE status = 'RUNNING'
+         -- Steps on customers' own workers count towards the limit, but take no turn from anyone here.
+         SELECT environment_id, count(*) AS steps, count(*) FILTER (WHERE kind <> 'REMOTE') AS ours FROM (
+           SELECT environment_id, kind FROM workflow_steps WHERE status = 'RUNNING'
            UNION ALL
-           SELECT environment_id FROM workflow_steps WHERE id = ANY($2::uuid[]) AND status = 'READY'
+           SELECT environment_id, kind FROM workflow_steps WHERE id = ANY($2::uuid[]) AND status = 'READY'
          ) work GROUP BY environment_id
        ), front AS (
          -- The turn of the delivery at the head of the queue, or 0 so that nothing comes before it.
-         SELECT COALESCE((SELECT 1 + (SELECT count(*) FROM workflow_steps r WHERE r.status = 'RUNNING' AND r.environment_id = s.environment_id)
+         SELECT COALESCE((SELECT 1 + (SELECT count(*) FROM workflow_steps r WHERE r.status = 'RUNNING' AND r.kind <> 'REMOTE' AND r.environment_id = s.environment_id)
            FROM workflow_steps s WHERE s.id = $4::uuid AND s.status = 'READY'), 0) AS turn
        ), turns AS (
          -- An environment's next delivery takes its turn as if all its work in hand came before it.
-         SELECT next.id, COALESCE(busy.steps, 0) + next.place AS turn, COALESCE(busy.steps, 0) + next.place < front.turn AS ahead,
-           row_number() OVER (ORDER BY COALESCE(busy.steps, 0) + next.place, next.available_at, next.id) AS ordinal
+         SELECT next.id, COALESCE(busy.ours, 0) + next.place AS turn, COALESCE(busy.ours, 0) + next.place < front.turn AS ahead,
+           row_number() OVER (ORDER BY COALESCE(busy.ours, 0) + next.place, next.available_at, next.id) AS ordinal
          FROM front CROSS JOIN waiting
          JOIN environments e ON e.id = waiting.environment_id
          LEFT JOIN busy ON busy.environment_id = e.id

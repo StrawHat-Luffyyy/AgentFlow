@@ -1,4 +1,4 @@
-import { Bot, Cog, FileCheck2, Send, Sparkles } from "lucide-react";
+import { Bot, Cog, FileCheck2, Send, Server, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@agentflow/ui";
 import { Badge, Tooltip } from "../design/index.js";
@@ -27,6 +27,7 @@ const stepTypes: Record<string, { label: string; icon: ReactNode }> = {
   AGENT: { label: "Agent", icon: <Bot size={16} /> },
   APPROVAL: { label: "Approval", icon: <FileCheck2 size={16} /> },
   TOOL: { label: "Side effect", icon: <Send size={16} /> },
+  REMOTE: { label: "Your worker", icon: <Server size={16} /> },
 };
 
 export function stepType(kind: string): { label: string; icon: ReactNode } {

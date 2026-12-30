@@ -583,6 +583,48 @@
                                 "instructions"
                               ],
                               "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 100,
+                                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "const": "REMOTE"
+                                },
+                                "handler": {
+                                  "type": "string",
+                                  "maxLength": 100,
+                                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                                },
+                                "effectClass": {
+                                  "type": "string",
+                                  "enum": [
+                                    "PURE",
+                                    "REPEATABLE_READ",
+                                    "RECEIVER_IDEMPOTENT_WRITE",
+                                    "UNSAFE_WRITE"
+                                  ]
+                                },
+                                "timeoutMs": {
+                                  "default": 60000,
+                                  "type": "integer",
+                                  "minimum": 1000,
+                                  "maximum": 86400000
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "kind",
+                                "handler",
+                                "effectClass"
+                              ],
+                              "additionalProperties": false
                             }
                           ]
                         }
@@ -1717,7 +1759,7 @@
           "tool-executions"
         ],
         "summary": "Settle an external write whose outcome is unknown",
-        "description": "Confirming needs both `receiverId` and `receipt`.",
+        "description": "Confirming needs both `receiverId` and `receipt`. For a remote step, `receipt` becomes what the step returned.",
         "x-required-scope": "effects:reconcile",
         "parameters": [
           {
@@ -1772,6 +1814,373 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "413": {
+            "$ref": "#/components/responses/413"
+          },
+          "429": {
+            "$ref": "#/components/responses/429"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          },
+          "default": {
+            "$ref": "#/components/responses/default"
+          }
+        }
+      }
+    },
+    "/step-attempts/claim": {
+      "post": {
+        "operationId": "claimStep",
+        "tags": [
+          "step-attempts"
+        ],
+        "summary": "Claim the oldest ready remote step",
+        "description": "`step` is null when no step with one of these handlers is ready, or the environment runs as many steps as it may. Then wait before asking again: a second is enough, and requests are limited per environment.",
+        "x-required-scope": "steps:execute",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Environment"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "handlers": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 100,
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    }
+                  },
+                  "leaseMs": {
+                    "default": 60000,
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 600000
+                  }
+                },
+                "required": [
+                  "workerId",
+                  "handlers"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepClaim"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "413": {
+            "$ref": "#/components/responses/413"
+          },
+          "429": {
+            "$ref": "#/components/responses/429"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          },
+          "default": {
+            "$ref": "#/components/responses/default"
+          }
+        }
+      }
+    },
+    "/step-attempts/{id}/heartbeat": {
+      "post": {
+        "operationId": "heartbeatStep",
+        "tags": [
+          "step-attempts"
+        ],
+        "summary": "Renew a claim",
+        "description": "Send one every third of `leaseMs`. 409 means the claim is lost: stop the work, because its result would be refused.",
+        "x-required-scope": "steps:execute",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Environment"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "leaseMs": {
+                    "default": 60000,
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 600000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepLease"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "413": {
+            "$ref": "#/components/responses/413"
+          },
+          "429": {
+            "$ref": "#/components/responses/429"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          },
+          "default": {
+            "$ref": "#/components/responses/default"
+          }
+        }
+      }
+    },
+    "/step-attempts/{id}/complete": {
+      "post": {
+        "operationId": "completeStep",
+        "tags": [
+          "step-attempts"
+        ],
+        "summary": "Record what a claimed step returned",
+        "description": "`output` becomes the input of the next step. Repeating the call with the same output is safe. 409 means the claim is lost and nothing was recorded.",
+        "x-required-scope": "steps:execute",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Environment"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "output": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "output"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettledStep"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "$ref": "#/components/responses/409"
+          },
+          "413": {
+            "$ref": "#/components/responses/413"
+          },
+          "429": {
+            "$ref": "#/components/responses/429"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          },
+          "default": {
+            "$ref": "#/components/responses/default"
+          }
+        }
+      }
+    },
+    "/step-attempts/{id}/fail": {
+      "post": {
+        "operationId": "failStep",
+        "tags": [
+          "step-attempts"
+        ],
+        "summary": "Record that a claimed step failed",
+        "description": "Runs it again if `retryable`, while attempts are left. A step declared `UNSAFE_WRITE` waits for someone to reconcile it instead, unless `effect` is `NONE`: nothing was written.",
+        "x-required-scope": "steps:execute",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Environment"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "default": "STEP_FAILED",
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]{0,99}$"
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "retryAfterMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "effect": {
+                    "default": "UNKNOWN",
+                    "type": "string",
+                    "enum": [
+                      "NONE",
+                      "UNKNOWN"
+                    ]
+                  }
+                },
+                "required": [
+                  "message",
+                  "retryable"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettledStep"
                 }
               }
             }
@@ -2019,6 +2428,7 @@
                       "developer",
                       "operator",
                       "reviewer",
+                      "worker",
                       "admin"
                     ]
                   },
@@ -2035,7 +2445,8 @@
                         "effects:reconcile",
                         "keys:manage",
                         "members:manage",
-                        "audit:read"
+                        "audit:read",
+                        "steps:execute"
                       ]
                     }
                   },
@@ -3027,7 +3438,8 @@
               "DETERMINISTIC",
               "APPROVAL",
               "TOOL",
-              "AGENT"
+              "AGENT",
+              "REMOTE"
             ]
           },
           "handler": {
@@ -3606,6 +4018,13 @@
           "workerId": {
             "type": "string"
           },
+          "claimedBy": {
+            "description": "Who claimed it through the API. Null for AgentFlow's own workers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": "string",
             "x-extensible-enum": [
@@ -3657,6 +4076,7 @@
           "attemptNo",
           "epoch",
           "workerId",
+          "claimedBy",
           "status",
           "startedAt",
           "deadlineAt",
@@ -5170,7 +5590,8 @@
               "DETERMINISTIC",
               "APPROVAL",
               "TOOL",
-              "AGENT"
+              "AGENT",
+              "REMOTE"
             ]
           },
           "handler": {
@@ -5342,7 +5763,8 @@
                 "effects:reconcile",
                 "keys:manage",
                 "members:manage",
-                "audit:read"
+                "audit:read",
+                "steps:execute"
               ]
             }
           },
@@ -5529,6 +5951,133 @@
           "expiresAt"
         ]
       },
+      "ClaimedStep": {
+        "type": "object",
+        "properties": {
+          "attemptId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Names this claim in the calls that follow."
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stepId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stepKey": {
+            "type": "string"
+          },
+          "handler": {
+            "type": "string"
+          },
+          "effectClass": {
+            "type": "string",
+            "x-extensible-enum": [
+              "PURE",
+              "REPEATABLE_READ",
+              "RECEIVER_IDEMPOTENT_WRITE",
+              "TRANSACTIONAL_LOCAL_WRITE",
+              "RECONCILIABLE_WRITE",
+              "UNSAFE_WRITE"
+            ]
+          },
+          "input": {
+            "description": "The run's input for the first step, otherwise what the step before returned."
+          },
+          "attemptNo": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "maxAttempts": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "The same for every attempt at this step. Send it with an external write, so the receiver can tell a repeat."
+          },
+          "leaseMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The claim is lost this long after it was made, unless a heartbeat renews it."
+          },
+          "leaseExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deadlineAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the attempt times out, whether or not the lease is renewed."
+          }
+        },
+        "required": [
+          "attemptId",
+          "runId",
+          "stepId",
+          "stepKey",
+          "handler",
+          "effectClass",
+          "input",
+          "attemptNo",
+          "maxAttempts",
+          "idempotencyKey",
+          "leaseMs",
+          "leaseExpiresAt",
+          "deadlineAt"
+        ]
+      },
+      "SettledStep": {
+        "type": "object",
+        "properties": {
+          "attemptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stepStatus": {
+            "type": "string",
+            "x-extensible-enum": [
+              "PENDING",
+              "READY",
+              "RUNNING",
+              "RETRY_WAIT",
+              "WAITING_APPROVAL",
+              "UNKNOWN",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED"
+            ],
+            "description": "UNKNOWN waits for someone to reconcile the write. CANCELLED means the run was cancelled and the result discarded."
+          },
+          "nextAttemptAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "attemptId",
+          "runId",
+          "stepStatus",
+          "nextAttemptAt"
+        ]
+      },
       "ApprovalList": {
         "type": "object",
         "properties": {
@@ -5567,7 +6116,8 @@
                 "effects:reconcile",
                 "keys:manage",
                 "members:manage",
-                "audit:read"
+                "audit:read",
+                "steps:execute"
               ]
             }
           },
@@ -5868,6 +6418,47 @@
           "replayed",
           "run",
           "approvals"
+        ]
+      },
+      "StepClaim": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClaimedStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "step"
+        ]
+      },
+      "StepLease": {
+        "type": "object",
+        "properties": {
+          "attemptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "leaseMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "leaseExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "attemptId",
+          "leaseMs",
+          "leaseExpiresAt"
         ]
       },
       "ApiKeyList": {

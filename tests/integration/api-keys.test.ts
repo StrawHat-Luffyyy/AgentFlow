@@ -44,6 +44,8 @@ const required: Record<string, ApiScope | "public" | "any caller" | "people"> = 
   "POST /me/provider/connect": "people", "POST /me/provider/disconnect": "people",
   "GET /invitations": "members:manage", "POST /invitations": "members:manage", "DELETE /invitations/:id": "members:manage",
   "GET /v1/openapi.json": "public",
+  "POST /step-attempts/claim": "steps:execute", "POST /step-attempts/:id/heartbeat": "steps:execute",
+  "POST /step-attempts/:id/complete": "steps:execute", "POST /step-attempts/:id/fail": "steps:execute",
 };
 // Under /v1 an operation needs what it needs at its older path. One without an older path has to be listed above.
 for (const { method, path } of Object.values(operations)) {
