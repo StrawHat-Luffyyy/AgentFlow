@@ -323,6 +323,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+const post = <T>(path: string, body?: unknown) => request<T>(path, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+/** What the sign-in page can offer on this installation. */
+export interface SignInMethods { signUp: boolean; passwordReset: boolean; provider: { name: string; signUp: boolean } | null }
+
+export interface Account {
+  username: string;
+  /** Null until confirmed. */
+  email: string | null;
+  /** "operator": set by the installation's configuration. "none": signs in only through the provider. */
+  password: "set" | "none" | "operator";
+  emailAvailable: boolean;
+  provider: { name: string; connected: boolean } | null;
+}
+
 export const api = {
   login: (username: string, password: string) =>
     request<{ user: { id: string; username: string; roles: string[] } }>("/auth/login", {
@@ -330,6 +345,18 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ status: string }>("/auth/logout", { method: "POST" }),
+  signInMethods: () => request<SignInMethods>("/auth/methods"),
+  signUp: (email: string) => post<{ status: string }>("/auth/sign-up", { email }),
+  completeSignUp: (token: string, password: string) => post<{ user: { username: string } }>("/auth/sign-up/complete", { token, password }),
+  requestPasswordReset: (login: string) => post<{ status: string }>("/auth/password-reset", { login }),
+  completePasswordReset: (token: string, password: string) => post<{ user: { username: string } }>("/auth/password-reset/complete", { token, password }),
+  startProviderSignIn: () => post<{ url: string }>("/auth/oidc/start"),
+  account: () => request<Account>("/me/account"),
+  changePassword: (currentPassword: string, newPassword: string) => post<{ status: string }>("/me/password", { currentPassword, newPassword }),
+  changeEmail: (email: string, currentPassword: string) => post<{ status: string }>("/me/email", { email, currentPassword }),
+  confirmEmail: (token: string) => post<{ email: string }>("/me/email/confirm", { token }),
+  connectProvider: (currentPassword: string) => post<{ url: string }>("/me/provider/connect", { currentPassword }),
+  disconnectProvider: (currentPassword: string) => post<{ status: string }>("/me/provider/disconnect", { currentPassword }),
   me: () => request<{ id: string; roles: string[]; username?: string }>("/me"),
   listRuns: (filters: RunFilters = {}) => {
     const query = new URLSearchParams({ limit: "100" });

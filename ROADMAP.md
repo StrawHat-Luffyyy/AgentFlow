@@ -85,7 +85,7 @@ Small, independent fixes. Each begins with a failing test.
 - Append-only audit log for sign-in, access denial, keys, members and limits (S-09, S-18). Done.
 - Per-environment quotas, concurrency and fair claiming (Decision 10, P-03). Done. Requests per minute stay the same for every environment.
 - Separation of duties for approvals (Decision 12, S-12). Done, per environment and off by default.
-- Email and password sign-up behind a configuration switch; OIDC sign-in.
+- Email and password sign-up behind a configuration switch; OIDC sign-in (Decisions 7 and 13). Done, with changing and resetting a password. Off by default.
 
 **Done when:** a generated test tries every endpoint with another tenant's ids and with every role; the row-level security tests pass with the application predicate deliberately removed; one tenant's backlog does not breach the isolation target for another.
 **Migration:** additive, with a backfill rehearsed on a copy of real data. No column is dropped.

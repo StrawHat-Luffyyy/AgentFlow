@@ -2,6 +2,7 @@ import { Suspense, lazy, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { BrandMark, ThemeProvider, ToastProvider, TooltipProvider } from "./design/index.js";
 import { SessionProvider, useSession } from "./lib/session.js";
+import { ChoosePasswordPage, ConfirmEmailPage, ForgotPasswordPage, SignUpPage } from "./pages/AccountPages.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { RunsPage } from "./pages/RunsPage.js";
 import { AppShell } from "./shell/AppShell.js";
@@ -29,7 +30,7 @@ function RequireSession({ children }: { children: ReactNode }) {
       </main>
     );
   }
-  if (!principal) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
+  if (!principal) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}${location.hash}` }} />;
   return <>{children}</>;
 }
 
@@ -49,6 +50,12 @@ export function App() {
             <BrowserRouter>
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
+                {/* The API and pnpm reset-password write these addresses into links. */}
+                <Route path="/sign-up" element={<SignUpPage />} />
+                <Route path="/welcome" element={<ChoosePasswordPage purpose="sign-up" />} />
+                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                <Route path="/reset-password" element={<ChoosePasswordPage purpose="reset" />} />
+                <Route path="/confirm-email" element={<RequireSession><ConfirmEmailPage /></RequireSession>} />
                 {/* Print-only report: signed in, but outside the app shell (also what the API renders to PDF). */}
                 <Route path="/runs/:id/report" element={<RequireSession><Lazy><ReportPrintPage /></Lazy></RequireSession>} />
                 <Route element={<RequireSession><AppShell /></RequireSession>}>

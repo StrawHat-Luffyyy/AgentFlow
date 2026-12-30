@@ -23,6 +23,8 @@ const optionalUrl = z.preprocess(
   z.string().url().optional(),
 );
 
+const optionalText = z.preprocess((value) => (value === "" ? undefined : value), z.string().min(1).optional());
+
 const optionalCount = z.preprocess((value) => (value === "" ? undefined : value), z.coerce.number().int().positive().optional());
 
 /** A comma-separated list; empty = unset. */
@@ -95,6 +97,24 @@ const environmentSchema = z.object({
   // Reverse proxies allowed to set X-Forwarded-For: a hop count ("1") or a list of addresses.
   // Unset = none, so a client cannot choose the address it is throttled by.
   AGENTFLOW_TRUST_PROXY: optionalList,
+  // Accounts. The API checks how these fit together (`accountOptions`).
+  // Who may create an account without an invitation: "password" (by email), "oidc", or both. Unset = nobody.
+  AGENTFLOW_SIGN_UP: z.preprocess(
+    (value) => (typeof value === "string" ? value.split(",").map((entry) => entry.trim()).filter(Boolean) : value),
+    z.array(z.enum(["password", "oidc"])).default([]),
+  ),
+  // Email domains sign-up is open to. Unset = any.
+  AGENTFLOW_SIGN_UP_DOMAINS: optionalList,
+  // smtp://user:password@host:587 or smtps://user:password@host
+  AGENTFLOW_SMTP_URL: optionalUrl,
+  AGENTFLOW_MAIL_FROM: optionalText,
+  AGENTFLOW_OIDC_ISSUER: optionalUrl,
+  AGENTFLOW_OIDC_CLIENT_ID: optionalText,
+  AGENTFLOW_OIDC_CLIENT_SECRET: optionalText,
+  // What the sign-in button calls the provider.
+  AGENTFLOW_OIDC_NAME: z.preprocess((value) => (value === "" ? undefined : value), z.string().max(40).default("single sign-on")),
+  // Where the provider sends people back to. Unset = AGENTFLOW_WEB_URL + /api/auth/oidc/callback.
+  AGENTFLOW_OIDC_REDIRECT_URL: optionalUrl,
   AGENTFLOW_ADMIN_USERNAME: z.string().min(1).max(100).default("admin"),
   AGENTFLOW_ADMIN_PASSWORD: z.preprocess(
     (value) => (value === "" ? undefined : value),
@@ -153,6 +173,53 @@ export function allowedModels(config: AgentFlowConfig): string[] | undefined {
 export function trustedProxies(config: AgentFlowConfig): number | string[] | undefined {
   const entries = config.AGENTFLOW_TRUST_PROXY;
   return entries?.length === 1 && /^\d+$/.test(entries[0]!) ? Number(entries[0]) : entries;
+}
+
+export interface AccountOptions {
+  /** The console's address, without a trailing slash. Links in emails open it. */
+  webUrl?: string;
+  signUp: { password: boolean; oidc: boolean; domains?: string[] };
+  smtp?: { url: string; from: string; requireTls: boolean };
+  oidc?: { issuer: string; clientId: string; clientSecret?: string; name: string; redirectUrl: string };
+}
+
+const isLoopback = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+
+/** Sign-up, email and sign-in through a provider. Throws if a part is switched on without what it needs. */
+export function accountOptions(config: AgentFlowConfig, webUrl = config.AGENTFLOW_WEB_URL): AccountOptions {
+  const problems: string[] = [];
+  const needs = (condition: unknown, problem: string) => { if (!condition) problems.push(problem); };
+  const { AGENTFLOW_SMTP_URL: smtpUrl, AGENTFLOW_MAIL_FROM: from, AGENTFLOW_OIDC_ISSUER: issuer, AGENTFLOW_OIDC_CLIENT_ID: clientId } = config;
+  const signUp = config.AGENTFLOW_SIGN_UP;
+  if (smtpUrl) {
+    needs(/^smtps?:$/.test(new URL(smtpUrl).protocol), "AGENTFLOW_SMTP_URL must start with smtp:// or smtps://");
+    needs(from, "AGENTFLOW_SMTP_URL needs AGENTFLOW_MAIL_FROM");
+    needs(webUrl, "AGENTFLOW_SMTP_URL needs AGENTFLOW_WEB_URL, which the links in emails open");
+  }
+  if (issuer) {
+    needs(clientId, "AGENTFLOW_OIDC_ISSUER needs AGENTFLOW_OIDC_CLIENT_ID");
+    needs(webUrl, "AGENTFLOW_OIDC_ISSUER needs AGENTFLOW_WEB_URL");
+    needs(issuer.startsWith("https://") || isLoopback(issuer), "AGENTFLOW_OIDC_ISSUER must use https");
+  }
+  needs(!signUp.includes("password") || smtpUrl, "AGENTFLOW_SIGN_UP=password needs AGENTFLOW_SMTP_URL, to confirm addresses");
+  needs(!signUp.includes("oidc") || issuer, "AGENTFLOW_SIGN_UP=oidc needs AGENTFLOW_OIDC_ISSUER");
+  // Everyone who signs up gets an organisation whose runs use the operator's provider keys.
+  needs(signUp.length === 0 || config.AGENTFLOW_MAX_DAILY_TOKENS, "AGENTFLOW_SIGN_UP needs AGENTFLOW_MAX_DAILY_TOKENS, or strangers could spend without limit");
+  if (problems.length > 0) throw new Error(`Invalid AgentFlow configuration: ${problems.join("; ")}`);
+  const base = webUrl?.replace(/\/+$/, "");
+  return {
+    ...(base ? { webUrl: base } : {}),
+    signUp: {
+      password: signUp.includes("password"), oidc: signUp.includes("oidc"),
+      ...(config.AGENTFLOW_SIGN_UP_DOMAINS ? { domains: config.AGENTFLOW_SIGN_UP_DOMAINS.map((domain) => domain.toLowerCase().replace(/^@/, "")) } : {}),
+    },
+    ...(smtpUrl ? { smtp: { url: smtpUrl, from: from!, requireTls: config.NODE_ENV === "production" && !isLoopback(smtpUrl) } } : {}),
+    ...(issuer ? { oidc: {
+      issuer, clientId: clientId!, name: config.AGENTFLOW_OIDC_NAME,
+      ...(config.AGENTFLOW_OIDC_CLIENT_SECRET ? { clientSecret: config.AGENTFLOW_OIDC_CLIENT_SECRET } : {}),
+      redirectUrl: config.AGENTFLOW_OIDC_REDIRECT_URL ?? `${base}/api/auth/oidc/callback`,
+    } } : {}),
+  };
 }
 
 /** What an environment without limits of its own gets. */

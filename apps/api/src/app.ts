@@ -1,17 +1,16 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { accountRoutes, type AccountFeatures } from "./account-routes.js";
 import {
   addressLoginThrottle,
   authenticationMiddleware,
   createLoginThrottle,
   hashPassword,
-  homeTenant,
   defaultLoginThrottle,
   loginThrottleKey,
   parseCookies,
   readCredentials,
-  sessionCookieOptions,
-  sessionMaxAgeMs,
   sessionTokenHash,
+  startSession,
   verifyAbsentUserPassword,
   verifyPassword,
   type AuthenticatedPrincipal,
@@ -19,7 +18,7 @@ import {
   type LoginThrottleOptions,
 } from "./auth.js";
 import { OverloadedError, createRateLimiter, withTimeout } from "./limiter.js";
-import { withTransaction, type Database } from "@agentflow/db";
+import type { Database } from "@agentflow/db";
 import {
   ConflictError,
   ForbiddenError,
@@ -34,9 +33,11 @@ import {
   controlRun,
   acceptInvitation,
   assertInvitationOpen,
+  assertNameFree,
   changeMember,
   createApiKey,
   createInvitation,
+  findAccount,
   getApprovalReviewerRole,
   getRun,
   getRunAttempts,
@@ -55,6 +56,7 @@ import {
   listAuditLog,
   listAvailableProviders,
   getEnvironmentLimits,
+  homeTenant,
   listInvitations,
   listMembers,
   listOrganizations,
@@ -113,6 +115,8 @@ export interface AppOptions {
   /** Express `trust proxy`: how many proxies, or which addresses, may set X-Forwarded-For. */
   trustProxy?: number | string[];
   readinessTimeoutMs?: number;
+  /** Sign-up, email and sign-in through a provider; each is off unless given. */
+  accounts?: AccountFeatures;
 }
 
 /** The tenant every data-access call below must be given. Behind `requires`, there always is one. */
@@ -149,6 +153,7 @@ export function createApp(
   if (options.trustProxy !== undefined) app.set("trust proxy", options.trustProxy);
   const loginThrottle = createLoginThrottle(options.loginThrottle ?? defaultLoginThrottle);
   const addressThrottle = createLoginThrottle(addressLoginThrottle);
+  const accounts = accountRoutes(database, options.accounts ?? {}, options.loginThrottle ?? defaultLoginThrottle);
   const readinessTimeoutMs = options.readinessTimeoutMs ?? 2_000;
 
   app.use((request, response, next) => {
@@ -206,18 +211,8 @@ export function createApp(
     // Counted before the slow check and forgiven on success, so parallel guesses cannot slip past.
     loginThrottle.recordFailure(throttleKey);
     addressThrottle.recordFailure(address);
-    const userResult = await database.query<{
-      id: string;
-      username: string;
-      password_hash: string;
-      roles: string[];
-      homeEnvironmentId: string | null;
-    }>(
-      "SELECT id, username, password_hash, roles, home_environment_id AS \"homeEnvironmentId\" FROM web_users WHERE LOWER(username) = LOWER($1)",
-      [username],
-    );
-    const user = userResult.rows[0];
-    const valid = await (user ? verifyPassword(password, user.password_hash) : verifyAbsentUserPassword(password));
+    const user = await findAccount(database, username);
+    const valid = await (user?.passwordHash ? verifyPassword(password, user.passwordHash) : verifyAbsentUserPassword(password));
     const actor = { id: user?.id ?? null, address: request.ip, requestId: response.locals.requestId };
     const tenant = user ? await homeTenant(database, user) : null;
     if (!user || !valid) {
@@ -228,19 +223,7 @@ export function createApp(
     loginThrottle.reset(throttleKey);
     addressThrottle.forgive(address);
 
-    // Expired sessions are never valid again; prune them whenever a new one is created.
-    await database.query("DELETE FROM web_sessions WHERE expires_at <= NOW()");
-    const sessionId = randomBytes(32).toString("hex");
-    const expiresAt = new Date(Date.now() + sessionMaxAgeMs);
-    await withTransaction(database, async (transaction) => {
-      await transaction.query(
-        "INSERT INTO web_sessions (id, user_id, expires_at) VALUES ($1, $2, $3)",
-        [sessionTokenHash(sessionId), user.id, expiresAt],
-      );
-      await recordAudit(transaction, tenant, actor, { action: "SIGN_IN" });
-    });
-    // Secure in production, and whenever this request itself arrived over HTTPS.
-    response.cookie("agentflow_session", sessionId, sessionCookieOptions(process.env.NODE_ENV === "production" || request.secure));
+    await startSession(database, user, tenant, actor, "password", request, response);
     response.json({
       user: {
         id: user.id,
@@ -285,6 +268,7 @@ export function createApp(
     const { member, tenant } = await acceptInvitation(
       database, token, { id, name: username, address: request.ip, requestId: response.locals.requestId },
       async (transaction, { environmentId }) => {
+        await assertNameFree(transaction, username);
         const created = await transaction.query(
           `INSERT INTO web_users (id, username, password_hash, roles, home_environment_id) VALUES ($1, $2, $3, '{}', $4)
            ON CONFLICT DO NOTHING`, [id, username, passwordHash, environmentId]);
@@ -294,11 +278,12 @@ export function createApp(
     response.status(201).json({ user: { id, username }, member, ...tenant });
   });
 
+  accounts.open(app);
+
   app.use(authenticationMiddleware(database, credentials));
   // Where the request acts: for an API key, its environment; for anyone else the one they ask for with
   // this header, or by default the one that invited them, or their personal one. A personal one never
-  // changes, so one lookup per principal is enough; only principals that can sign in reach this, so
-  // the map stays small. A failed lookup is not kept. A membership is read every time.
+  // changes, so one lookup per principal is enough; only principals that can sign in reach this. A failed lookup is not kept. A membership is read every time.
   const tenants = new Map<string, Promise<TenantScope>>();
   function personalTenantOf(id: string): Promise<TenantScope> {
     let tenant = tenants.get(id);
@@ -369,6 +354,7 @@ export function createApp(
       ...(principal.username ? { username: principal.username } : {}),
     });
   });
+  accounts.own(app);
   // Advisory worker/provider readiness for the operations UI; never used to gate execution.
   app.get("/runtime/providers", async (_request: express.Request, response: express.Response) => {
     response.json(await listAvailableProviders(database));

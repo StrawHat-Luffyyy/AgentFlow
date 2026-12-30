@@ -4,7 +4,7 @@ import { E2E_API_PORT, E2E_BASE_URL, E2E_WEB_PORT, adminPassword } from "./tests
 adminPassword(); // Fix the password in this process so the servers and test workers inherit it.
 
 /** Console smoke tests against an isolated stack (see tests/e2e/stack.ts). Run with `pnpm test:e2e`. */
-export function consoleConfig(stackEnv: Record<string, string> = {}, testMatch = "console.e2e.ts") {
+export function consoleConfig(stackEnv: Record<string, string> = {}, testMatch: string | string[] = ["console.e2e.ts", "accounts.e2e.ts"]) {
   return defineConfig({
     testDir: "tests/e2e",
     testMatch,

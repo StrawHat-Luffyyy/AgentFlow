@@ -36,6 +36,11 @@ const required: Record<string, ApiScope | "public" | "any caller" | "people"> = 
   "GET /audit-log": "audit:read",
   "POST /auth/accept-invitation": "public", "POST /invitations/accept": "people", "GET /organizations": "people",
   "GET /members": "members:manage", "PATCH /members/:id": "members:manage", "DELETE /members/:id": "members:manage",
+  "GET /auth/methods": "public", "POST /auth/sign-up": "public", "POST /auth/sign-up/complete": "public",
+  "POST /auth/password-reset": "public", "POST /auth/password-reset/complete": "public",
+  "POST /auth/oidc/start": "public", "GET /auth/oidc/callback": "public",
+  "GET /me/account": "people", "POST /me/password": "people", "POST /me/email": "people", "POST /me/email/confirm": "people",
+  "POST /me/provider/connect": "people", "POST /me/provider/disconnect": "people",
   "GET /invitations": "members:manage", "POST /invitations": "members:manage", "DELETE /invitations/:id": "members:manage",
 };
 

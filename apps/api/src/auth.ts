@@ -1,8 +1,10 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import { withTransaction, type Database, type Transaction } from "@agentflow/db";
-import { authenticateApiKey, isApiKeyToken, membershipIn, personalTenant, recordAudit, type TenantScope } from "@agentflow/runtime";
+import {
+  authenticateApiKey, isApiKeyToken, operatorAccountId, ownerRoles, personalTenant, recordAudit, type AuditActor, type TenantScope,
+} from "@agentflow/runtime";
 import { apiScopes, type ApiScope } from "@agentflow/shared";
 import { z } from "zod";
 import { createConcurrencyLimiter, createRateLimiter } from "./limiter.js";
@@ -31,12 +33,6 @@ export interface AuthenticatedPrincipal {
    * It has no personal environment, and so may do nothing where it is not a member.
    */
   homeEnvironmentId?: string;
-}
-
-/** Where a person's sign-ins are recorded. Null for an account whose organisation removed it. */
-export async function homeTenant(database: Queryable, user: { id: string; homeEnvironmentId: string | null }): Promise<TenantScope | null> {
-  if (!user.homeEnvironmentId) return personalTenant(database, user.id);
-  return (await membershipIn(database, user.id, user.homeEnvironmentId))?.tenant ?? null;
 }
 
 /**
@@ -113,6 +109,40 @@ export function sessionCookieOptions(secure: boolean) {
     path: "/",
     maxAge: sessionMaxAgeMs,
   };
+}
+
+/** For this request: Secure in production, and whenever it arrived over HTTPS itself. */
+export const sessionCookie = (request: Request) => sessionCookieOptions(process.env.NODE_ENV === "production" || request.secure);
+
+/** Signs a person in, however they proved who they are. */
+export async function startSession(
+  database: Database, user: { id: string }, tenant: TenantScope | null, actor: AuditActor, method: "password" | "oidc",
+  request: Request, response: Response,
+): Promise<void> {
+  // Expired sessions are never valid again; prune them whenever a new one is created.
+  await database.query("DELETE FROM web_sessions WHERE expires_at <= NOW()");
+  const sessionId = randomBytes(32).toString("hex");
+  await withTransaction(database, async (transaction) => {
+    await transaction.query(
+      "INSERT INTO web_sessions (id, user_id, expires_at) VALUES ($1, $2, $3)",
+      [sessionTokenHash(sessionId), user.id, new Date(Date.now() + sessionMaxAgeMs)],
+    );
+    await recordAudit(transaction, tenant, actor, { action: "SIGN_IN", ...(method === "oidc" ? { detail: { method } } : {}) });
+  });
+  response.cookie("agentflow_session", sessionId, sessionCookie(request));
+}
+
+/** Who a session cookie belongs to, if it is still valid. */
+export async function sessionUser(database: Queryable, cookieHeader: string | undefined) {
+  const sessionId = parseCookies(cookieHeader)["agentflow_session"];
+  if (!sessionId) return undefined;
+  return (await database.query<{ id: string; username: string; roles: string[]; home_environment_id: string | null }>(
+    `SELECT u.id, u.username, u.roles, u.home_environment_id
+     FROM web_sessions s
+     JOIN web_users u ON u.id = s.user_id
+     WHERE s.id = $1 AND s.expires_at > NOW()`,
+    [sessionTokenHash(sessionId)],
+  )).rows[0];
 }
 
 /**
@@ -193,7 +223,7 @@ export async function ensureAdminUser(
   username = "admin",
 ): Promise<void> {
   if (!password) return;
-  const id = "acceptance-owner";
+  const id = operatorAccountId;
   const current = await database.query<{ password_hash: string }>("SELECT password_hash FROM web_users WHERE id = $1", [id]);
   const currentHash = current.rows[0]?.password_hash;
   const unchanged = currentHash !== undefined && await verifyPassword(password, currentHash);
@@ -207,10 +237,13 @@ export async function ensureAdminUser(
          password_hash = EXCLUDED.password_hash,
          roles = EXCLUDED.roles,
          updated_at = NOW()`,
-      [id, username, passwordHash, ["research-reviewer", "operator"]],
+      [id, username, passwordHash, ownerRoles],
     );
     if (!unchanged) {
       await transaction.query("DELETE FROM web_sessions WHERE user_id = $1", [id]);
+      // Whoever knew the old password could have connected a sign-in of their own.
+      await transaction.query("DELETE FROM web_identities WHERE user_id = $1", [id]);
+      await transaction.query("DELETE FROM account_tokens WHERE user_id = $1", [id]);
       await recordAudit(transaction, await personalTenant(transaction, id), { id: null }, { action: "PASSWORD_CHANGED", target: id });
     }
   });
@@ -265,20 +298,8 @@ export function authenticationMiddleware(
     const cookies = parseCookies(request.header("cookie"));
     const sessionId = cookies["agentflow_session"];
     if (sessionId) {
-      const result = await database.query<{
-        id: string;
-        username: string;
-        roles: string[];
-        home_environment_id: string | null;
-      }>(
-        `SELECT u.id, u.username, u.roles, u.home_environment_id
-         FROM web_sessions s
-         JOIN web_users u ON u.id = s.user_id
-         WHERE s.id = $1 AND s.expires_at > NOW()`,
-        [sessionTokenHash(sessionId)],
-      );
-      if (result.rowCount && result.rows[0]) {
-        const user = result.rows[0];
+      const user = await sessionUser(database, request.header("cookie"));
+      if (user) {
         response.locals.principal = {
           id: user.id,
           roles: user.roles,

@@ -18,8 +18,10 @@
     "@agentflow/telemetry": "workspace:*",
     "bullmq": "^5.61.2",
     "express": "^5.1.0",
-    "zod": "^4.6.6",
-    "tsx": "^4.20.6"
+    "nodemailer": "^11.4.1",
+    "openid-client": "^6.9.1",
+    "tsx": "^4.20.6",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1"

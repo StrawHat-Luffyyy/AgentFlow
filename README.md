@@ -432,6 +432,21 @@ AGENTFLOW_ADMIN_PASSWORD="ChooseYourSecurePassword"
 AGENTFLOW_ADMIN_USERNAME="admin"
 ```
 
+**Other accounts.** People get an account from an invitation or, if you allow it, by signing up. All of this is off until you set it in `.env`:
+
+| To allow | Set |
+|---|---|
+| Password resets by email | `AGENTFLOW_SMTP_URL`, `AGENTFLOW_MAIL_FROM` and `AGENTFLOW_WEB_URL` |
+| Sign-in through an OpenID Connect provider | `AGENTFLOW_OIDC_ISSUER`, `AGENTFLOW_OIDC_CLIENT_ID`, `AGENTFLOW_OIDC_CLIENT_SECRET` and `AGENTFLOW_WEB_URL`. Register `<AGENTFLOW_WEB_URL>/api/auth/oidc/callback` at the provider |
+| Sign-up without an invitation | `AGENTFLOW_SIGN_UP=password`, `oidc` or `password,oidc`, and `AGENTFLOW_MAX_DAILY_TOKENS`. `AGENTFLOW_SIGN_UP_DOMAINS` limits it to some email domains |
+
+- **Sign-up** sends a link to the address, and the password is chosen from that link. Each new account owns an organisation of its own, whose runs use your provider keys. The daily token limit is per organisation, so many accounts together can spend many times that. Limit the domains, or set a spending limit at your provider.
+- **Passwords** are changed under Settings, which signs every other session out. A reset by email needs an address the person has confirmed there. For anyone else, `pnpm reset-password <username>` prints a link to pass on. API keys keep working after either.
+- **Single sign-on** creates an account only if `AGENTFLOW_SIGN_UP` includes `oidc`. An existing account is never matched by its email address: its owner connects the provider under Settings.
+- The administrator's password comes only from `AGENTFLOW_ADMIN_PASSWORD`.
+
+In production, the mail server must offer encryption (TLS), or nothing is sent.
+
 #### B. Bearer Tokens (CLI, Tests & API Clients)
 For programmatic access, generate a token and provision its SHA-256 hash in `AGENTFLOW_AUTH_CREDENTIALS`:
 
@@ -655,12 +670,20 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `GET /ready` | Readiness of PostgreSQL and the queue. Answers `503` within about two seconds when either does not respond. |
 | `POST /auth/login` | `{username, password}` → sets the session cookie; `401 INVALID_CREDENTIALS` on failure; `429 TOO_MANY_LOGIN_ATTEMPTS` (with `Retry-After`) after 5 failures per IP and username, or 50 per IP, in 15 minutes. |
 | `POST /auth/logout` | Deletes the session and clears the cookie. |
+| `GET /auth/methods` | What the sign-in page can offer: `{signUp, passwordReset, provider}`. |
+| `POST /auth/sign-up` · `POST /auth/sign-up/complete` | `{email}` → `202` whether or not the address has an account, and an email with a link that works once, for an hour · `{token, password}` creates the account. `404` unless sign-up is on, `403` for an email domain that is not allowed. |
+| `POST /auth/password-reset` · `POST /auth/password-reset/complete` | `{login}`, a username or address → `202` whether or not there is such an account; mail goes only to a confirmed address · `{token, password}` sets the password and ends every session. |
+| `POST /auth/oidc/start` · `GET /auth/oidc/callback` | `{url}` of the provider to send the browser to · where the provider sends it back. |
 | `GET /me` | The caller's id, roles, scopes and (for sessions) username. |
+| `GET /me/account` | The account behind a session: address, whether it has a password, connected provider. All `/me/` routes are for sessions only. |
+| `POST /me/password` | `{currentPassword, newPassword}`. Ends every other session. `403 WRONG_PASSWORD` if the current one is wrong. |
+| `POST /me/email` · `POST /me/email/confirm` | `{email, currentPassword}` sends a link to the new address · `{token}` from that link, sent by the same account, stores it. |
+| `POST /me/provider/connect` · `POST /me/provider/disconnect` | `{currentPassword}`. Connecting answers with the `{url}` to go to. |
 | `POST /api-keys` · `GET /api-keys` | Issue a key: `{name, role or scopes, reviewerRoles?, expiresAt?}`. Roles: `viewer`, `developer`, `operator`, `reviewer`, `admin`. The answer's `token` is shown only once. Nobody can grant more than they hold · list the environment's keys, without secrets. Both need `keys:manage`. |
 | `POST /api-keys/:id/rotate` | Replace a key with one that grants the same: `{overlapMs?}` is how long the old one keeps working (default one day, at most seven, `0` = not at all). Needs `keys:manage`. |
 | `DELETE /api-keys/:id` | Revoke a key from the next request on. Keys it created stay valid. Needs `keys:manage`. |
 | `GET /organizations` | Where the caller can act: each organisation with their role and its environments, and the current one. Not for API keys. |
-| `POST /invitations` · `GET /invitations` | Invite someone: `{name, role, reviewerRoles?, expiresInMs?}` (default a week, at most 30 days). `name` is a note on whom it is for. The answer's `token` is shown only once and works once; pass it on yourself, as AgentFlow sends no email. Nobody can grant more than they hold · list the open ones. Both need `members:manage`. |
+| `POST /invitations` · `GET /invitations` | Invite someone: `{name, role, reviewerRoles?, expiresInMs?}` (default a week, at most 30 days). `name` is a note on whom it is for. The answer's `token` is shown only once and works once; pass it on yourself, as AgentFlow does not email invitations. Nobody can grant more than they hold · list the open ones. Both need `members:manage`. |
 | `DELETE /invitations/:id` | Revoke an open invitation. Needs `members:manage`. |
 | `POST /auth/accept-invitation` | Create an account from an invitation: `{token, username, password}`, password of at least 12 characters. Needs no login; sign in afterwards. |
 | `POST /invitations/accept` | Accept with a login that already exists: `{token}`. Not for API keys. |
@@ -692,7 +715,7 @@ All routes are defined in `apps/api/src/app.ts`; request bodies are validated wi
 | `400 INVALID_REQUEST_BODY` | Malformed JSON. |
 | `401 UNAUTHENTICATED` | Missing, unknown or expired credentials. |
 | `429 TOO_MANY_LOGIN_ATTEMPTS` | Too many failed logins from this client for this username; see `Retry-After`. |
-| `429 RATE_LIMITED` | More than `AGENTFLOW_MAX_REQUESTS_PER_MINUTE` requests from one caller; see `Retry-After`. |
+| `429 RATE_LIMITED` | More than `AGENTFLOW_MAX_REQUESTS_PER_MINUTE` requests from one caller, or too many account emails, links or password checks; see `Retry-After`. |
 | `429 QUOTA_EXCEEDED` | The environment has as many open runs as it may, has used its tokens for the day, or `maxTokens` is above `AGENTFLOW_MAX_RUN_TOKENS`. |
 | `503 OVERLOADED` | Too many password checks or PDF renders are waiting. |
 | `503 UNAVAILABLE` | PostgreSQL did not answer in time or is restarting; retry after `Retry-After` seconds. Repeat a `POST /runs` under the same `creationKey`. |
@@ -727,7 +750,7 @@ The API and every worker must have the same defaults.
 | `AGENTFLOW_WEB_PORT`, `AGENTFLOW_API_PROXY_TARGET` | console dev server | `4173`, `http://127.0.0.1:3000` |
 | `VITE_API_BASE_URL` | console (browser) | `/api` |
 | `API_HOST` | API | all interfaces; `pnpm demo` sets `127.0.0.1` |
-| `AGENTFLOW_WEB_URL` | API: report PDFs (`GET /runs/:id/report.pdf` renders the console's `/runs/:id/report` page in headless Chromium) | `http://localhost:4173` outside production; unset in production, so the console falls back to the browser's print dialog |
+| `AGENTFLOW_WEB_URL` | API: links in emails, sign-in through a provider, and report PDFs (`GET /runs/:id/report.pdf` renders the console's `/runs/:id/report` page in headless Chromium) | `http://localhost:4173` outside production; unset in production, so the console falls back to the browser's print dialog |
 | `SITE_BASE` | public site build | `/` |
 | `AGENTFLOW_URL`, `AGENTFLOW_TOKEN`, `AGENTFLOW_PROFILE`, `AGENTFLOW_CONFIG` | CLI | stored profile; `http://localhost:3000` |
 

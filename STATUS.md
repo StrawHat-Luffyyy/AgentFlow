@@ -1,14 +1,14 @@
 # Project status
 
-Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update this file in the same pull request that completes an item.
+Last updated: 2026-12-30, on branch `feature/m2-sign-up-and-oidc`. Update this file in the same pull request that completes an item.
 
 ## Now
 
 | | |
 |---|---|
-| Phase | M0 and M1 merged. M2 in progress, in review as [pull request 10](https://github.com/StrawHat-Luffyyy/AgentFlow/pull/10) |
+| Phase | M0 and M1 merged. M2 code complete: all but accounts merged as `acf358e`, accounts on this branch |
 | Safe for untrusted clients | **No.** See [SECURITY.md](SECURITY.md) |
-| Next | Merge the M2 pull request. Still to do in M2: email and password sign-up, OIDC sign-in, and changing or resetting a password |
+| Next | Merge the last part of M2, then start M3 |
 
 ## Milestones
 
@@ -16,7 +16,7 @@ Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update th
 |---|---|
 | M0 Safe foundation | Done |
 | M1 Dependable at load | Merged, targets measured. The one missed target, delay behind another tenant's backlog, is met since M2 |
-| M2 Tenants and identity | In progress, see below |
+| M2 Tenants and identity | Code complete, see below |
 | M3 Developer platform | Not started |
 | M4 MCP server | Not started |
 | M5 Operable service | Not started |
@@ -29,12 +29,12 @@ Last updated: 2026-12-30, on branch `feature/m2-tenants-and-identity`. Update th
 |---|---|
 | Organisations, projects, environments, tenant columns and backfill | Done |
 | Scoped, expiring, rotatable API keys (S-08) | Done in the API. The CLI and console cannot manage keys yet |
-| Members, invitations and roles (S-08) | Done in the API. No console screens yet (M6), no email, and no way to create a second organisation |
+| Members, invitations and roles (S-08) | Done in the API. No console screens yet (M6), invitations are not emailed, and there is no way to create a second organisation |
 | Append-only audit log (S-09, S-18) | Done for sign-in, refused access, keys and members. No retention limit yet (M5) |
 | Row-level security (S-11) | Done for everything a request does. The worker and scheduler work across tenants and are not restricted by it |
 | Quotas and fair claiming per environment (S-02, P-03) | Done. Limits on open runs, running steps and tokens per day; ready steps are shared between environments |
 | Separation of duties for approvals (S-12) | Done. Off until the operator turns it on for an environment |
-| Sign-up and OIDC sign-in | Not started. Accounts come only from invitations, and a person cannot change or reset their password yet |
+| Sign-up, OIDC sign-in, changing and resetting a password | Done, with console pages. Off until the operator configures them, except changing a password. Not tried against a real identity provider or mail server |
 
 ## Open P0 findings
 
@@ -62,6 +62,9 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 
 ### Behaviour changes to know about
 
+- People can change their password under Settings. Resets by email, sign-up and single sign-on are new and off; `.env.example` lists the settings. `pnpm reset-password <username>` prints a reset link where there is no email.
+- Changing `AGENTFLOW_ADMIN_PASSWORD` also disconnects single sign-on from the administrator's account.
+- A new username may no longer equal another account's email address.
 - `pnpm limits <environment id> --separate-approvers on` stops whoever started a run from deciding its approvals, also through API keys. It is off by default, so a person working alone can still approve their own runs.
 - Runs record who started them since migration 0025. The starter of an older run is unknown, so nobody can decide its approvals while the setting is on: cancel such a run and start it again.
 - Migration 0022 creates the PostgreSQL role `agentflow_tenant`, so the login needs `CREATEROLE` or an administrator's help once (README §13.3). It also rebuilds the index behind the run list, which blocks writes to runs while it builds (0.7 s for 200,000 runs).
@@ -100,9 +103,9 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 | Check | Result (suites and rehearsal on 2026-12-30, the rest on 2026-12-29) |
 |---|---|
 | Typecheck | Pass |
-| Unit | 381 passed |
-| Integration | 195 passed, 6 live-provider tests skipped |
-| Browser | 11 passed |
+| Unit | 385 passed |
+| Integration | 218 passed, 6 live-provider tests skipped |
+| Browser | 15 passed |
 | Demo rehearsal (`pnpm demo:check`) | Every check held |
 | Evaluation runner (M0, not repeated for M1) | Two trials (A1, E0 and E5) succeeded with no duplicate effect; a smoke test, not a campaign |
 | Docker image (M0, not repeated for M1) | Builds (747 MB, was 1.2 GB); API ready and worker running as `node` |
@@ -129,3 +132,4 @@ Known limits after M1: the CLI's id-prefix lookup reads the owner's whole run li
 - **2026-12-30:** Added members and invitations (migration 0023). Accounts made from an invitation have no personal organisation, so an invited or removed person cannot start runs at the installation's expense.
 - **2026-12-30:** Added limits per environment and fair dispatch (migration 0024). The first version still left a newcomer waiting up to two step durations behind steps that take long, because the queue overfills when many workers free up together; deliveries whose turn comes first now go to its front.
 - **2026-12-30:** Added separation of duties for approvals (migration 0025). Rehearsed on a copy of a development database with 23 runs and 15 approvals: no existing value changed.
+- **2026-12-30:** Added sign-up, OIDC sign-in, and changing and resetting passwords (migration 0026), which completes the code of M2. Tested against a stand-in provider and mail server. Rehearsed on a copy of a development database: accounts unchanged, and the same number of runs and approvals.

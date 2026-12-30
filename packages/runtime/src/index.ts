@@ -141,4 +141,26 @@ export {
   removeMember,
   revokeInvitation,
 } from "./members.js";
+export {
+  type Account,
+  type AccountTokenPurpose,
+  type ExternalIdentity,
+  accountOfIdentity,
+  assertAccountTokenOpen,
+  assertNameFree,
+  changePassword,
+  completeSignUp,
+  confirmEmail,
+  connectIdentity,
+  disconnectIdentity,
+  findAccount,
+  getAccount,
+  homeTenant,
+  issueAccountToken,
+  issuePasswordReset,
+  operatorAccountId,
+  ownerRoles,
+  resetPassword,
+  takeAccountToken,
+} from "./accounts.js";
 export { type AuditAction, type AuditActor, type AuditEntry, listAuditLog, recordAudit } from "./audit-log.js";

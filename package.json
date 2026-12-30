@@ -18,6 +18,7 @@
     "eval:token-proof:verify": "node --import tsx packages/evaluation/src/token-proof.ts --verify",
     "eval:dbos": "node --import tsx packages/evaluation/src/real-runner.ts --systems DBOS --scenarios E0,E1,E2,E5,E7 --trials 30",
     "limits": "tsx apps/api/src/limits-cli.ts",
+    "reset-password": "tsx apps/api/src/reset-password-cli.ts",
     "db:migrate": "tsx packages/db/src/cli.ts",
     "dev:api": "pnpm --filter @agentflow/api dev",
     "dev:worker": "pnpm --filter @agentflow/worker dev",

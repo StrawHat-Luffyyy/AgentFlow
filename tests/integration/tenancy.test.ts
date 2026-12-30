@@ -17,7 +17,7 @@ const suffix = randomUUID().slice(0, 8);
 /** Tables that hold no tenant's data, or are the tenancy itself. Anything else must carry a tenant. */
 const untenanted = [
   "agentflow_migrations", "organizations", "projects", "environments",
-  "web_users", "web_sessions", // people, who may belong to several
+  "web_users", "web_sessions", "web_identities", "account_tokens", // people, who may belong to several
   "memberships", "invitations", // belong to an organisation, not to one environment
   "worker_heartbeats", "research_sources", // the installation's own
   "audit_log", // a sign-in that named no known user has no tenant
