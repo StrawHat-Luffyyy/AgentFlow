@@ -141,7 +141,7 @@ const dueRetrySql = (steps: StepSource) => `FROM ${steps} ws
     AND ws.status = 'RETRY_WAIT' AND ws.next_attempt_at < now()`;
 
 /**
- * Ready steps whose delivery is missing, was set aside, or was published longer ago than the
+ * Ready steps, other than remote ones, whose delivery is missing, was set aside, or was published longer ago than the
  * recovery interval ($1, in ms) without the queue confirming it since.
  */
 const overdueDispatchSql = (steps: StepSource) => `FROM ${steps} ws
@@ -150,7 +150,7 @@ const overdueDispatchSql = (steps: StepSource) => `FROM ${steps} ws
     AND o.generation = ws.dispatch_generation AND o.kind = 'DISPATCH_OPERATION'
   WHERE wr.lifecycle = 'OPEN' AND wr.control = 'RUN'
     AND wr.wait_reason = 'NONE' AND wr.deadline_at > now()
-    AND ws.status = 'READY'
+    AND ws.status = 'READY' AND ws.kind <> 'REMOTE'
     AND (o.id IS NULL OR o.failed_at IS NOT NULL OR (
       o.published_at IS NOT NULL AND
       GREATEST(o.published_at, o.delivery_checked_at) <= now() - ($1 * interval '1 millisecond')

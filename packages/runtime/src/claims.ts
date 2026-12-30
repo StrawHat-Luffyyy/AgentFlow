@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Database, type Transaction, withTransaction } from "@agentflow/db";
 import { type OperationJob, operationJobSchema } from "@agentflow/shared";
-import { dispatchNextGeneration } from "./core.js";
+import { dispatchNextGeneration, type Queryable } from "./core.js";
 import type { EnvironmentLimitDefaults } from "./limits.js";
 
 export interface ClaimedOperation {
@@ -40,7 +40,7 @@ export interface ClaimedOperation {
 }
 
 /** Thrown inside a claim to undo it. */
-class ConcurrencyLimitReached extends Error {}
+export class ConcurrencyLimitReached extends Error {}
 
 /** How long a step refused for the limit waits before it is offered again, at the earliest. */
 const refusedClaimDelayMs = 250;
@@ -63,11 +63,15 @@ export async function claimOperation(
   }
 }
 
-/** The steps that may start: the run is open, runs, waits for nothing, and this delivery is the current one. */
+/**
+ * The steps that may start: the run is open, runs, waits for nothing, and this delivery is the current
+ * one. A remote step may only be claimed through `claimRemoteStep`, and that claims nothing else.
+ */
 const eligible = (row: {
-  workflow_version_id: string; lifecycle: string; control: string; wait_reason: string;
+  kind: string; workflow_version_id: string; lifecycle: string; control: string; wait_reason: string;
   deadline_valid: boolean; status: string; dispatch_generation: number;
-} | undefined, job: OperationJob): boolean => row !== undefined &&
+} | undefined, job: OperationJob, remote = false): boolean => row !== undefined &&
+  (row.kind === "REMOTE") === remote &&
   row.workflow_version_id === job.workflowVersionId &&
   row.lifecycle === "OPEN" &&
   row.control === "RUN" &&
@@ -79,7 +83,7 @@ const eligible = (row: {
 /** Refusing a claim uses up its delivery, so the step needs another. The dispatcher holds it back until there is room. */
 async function offerAgain(transaction: Transaction, job: OperationJob): Promise<void> {
   const row = (await transaction.query<Parameters<typeof eligible>[0] & { id: string; run_id: string }>(
-    `SELECT ws.id, ws.run_id, wr.workflow_version_id, wr.lifecycle, wr.control, wr.wait_reason,
+    `SELECT ws.id, ws.run_id, ws.kind, wr.workflow_version_id, wr.lifecycle, wr.control, wr.wait_reason,
        (wr.deadline_at > now()) AS deadline_valid, ws.status, ws.dispatch_generation
      FROM workflow_runs wr JOIN workflow_steps ws ON ws.run_id = wr.id
      WHERE wr.id = $1 AND ws.id = $2 FOR UPDATE OF wr, ws`, [job.runId, job.operationId])).rows[0];
@@ -87,9 +91,10 @@ async function offerAgain(transaction: Transaction, job: OperationJob): Promise<
   await dispatchNextGeneration(transaction, row, "DISPATCH_DEFERRED", { delayMs: refusedClaimDelayMs });
 }
 
-async function claim(
+/** Every claim goes through here. `claimedBy`: the principal claiming a remote step. Throws ConcurrencyLimitReached. */
+export async function claim(
   transaction: Transaction, job: OperationJob, workerId: string, leaseMs: number, attemptTimeoutMs: number,
-  defaults: EnvironmentLimitDefaults,
+  defaults: EnvironmentLimitDefaults, claimedBy: string | null = null,
 ): Promise<ClaimedOperation | null> {
   const result = await transaction.query<{
     run_id: string;
@@ -132,7 +137,7 @@ async function claim(
     [job.runId, job.operationId],
   );
   const row = result.rows[0];
-  if (!row || !eligible(row, job)) return null;
+  if (!row || !eligible(row, job, claimedBy !== null)) return null;
 
   const attemptId = randomUUID();
   const attemptNo = row.attempt_count + 1;
@@ -146,9 +151,9 @@ async function claim(
   );
   await transaction.query(
     `INSERT INTO step_attempts
-       (id, step_id, attempt_no, epoch, worker_id, status, deadline_at)
-     VALUES ($1, $2, $3, $4, $5, 'RUNNING', now() + ($6 * interval '1 millisecond'))`,
-    [attemptId, row.operation_id, attemptNo, leaseEpoch, workerId, attemptTimeoutMs],
+       (id, step_id, attempt_no, epoch, worker_id, status, deadline_at, claimed_by)
+     VALUES ($1, $2, $3, $4, $5, 'RUNNING', now() + ($6 * interval '1 millisecond'), $7)`,
+    [attemptId, row.operation_id, attemptNo, leaseEpoch, workerId, attemptTimeoutMs, claimedBy],
   );
 
   const maxRunningSteps = row.max_running_steps ?? defaults.maxRunningSteps;
@@ -187,7 +192,7 @@ async function claim(
 }
 
 export async function renewOperationLease(
-  database: Database,
+  database: Queryable,
   operation: ClaimedOperation,
   leaseMs: number,
 ): Promise<boolean> {

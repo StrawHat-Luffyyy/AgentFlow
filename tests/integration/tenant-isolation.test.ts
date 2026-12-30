@@ -73,6 +73,8 @@ function bodyFor(method: string, path: string): unknown {
   }
   if (path.endsWith("/members/:id")) return { role: "viewer", reviewerRoles: [] };
   if (path.endsWith("/reconcile")) return { resolution: "FAIL_FINAL" };
+  if (path.endsWith("/complete")) return { output: {} };
+  if (path.endsWith("/fail")) return { message: "x", retryable: false };
   return undefined;
 }
 
@@ -122,6 +124,15 @@ beforeAll(async () => {
   ids.invitations = (await invite()).invitation.id;
   const joined = await call("c", "POST", "/invitations/accept", { token: (await invite()).token });
   ids.members = joined.json().member.id;
+
+  // One remote step claimed, and one ready for whoever may claim it.
+  const remote = (await call("a", "POST", `/workflows/${workflow.id}/versions`, {
+    version: 2, definition: { steps: [{ key: "work", kind: "REMOTE", handler: "tenant-a-work", effectClass: "UNSAFE_WRITE" }] },
+  })).json();
+  for (let count = 0; count < 2; count += 1) {
+    await call("a", "POST", "/runs", { workflowVersionId: remote.id, input: { marker: "tenant-a-secret" } });
+  }
+  ids["step-attempts"] = (await call("a", "POST", "/v1/step-attempts/claim", { workerId: "a", handlers: ["tenant-a-work"], leaseMs: 600_000 })).json().step.attemptId;
 
   // A tool execution awaiting reconciliation, written directly: only a crash produces one.
   const step = run.steps[0].id as string;
@@ -183,6 +194,13 @@ describe.each([
     }
   });
 
+  it("gives a worker no other tenant's steps", async () => {
+    for (const path of ["/step-attempts/claim", "/v1/step-attempts/claim"]) {
+      const response = await call("b", "POST", path, { workerId: "b", handlers: ["tenant-a-work"] });
+      expect([path, response.status, response.json()]).toEqual([path, 200, { step: null }]);
+    }
+  });
+
   it("omits another tenant's resources from every list", async () => {
     for (const path of ["/runs", "/workflows", "/approvals", `/approvals?runId=${runId}`, "/api-keys", "/audit-log", "/members", "/invitations", "/organizations"].flatMap((path) => [path, `/v1${path}`])) {
       const response = await call("b", "GET", path);
@@ -198,7 +216,8 @@ describe.each([
   it("leaves the owner's run untouched and still readable by the owner", async () => {
     const run = (await call("a", "GET", `/runs/${runId}`)).json();
     expect(run).toMatchObject({ lifecycle: "OPEN", control: "RUN", input: { marker: "tenant-a-secret" } });
-    expect((await call("a", "GET", `/workflows/${ids.workflows}`)).json().versions).toHaveLength(1);
+    expect((await call("a", "GET", `/workflows/${ids.workflows}`)).json().versions).toHaveLength(2);
+    expect((await call("a", "POST", `/v1/step-attempts/${ids["step-attempts"]}/heartbeat`, { leaseMs: 600_000 })).status).toBe(200);
     expect((await call("a", "GET", "/members")).json().members).toHaveLength(2);
     expect((await call("a", "GET", "/invitations")).json().invitations).toHaveLength(1);
   });
@@ -211,6 +230,8 @@ it("leaks once both layers are removed, so the tests above can fail", async () =
     const run = await call("b", "GET", `/runs/${runId}`);
     expect([run.status, run.text.includes("tenant-a-secret")]).toEqual([200, true]);
     expect((await call("b", "GET", "/api-keys")).text).toContain(ids["api-keys"]);
+    expect((await call("b", "POST", `/v1/step-attempts/${ids["step-attempts"]}/heartbeat`)).status).toBe(403); // found, but not theirs
+    expect((await call("b", "POST", "/v1/step-attempts/claim", { workerId: "b", handlers: ["tenant-a-work"] })).text).toContain("tenant-a-secret");
   } finally {
     removed = { predicates: false, role: false };
   }

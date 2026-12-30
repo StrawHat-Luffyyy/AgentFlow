@@ -12,7 +12,7 @@ import { createOperationWorker, processOperationJob } from "../../apps/worker/sr
 import { createDatabase, migrate, withTenantTransaction, type Database } from "../../packages/db/src/index.ts";
 import { AgentHarness, DeterministicFakeProvider, ProviderRegistry, ToolRegistry } from "../../packages/harness/src/index.ts";
 import {
-  claimOperation, completeOperation, controlRun, createRun, createWorkflow, createWorkflowVersion, executeDeterministicOperation,
+  claimOperation, claimRemoteStep, completeOperation, controlRun, createRun, createWorkflow, createWorkflowVersion, executeDeterministicOperation,
   getEnvironmentLimits, personalTenant, setEnvironmentSettings, type EnvironmentLimitDefaults, type TenantScope,
 } from "../../packages/runtime/src/index.ts";
 import { operationJobSchema, operationOfDelivery, type OperationJob, type WorkflowDefinition } from "../../packages/shared/src/index.ts";
@@ -107,6 +107,21 @@ describe("fair dispatch", () => {
     // before busy's fifth.
     await dispatcher(7).dispatchOnce();
     expect(await line()).toEqual(["quiet", "quiet", "busy", "busy", "quiet", "quiet", "busy"]);
+  }, 30_000);
+
+  it("does not count steps on an environment's own workers, which take nothing from the others", async () => {
+    const workflow = await createWorkflow(database, tenants.busy, { name: "remote", description: "", ownerId: callers.busy });
+    const { id: versionId } = await createWorkflowVersion(database, tenants.busy, workflow.id, 2,
+      { steps: [{ key: "theirs", kind: "REMOTE", handler: "theirs", effectClass: "PURE", timeoutMs: 60_000 }] });
+    await start("busy", 3, { versionId });
+    for (let count = 0; count < 3; count += 1) {
+      expect(await claimRemoteStep(database, tenants.busy, callers.busy, { workerId: "w", handlers: ["theirs"], leaseMs: 60_000 })).not.toBeNull();
+    }
+    expect(await running("busy")).toBe(3);
+    await start("busy", 2);
+    await start("quiet", 2);
+    await dispatcher(4).dispatchOnce();
+    expect(await line()).toEqual(["busy", "quiet", "busy", "quiet"]);
   }, 30_000);
 
   it("lets an environment with little in hand past a queue filled by a busy one, but not for ever", async () => {

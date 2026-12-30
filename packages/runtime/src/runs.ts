@@ -536,7 +536,7 @@ export const getRunAttempts = asTenant(async (database, tenant, runId: string) =
   const attempts = await database.query(
     `SELECT sa.id, sa.step_id AS "stepId", ws.node_key AS "stepKey",
        ws.position AS "stepPosition", sa.attempt_no AS "attemptNo", sa.epoch,
-       sa.worker_id AS "workerId", sa.status, sa.started_at AS "startedAt",
+       sa.worker_id AS "workerId", sa.claimed_by AS "claimedBy", sa.status, sa.started_at AS "startedAt",
        sa.deadline_at AS "deadlineAt", sa.finished_at AS "finishedAt",
        sa.error_class AS "errorClass", sa.retryable, sa.error_json AS error
      FROM step_attempts sa

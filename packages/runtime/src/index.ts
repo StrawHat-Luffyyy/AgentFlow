@@ -54,10 +54,17 @@ export {
   renewOperationLease,
 } from "./claims.js";
 export {
+  claimRemoteStep,
+  completeRemoteStep,
+  failRemoteStep,
+  heartbeatRemoteStep,
+} from "./remote.js";
+export {
   type OperationErrorClass,
   type OperationFailure,
   classifyOperationError,
   isTransientInfrastructureError,
+  type FailureSettlement,
   settleOperationFailure,
 } from "./failure.js";
 export {

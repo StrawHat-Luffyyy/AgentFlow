@@ -63,7 +63,7 @@ export async function materializeStep(
       input.position,
       input.definition.kind,
       input.definition.handler,
-      input.definition.kind === "TOOL" ? input.definition.effectClass : "PURE",
+      input.definition.kind === "TOOL" || input.definition.kind === "REMOTE" ? input.definition.effectClass : "PURE",
       input.definition.kind === "TOOL" ? input.definition.toolVersion : "1",
       waitingForApproval ? "WAITING_APPROVAL" : "READY",
       JSON.stringify(input.stepInput),
@@ -126,11 +126,7 @@ export async function materializeStep(
       workflowVersionId: input.workflowVersionId,
       dispatchGeneration: 1,
     };
-    await transaction.query(
-      `INSERT INTO outbox (id, run_id, step_id, generation, kind, payload_json)
-       VALUES ($1, $2, $3, 1, 'DISPATCH_OPERATION', $4::jsonb)`,
-      [randomUUID(), input.runId, stepId, JSON.stringify(job)],
-    );
+    await queueDelivery(transaction, job);
   }
   return { stepId, approvalId: null };
 }
@@ -199,6 +195,16 @@ export function operationJob(row: DispatchRow): OperationJob {
   };
 }
 
+/** Asks the dispatcher to deliver a step. A remote step gets no delivery: customer workers claim it from PostgreSQL. */
+export async function queueDelivery(transaction: Transaction, job: OperationJob, delayMs = 0): Promise<void> {
+  await transaction.query(
+    `INSERT INTO outbox (id, run_id, step_id, generation, kind, payload_json, available_at)
+     SELECT $1, $2, id, $4, 'DISPATCH_OPERATION', $5::jsonb, now() + $6 * interval '1 millisecond'
+     FROM workflow_steps WHERE id = $3 AND kind <> 'REMOTE'`,
+    [randomUUID(), job.runId, job.operationId, job.dispatchGeneration, JSON.stringify(job), delayMs],
+  );
+}
+
 /** Replaces a step's delivery. The queue ignores a second job with one id, so a new delivery needs a new generation. */
 export async function dispatchNextGeneration(
   transaction: Transaction, row: DispatchRow, eventType: string, options: { delayMs?: number } = {},
@@ -208,11 +214,7 @@ export async function dispatchNextGeneration(
     "UPDATE workflow_steps SET dispatch_generation = $1 WHERE id = $2",
     [job.dispatchGeneration, row.id],
   );
-  await transaction.query(
-    `INSERT INTO outbox (id, run_id, step_id, generation, kind, payload_json, available_at)
-     VALUES ($1, $2, $3, $4, 'DISPATCH_OPERATION', $5::jsonb, now() + $6 * interval '1 millisecond')`,
-    [randomUUID(), row.run_id, row.id, job.dispatchGeneration, JSON.stringify(job), options.delayMs ?? 0],
-  );
+  await queueDelivery(transaction, job, options.delayMs);
   const sequence = await nextEventSequence(transaction, row.run_id);
   await transaction.query(
     `INSERT INTO audit_events (id, run_id, sequence, step_id, type, payload_json)

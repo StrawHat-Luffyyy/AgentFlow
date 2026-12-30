@@ -175,6 +175,7 @@ AgentFlow/
 │   ├── shared/              # Canonical JSON, queue contracts, shared schemas
 │   ├── telemetry/           # OpenTelemetry span exporters and attribute schemas
 │   └── ui/                  # Shared design system: Tailwind v4 theme, shadcn/ui components, AgentFlow mark
+├── examples/                # A worker for your own steps, in plain Node
 ├── evaluation-results/      # Evaluation evidence (real campaigns and labelled simulator output)
 ├── tests/
 │   ├── unit/                # Unit tests: Gemini adapter (mocked), auth, research, harness, evaluation
@@ -228,6 +229,7 @@ When a worker process crashes abruptly (e.g. `SIGKILL` or hardware power loss):
 AgentFlow does **not** claim universal exactly-once execution across arbitrary uncoordinated systems (an impossibility over fallible networks). Instead, side-effect safety is achieved through an explicit contract:
 - **Cooperating Receivers (`RECEIVER_IDEMPOTENT_WRITE`):** The runtime supplies a deterministic idempotency key derived from the trial/workflow envelope. If a worker crashes after the receiver commits but before the local checkpoint commits, the retried request presents the same key, allowing the receiver to return the existing receipt without duplicate side effects.
 - **Non-Cooperating Receivers (`UNSAFE_WRITE`):** If a crash occurs after an uncoordinated write, the outcome is fundamentally ambiguous. AgentFlow halts the run in `UNKNOWN` state and flags it for `RECONCILIATION`, refusing to blindly resend.
+- **Steps on Your Own Workers (`REMOTE`):** The same rules hold. AgentFlow cannot see when your worker sends a write, so it treats a claimed `UNSAFE_WRITE` step as sent: if the worker disappears, the run waits for reconciliation. A write that sends the step's `idempotencyKey` can be declared `RECEIVER_IDEMPOTENT_WRITE` and is retried.
 
 ---
 
@@ -363,7 +365,7 @@ Flags: `--acts 1,3` runs a subset; `--keep-data` keeps earlier demo runs (e.g. a
 - **Context Minimization Is Not a Fault-Tolerance Result:** Declaring `inputs` is prompt design that any orchestrator's workflow author could do. Its savings are reported as their own ablation, with the same prompts given to every system in a `--context minimal` campaign, and are never credited to AgentFlow's recovery mechanisms. Scripted-provider reductions are word-count estimates of the JSON prompt (`estimated`). Only live provider runs give `reported` billed reductions.
 - **Budgets Are Checked Between Calls:** A budget is evaluated before each provider call and after each response, never mid-call, so one call can overshoot by its own size. Calls whose usage the provider did not report (provenance `unknown`, for example lost responses) cannot be charged; they are reported as `unreportedCalls`. Cost accuracy depends entirely on the configured price table. A run with `maxCostUsd` stops when a provider does answer but the answer cannot be priced.
 - **Campaign Cost Guard:** Live campaigns require `--max-campaign-tokens`. The runner stops before the next trial once the reported tokens spent reach the ceiling, so the trial in progress can overshoot it. `--dry-run` projections are planning estimates, not usage.
-- **Closed Step and Tool Set:** Workflows are composed only from built-in handlers: the deterministic handlers of the reference and default workflows, the `approval` gate, two publish tools (`publish-report`, `publish-approved-report`) declared `RECEIVER_IDEMPOTENT_WRITE` or `UNSAFE_WRITE`, and AGENT steps whose only registered tool is `read-source`. Adding a handler or tool means changing `packages/shared` (schema), `packages/runtime` or `packages/research` (handler), and the worker's registries. There is no SDK. The other effect classes (`PURE`, `REPEATABLE_READ`, `TRANSACTIONAL_LOCAL_WRITE`, `RECONCILIABLE_WRITE`) are defined but not accepted on tool steps.
+- **Closed Tool Set:** Your own code runs as `REMOTE` steps on your own workers (section 13.9). Everything else is built in: the deterministic handlers of the reference and default workflows, the `approval` gate, two publish tools (`publish-report`, `publish-approved-report`) declared `RECEIVER_IDEMPOTENT_WRITE` or `UNSAFE_WRITE`, and AGENT steps whose only registered tool is `read-source`. Adding a built-in handler or a tool for agent steps means changing `packages/shared` (schema), `packages/runtime` or `packages/research` (handler), and the worker's registries. There is no SDK yet, so a remote worker speaks HTTP itself. The other effect classes (`PURE`, `REPEATABLE_READ`, `TRANSACTIONAL_LOCAL_WRITE`, `RECONCILIABLE_WRITE`) are defined but not accepted on tool steps; remote steps also accept `PURE` and `REPEATABLE_READ`.
 - **Reconcile UI Not End-to-End Tested:** Operators resolve `UNKNOWN` effects from the run page (or `POST /tool-executions/:id/reconcile`). The API path is covered by the integration suite; the console's Reconcile dialog is not in the Playwright smoke tests, which have no way to produce an `UNKNOWN` effect.
 
 ### Threats to Validity
@@ -532,7 +534,7 @@ pnpm dev:web                        # the console still runs from Vite and proxi
 PostgreSQL and Redis must be running; the integration suite truncates `agentflow_test` only, so test files run serially (`--no-file-parallelism`).
 
 ```powershell
-# Complete test suite: 428 unit + 226 integration. The 6 live-provider tests are skipped here,
+# Complete test suite: 428 unit + 253 integration. The 6 live-provider tests are skipped here,
 # even when a key is set, so this never spends tokens.
 pnpm test
 
@@ -686,7 +688,7 @@ Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing sla
 | `POST /me/password` | `{currentPassword, newPassword}`. Ends every other session. `403 WRONG_PASSWORD` if the current one is wrong. |
 | `POST /me/email` · `POST /me/email/confirm` | `{email, currentPassword}` sends a link to the new address · `{token}` from that link, sent by the same account, stores it. |
 | `POST /me/provider/connect` · `POST /me/provider/disconnect` | `{currentPassword}`. Connecting answers with the `{url}` to go to. |
-| `POST /api-keys` · `GET /api-keys` | Issue a key: `{name, role or scopes, reviewerRoles?, expiresAt?}`. Roles: `viewer`, `developer`, `operator`, `reviewer`, `admin`. The answer's `token` is shown only once. Nobody can grant more than they hold · list the environment's keys, without secrets. Both need `keys:manage`. |
+| `POST /api-keys` · `GET /api-keys` | Issue a key: `{name, role or scopes, reviewerRoles?, expiresAt?}`. Roles: `viewer`, `developer`, `operator`, `reviewer`, `admin`, and `worker`, which can only run remote steps. The answer's `token` is shown only once. Nobody can grant more than they hold · list the environment's keys, without secrets. Both need `keys:manage`. |
 | `POST /api-keys/:id/rotate` | Replace a key with one that grants the same: `{overlapMs?}` is how long the old one keeps working (default one day, at most seven, `0` = not at all). Needs `keys:manage`. |
 | `DELETE /api-keys/:id` | Revoke a key from the next request on. Keys it created stay valid. Needs `keys:manage`. |
 | `GET /organizations` | Where the caller can act: each organisation with their role and its environments, and the current one. Not for API keys. |
@@ -714,7 +716,9 @@ Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing sla
 | `GET /usage` | Owner-wide usage per UTC day: `from`/`to`, default last 30 days, at most 92 days. |
 | `GET /approvals` | Pending, unexpired approvals your roles can decide (`runId` to filter). `decisionBlocked` says why you may not decide one, or is `null`. |
 | `POST /approvals/:id/decisions` | `{decisionRequestId, decision: "APPROVE"\|"REJECT", proposalHash, payloadHash}`. Needs the approval's reviewer role, and someone other than the run's starter where the environment has separate approvers (`403` otherwise). Resubmitting the same `decisionRequestId` replays the result. |
-| `POST /tool-executions/:id/reconcile` | Resolve an `UNKNOWN` effect: `{resolution: "CONFIRM_SUCCEEDED"\|"FAIL_FINAL", receiverId?, receipt?}` (both required to confirm). Needs the `operator` role; the audit event records who decided. |
+| `POST /tool-executions/:id/reconcile` | Resolve an `UNKNOWN` effect: `{resolution: "CONFIRM_SUCCEEDED"\|"FAIL_FINAL", receiverId?, receipt?}` (both required to confirm). For a remote step, the receipt becomes the step's output. Needs the `operator` role; the audit event records who decided. |
+| `POST /step-attempts/claim` | For your own workers: `{workerId, handlers, leaseMs?}` claims the oldest ready remote step with one of the handlers. Answers `{step}`, or `{step: null}` when there is none or the environment runs as many steps as it may. |
+| `POST /step-attempts/:id/heartbeat` · `/complete` · `/fail` | Keep the claim: `{leaseMs?}` · finish the step: `{output}`, which may be repeated · report a failure: `{message, retryable, code?, retryAfterMs?, effect?}`. `409` means the claim is lost: stop. `403` means another key claimed it. All four need `steps:execute`. |
 
 | Status | When |
 |---|---|
@@ -726,10 +730,33 @@ Bodies are JSON, at most 1 MB. Paths are case-sensitive and take no trailing sla
 | `429 QUOTA_EXCEEDED` | The environment has as many open runs as it may, has used its tokens for the day, or `maxTokens` is above `AGENTFLOW_MAX_RUN_TOKENS`. |
 | `503 OVERLOADED` | Too many password checks or PDF renders are waiting. |
 | `503 UNAVAILABLE` | PostgreSQL did not answer in time or is restarting; retry after `Retry-After` seconds. Repeat a `POST /runs` under the same `creationKey`. |
-| `403 FORBIDDEN` | Missing the role a decision or reconciliation needs, or deciding on a run you started where the environment has separate approvers. |
+| `403 FORBIDDEN` | Missing the role a decision or reconciliation needs, deciding on a run you started where the environment has separate approvers, or settling a step that another key claimed. |
 | `404 NOT_FOUND` | Not found, or owned by someone else. |
 | `409 CONFLICT` | State conflicts: a terminal run, a resolved approval, hash mismatch, a reused creation key or decision id, a duplicate immutable identity. |
 | `413 PAYLOAD_TOO_LARGE` | A body over 1 MB. |
+
+#### Running your own steps
+
+A step of kind `REMOTE` runs in a process of yours, which asks AgentFlow for work. AgentFlow never calls you and never sees your secrets.
+
+```json
+{ "steps": [
+  { "key": "total", "kind": "REMOTE", "handler": "order-total", "effectClass": "PURE", "timeoutMs": 60000 }
+] }
+```
+
+- **Input and output.** The first step gets the run's input, and each later one the output of the step before. The output is a JSON object.
+- **`effectClass`** says whether the step may run again after its worker disappears. `PURE`, `REPEATABLE_READ` and `RECEIVER_IDEMPOTENT_WRITE` are retried. `UNSAFE_WRITE` is not: the run waits until an operator says what happened. If such a step fails before it sent anything, report `"effect": "NONE"`, and it may be retried.
+- **Leases.** A claim holds for `leaseMs` (one minute by default) and each heartbeat renews it. `timeoutMs` limits the whole attempt. When a heartbeat answers `409`, stop: another worker may have the step.
+- **Nobody claims it.** The step then waits until the run's deadline, five minutes unless `deadlineMs` says otherwise.
+
+[`examples/remote-worker.mjs`](examples/remote-worker.mjs) is a complete worker without dependencies. Issue it an API key with the role `worker`:
+
+```bash
+curl -X POST http://localhost:3000/v1/api-keys -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" -d '{"name": "my worker", "role": "worker"}'
+AGENTFLOW_TOKEN=<the key> node examples/remote-worker.mjs
+```
 
 ### 10. Other Environment Variables
 
@@ -858,7 +885,7 @@ Real campaign directories contain `manifest.json` (source revision, hash of the 
 ## 16. Status
 
 - **TypeScript AgentFlow Runtime:** **IMPLEMENTED & EVALUATED (MVP scope)**  
-  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 428 unit and 226 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
+  Durable state machine, outbox dispatch, lease fencing, dual session-cookie and Bearer token auth, role-gated approvals, Google Gemini (`gemini-3.5-flash`) and Groq (`openai/gpt-oss-120b`) provider adapters, receiver contracts, and the `agentflow` terminal CLI are implemented and covered by 428 unit and 253 integration tests (plus 6 opt-in live-provider tests), a clean typecheck, and a clean build.
 - **Evaluation Artifacts:** **REAL SMALL-SAMPLE CAMPAIGNS + LABELLED SIMULATIONS**  
   Real process campaigns (280 trials plus two DEMO runs) and seeded simulator sweeps (4,900 modelled trials), reported separately.
 - **Python Execute → Remember → Control Prototype:** **UNIMPLEMENTED / CONCEPTUAL**  

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Database, withTenantTransaction } from "@agentflow/db";
 import type { OperationJob } from "@agentflow/shared";
-import { nextEventSequence, type TenantScope } from "./core.js";
+import { nextEventSequence, queueDelivery, type TenantScope } from "./core.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 import { loadRun } from "./runs.js";
 
@@ -64,11 +64,7 @@ export async function controlRun(
           workflowVersionId: run.workflow_version_id,
           dispatchGeneration: generation,
         };
-        await transaction.query(
-          `INSERT INTO outbox (id, run_id, step_id, generation, kind, payload_json)
-           VALUES ($1, $2, $3, $4, 'DISPATCH_OPERATION', $5::jsonb)`,
-          [randomUUID(), runId, step.id, generation, JSON.stringify(job)],
-        );
+        await queueDelivery(transaction, job);
       }
     } else {
       nextControl = "CANCEL_REQUESTED";

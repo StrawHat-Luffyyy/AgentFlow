@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { type Database, withTransaction, withTenantTransaction } from "@agentflow/db";
+import { type Database, type Transaction, withTransaction, withTenantTransaction } from "@agentflow/db";
 import { type ReconciliationDecision, type WorkflowDefinition, workflowDefinitionSchema } from "@agentflow/shared";
 import type { ClaimedOperation } from "./claims.js";
 import {
@@ -62,6 +62,7 @@ export async function reconcileToolExecution(
       step_id: string;
       position: number;
       step_status: string;
+      kind: string;
       idempotency_record_id: string;
       invocation_status: string;
       max_attempts: number;
@@ -71,7 +72,7 @@ export async function reconcileToolExecution(
     }>(
       `SELECT wr.id AS run_id, wr.lifecycle, wr.control, wr.wait_reason,
          wr.state_revision, wr.current_checkpoint_id, wr.workflow_version_id,
-         wv.definition_json, ws.id AS step_id, ws.position, ws.status AS step_status,
+         wv.definition_json, ws.id AS step_id, ws.position, ws.status AS step_status, ws.kind,
          ws.max_attempts, ws.retry_initial_ms, ws.retry_multiplier, ws.retry_cap_ms,
          te.idempotency_record_id, te.invocation_status
        FROM tool_executions te
@@ -124,7 +125,8 @@ export async function reconcileToolExecution(
       return loadRun(transaction, row.run_id);
     }
 
-    const output = {
+    // The next step expects what a remote step's worker would have returned, not AgentFlow's own receipt.
+    const output = row.kind === "REMOTE" ? decision.receipt! : {
       published: true,
       receiverId: decision.receiverId!,
       receipt: decision.receipt!,
@@ -230,102 +232,113 @@ export async function prepareToolExecution(
   operation: ClaimedOperation,
 ): Promise<PreparedToolExecution> {
   if (operation.kind !== "TOOL") throw new ConflictError("Operation is not a tool step");
-  return withTransaction(database, async (transaction) => {
-    await lockClaim(transaction, operation, claimedWork, "Tool invocation");
+  return withTransaction(database, (transaction) =>
+    beginExternalWrite(transaction, operation, { namespace: controlledPublicationNamespace, account: "controlled" }));
+}
 
-    const requestHash = hash(operation.input);
-    const key = `agentflow:${operation.runId}:${operation.operationId}:0`;
-    const scope = `run:${operation.runId}`;
-    const recordId = randomUUID();
-    await transaction.query(
-      `INSERT INTO idempotency_records
-         (id, run_id, operation_id, effect_ordinal, scope, tool_namespace,
-          idempotency_key, request_hash, status, receiver_account, retention_until)
-       VALUES ($1, $2, $3, 0, $4, $5, $6, $7, 'PREPARED', 'controlled',
-         now() + interval '30 days')
-       ON CONFLICT (operation_id, effect_ordinal) DO NOTHING`,
-      [recordId, operation.runId, operation.operationId, scope, controlledPublicationNamespace, key, requestHash],
-    );
-    const recordResult = await transaction.query<{
-      id: string;
-      request_hash: string;
-      idempotency_key: string;
-      tool_namespace: string;
-      status: string;
-    }>(
-      `SELECT id, request_hash, idempotency_key, tool_namespace, status
-       FROM idempotency_records WHERE operation_id = $1 AND effect_ordinal = 0
-       FOR UPDATE`,
-      [operation.operationId],
-    );
-    const record = recordResult.rows[0]!;
-    if (
-      record.request_hash !== requestHash || record.idempotency_key !== key ||
-      record.tool_namespace !== controlledPublicationNamespace
-    ) {
-      throw new ConflictError("Stable tool identity is bound to different request data");
-    }
-    if (record.status === "SUCCEEDED" || record.status === "FAILED_FINAL" || record.status === "UNKNOWN") {
-      throw new ConflictError(`Tool identity is already ${record.status}`);
-    }
-    if (operation.effectClass === "UNSAFE_WRITE" && record.status === "IN_FLIGHT") {
-      const prior = await transaction.query(
-        "SELECT 1 FROM tool_executions WHERE idempotency_record_id = $1 AND attempt_id <> $2 LIMIT 1",
-        [record.id, operation.attemptId],
-      );
-      if (prior.rowCount !== 0) {
-        throw new ConflictError("Unsafe tool outcome must be reconciled before another send");
-      }
-    }
+/** The same for every attempt at a step, so a receiver can recognise a repeated write. */
+export const stepIdempotencyKey = (step: { runId: string; operationId: string }) => `agentflow:${step.runId}:${step.operationId}:0`;
 
-    const toolExecutionId = randomUUID();
-    await transaction.query(
-      `INSERT INTO tool_executions
-         (id, run_id, step_id, attempt_id, effect_ordinal, tool_name, tool_version,
-          effect_class, request_hash, idempotency_record_id, invocation_status)
-       VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8, $9, 'PREPARED')
-       ON CONFLICT (attempt_id, effect_ordinal) DO NOTHING`,
-      [
-        toolExecutionId,
-        operation.runId,
-        operation.operationId,
-        operation.attemptId,
-        operation.handler,
-        operation.toolVersion,
-        operation.effectClass,
-        requestHash,
-        record.id,
-      ],
+/** Records, before anything is sent, that this attempt may write. From here on its loss leaves the outcome unknown. */
+export async function beginExternalWrite(
+  transaction: Transaction,
+  operation: ClaimedOperation,
+  receiver: { namespace: string; account: string },
+): Promise<PreparedToolExecution> {
+  await lockClaim(transaction, operation, claimedWork, "Tool invocation");
+
+  const requestHash = hash(operation.input);
+  const key = stepIdempotencyKey(operation);
+  const scope = `run:${operation.runId}`;
+  const recordId = randomUUID();
+  await transaction.query(
+    `INSERT INTO idempotency_records
+       (id, run_id, operation_id, effect_ordinal, scope, tool_namespace,
+        idempotency_key, request_hash, status, receiver_account, retention_until)
+     VALUES ($1, $2, $3, 0, $4, $5, $6, $7, 'PREPARED', $8,
+       now() + interval '30 days')
+     ON CONFLICT (operation_id, effect_ordinal) DO NOTHING`,
+    [recordId, operation.runId, operation.operationId, scope, receiver.namespace, key, requestHash, receiver.account],
+  );
+  const recordResult = await transaction.query<{
+    id: string;
+    request_hash: string;
+    idempotency_key: string;
+    tool_namespace: string;
+    status: string;
+  }>(
+    `SELECT id, request_hash, idempotency_key, tool_namespace, status
+     FROM idempotency_records WHERE operation_id = $1 AND effect_ordinal = 0
+     FOR UPDATE`,
+    [operation.operationId],
+  );
+  const record = recordResult.rows[0]!;
+  if (
+    record.request_hash !== requestHash || record.idempotency_key !== key ||
+    record.tool_namespace !== receiver.namespace
+  ) {
+    throw new ConflictError("Stable tool identity is bound to different request data");
+  }
+  if (record.status === "SUCCEEDED" || record.status === "FAILED_FINAL" || record.status === "UNKNOWN") {
+    throw new ConflictError(`Tool identity is already ${record.status}`);
+  }
+  if (operation.effectClass === "UNSAFE_WRITE" && record.status === "IN_FLIGHT") {
+    const prior = await transaction.query(
+      "SELECT 1 FROM tool_executions WHERE idempotency_record_id = $1 AND attempt_id <> $2 LIMIT 1",
+      [record.id, operation.attemptId],
     );
-    const execution = await transaction.query<{ id: string; request_hash: string; invocation_status: string }>(
-      `SELECT id, request_hash, invocation_status FROM tool_executions
-       WHERE attempt_id = $1 AND effect_ordinal = 0 FOR UPDATE`,
-      [operation.attemptId],
-    );
-    const executionRow = execution.rows[0]!;
-    if (executionRow.request_hash !== requestHash || executionRow.invocation_status !== "PREPARED") {
-      throw new ConflictError("Tool attempt has already left its prepared state");
+    if (prior.rowCount !== 0) {
+      throw new ConflictError("Unsafe tool outcome must be reconciled before another send");
     }
-    await transaction.query(
-      `UPDATE idempotency_records SET status = 'IN_FLIGHT',
-         first_sent_at = COALESCE(first_sent_at, now()), updated_at = now()
-       WHERE id = $1`,
-      [record.id],
-    );
-    await transaction.query(
-      `UPDATE tool_executions SET invocation_status = 'IN_FLIGHT', sent_at = now()
-       WHERE id = $1`,
-      [executionRow.id],
-    );
-    return {
-      toolExecutionId: executionRow.id,
-      idempotencyRecordId: record.id,
-      key,
+  }
+
+  const toolExecutionId = randomUUID();
+  await transaction.query(
+    `INSERT INTO tool_executions
+       (id, run_id, step_id, attempt_id, effect_ordinal, tool_name, tool_version,
+        effect_class, request_hash, idempotency_record_id, invocation_status)
+     VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8, $9, 'PREPARED')
+     ON CONFLICT (attempt_id, effect_ordinal) DO NOTHING`,
+    [
+      toolExecutionId,
+      operation.runId,
+      operation.operationId,
+      operation.attemptId,
+      operation.handler,
+      operation.toolVersion,
+      operation.effectClass,
       requestHash,
-      effectClass: operation.effectClass,
-      receiverNamespace: controlledPublicationNamespace,
-    };
-  });
+      record.id,
+    ],
+  );
+  const execution = await transaction.query<{ id: string; request_hash: string; invocation_status: string }>(
+    `SELECT id, request_hash, invocation_status FROM tool_executions
+     WHERE attempt_id = $1 AND effect_ordinal = 0 FOR UPDATE`,
+    [operation.attemptId],
+  );
+  const executionRow = execution.rows[0]!;
+  if (executionRow.request_hash !== requestHash || executionRow.invocation_status !== "PREPARED") {
+    throw new ConflictError("Tool attempt has already left its prepared state");
+  }
+  await transaction.query(
+    `UPDATE idempotency_records SET status = 'IN_FLIGHT',
+       first_sent_at = COALESCE(first_sent_at, now()), updated_at = now()
+     WHERE id = $1`,
+    [record.id],
+  );
+  await transaction.query(
+    `UPDATE tool_executions SET invocation_status = 'IN_FLIGHT', sent_at = now()
+     WHERE id = $1`,
+    [executionRow.id],
+  );
+  return {
+    toolExecutionId: executionRow.id,
+    idempotencyRecordId: record.id,
+    key,
+    requestHash,
+    effectClass: operation.effectClass,
+    receiverNamespace: receiver.namespace,
+  };
 }
 
 export async function publishToControlledReceiver(
@@ -463,74 +476,77 @@ export async function settleUnknownToolOutcome(
   operation: ClaimedOperation,
   error: UnknownEffectError,
 ) {
-  return withTransaction(database, async (transaction) => {
-    const locked = await transaction.query<FenceRow>(
-      `SELECT ${fenceColumnsSql}
-       FROM workflow_runs wr JOIN workflow_steps ws ON ws.run_id = wr.id
-       WHERE wr.id = $1 AND ws.id = $2 FOR UPDATE OF wr, ws`,
-      [operation.runId, operation.operationId],
-    );
-    const row = locked.rows[0];
-    assertFence(row, operation, claimedSettlement, "Unknown tool outcome");
-    if (row.control === "CANCEL_REQUESTED") {
-      return cancelLockedOperation(transaction, operation);
-    }
-    const failure = {
-      code: "EFFECT_OUTCOME_UNKNOWN",
-      effectClass: operation.effectClass,
-      message: error.message.slice(0, 1_000),
-    };
+  return withTransaction(database, (transaction) => commitUnknownEffect(transaction, operation, error.message));
+}
+
+/** Parks the run until someone settles the write, in the caller's transaction under the lease fence. */
+export async function commitUnknownEffect(transaction: Transaction, operation: ClaimedOperation, message: string) {
+  const locked = await transaction.query<FenceRow>(
+    `SELECT ${fenceColumnsSql}
+     FROM workflow_runs wr JOIN workflow_steps ws ON ws.run_id = wr.id
+     WHERE wr.id = $1 AND ws.id = $2 FOR UPDATE OF wr, ws`,
+    [operation.runId, operation.operationId],
+  );
+  const row = locked.rows[0];
+  assertFence(row, operation, claimedSettlement, "Unknown tool outcome");
+  if (row.control === "CANCEL_REQUESTED") {
+    return cancelLockedOperation(transaction, operation);
+  }
+  const failure = {
+    code: "EFFECT_OUTCOME_UNKNOWN",
+    effectClass: operation.effectClass,
+    message: message.slice(0, 1_000),
+  };
+  await transaction.query(
+    `UPDATE step_attempts SET status = 'FAILED', finished_at = now(),
+       error_class = 'TIMEOUT', retryable = false, error_json = $1::jsonb
+     WHERE id = $2 AND status = 'RUNNING'`,
+    [JSON.stringify(failure), operation.attemptId],
+  );
+  await transaction.query(
+    `UPDATE tool_executions SET invocation_status = 'UNKNOWN', completed_at = now()
+     WHERE attempt_id = $1 AND invocation_status = 'IN_FLIGHT'`,
+    [operation.attemptId],
+  );
+  await transaction.query(
+    `UPDATE idempotency_records SET status = 'UNKNOWN', updated_at = now()
+     WHERE operation_id = $1 AND status = 'IN_FLIGHT'`,
+    [operation.operationId],
+  );
+  await transaction.query(
+    `UPDATE workflow_steps SET status = 'UNKNOWN', lease_owner = NULL,
+       lease_expires_at = NULL, next_attempt_at = NULL, failure_json = $1::jsonb
+     WHERE id = $2`,
+    [JSON.stringify(failure), operation.operationId],
+  );
+  if (row.deadline_valid) {
     await transaction.query(
-      `UPDATE step_attempts SET status = 'FAILED', finished_at = now(),
-         error_class = 'TIMEOUT', retryable = false, error_json = $1::jsonb
-       WHERE id = $2 AND status = 'RUNNING'`,
-      [JSON.stringify(failure), operation.attemptId],
+      `UPDATE workflow_runs SET wait_reason = 'RECONCILIATION',
+         control = CASE WHEN control = 'PAUSE_REQUESTED' THEN 'PAUSED' ELSE control END
+       WHERE id = $1`,
+      [operation.runId],
     );
+  } else {
     await transaction.query(
-      `UPDATE tool_executions SET invocation_status = 'UNKNOWN', completed_at = now()
-       WHERE attempt_id = $1 AND invocation_status = 'IN_FLIGHT'`,
-      [operation.attemptId],
+      `UPDATE workflow_runs SET lifecycle = 'TIMED_OUT', wait_reason = 'NONE',
+         failure_json = jsonb_build_object('code', 'RUN_DEADLINE_EXCEEDED'),
+         finished_at = now() WHERE id = $1`,
+      [operation.runId],
     );
-    await transaction.query(
-      `UPDATE idempotency_records SET status = 'UNKNOWN', updated_at = now()
-       WHERE operation_id = $1 AND status = 'IN_FLIGHT'`,
-      [operation.operationId],
-    );
-    await transaction.query(
-      `UPDATE workflow_steps SET status = 'UNKNOWN', lease_owner = NULL,
-         lease_expires_at = NULL, next_attempt_at = NULL, failure_json = $1::jsonb
-       WHERE id = $2`,
-      [JSON.stringify(failure), operation.operationId],
-    );
-    if (row.deadline_valid) {
-      await transaction.query(
-        `UPDATE workflow_runs SET wait_reason = 'RECONCILIATION',
-           control = CASE WHEN control = 'PAUSE_REQUESTED' THEN 'PAUSED' ELSE control END
-         WHERE id = $1`,
-        [operation.runId],
-      );
-    } else {
-      await transaction.query(
-        `UPDATE workflow_runs SET lifecycle = 'TIMED_OUT', wait_reason = 'NONE',
-           failure_json = jsonb_build_object('code', 'RUN_DEADLINE_EXCEEDED'),
-           finished_at = now() WHERE id = $1`,
-        [operation.runId],
-      );
-    }
-    const sequence = await nextEventSequence(transaction, operation.runId);
-    await transaction.query(
-      `INSERT INTO audit_events
-         (id, run_id, sequence, step_id, attempt_id, type, payload_json)
-       VALUES ($1, $2, $3, $4, $5, 'EFFECT_OUTCOME_UNKNOWN', $6::jsonb)`,
-      [
-        randomUUID(),
-        operation.runId,
-        sequence,
-        operation.operationId,
-        operation.attemptId,
-        JSON.stringify(failure),
-      ],
-    );
-    return { unknown: true, timedOut: !row.deadline_valid };
-  });
+  }
+  const sequence = await nextEventSequence(transaction, operation.runId);
+  await transaction.query(
+    `INSERT INTO audit_events
+       (id, run_id, sequence, step_id, attempt_id, type, payload_json)
+     VALUES ($1, $2, $3, $4, $5, 'EFFECT_OUTCOME_UNKNOWN', $6::jsonb)`,
+    [
+      randomUUID(),
+      operation.runId,
+      sequence,
+      operation.operationId,
+      operation.attemptId,
+      JSON.stringify(failure),
+    ],
+  );
+  return { unknown: true, timedOut: !row.deadline_valid };
 }

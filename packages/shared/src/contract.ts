@@ -5,16 +5,20 @@
 import { z } from "zod";
 import {
   acceptInvitationSchema,
-  apiRoles,
   apiScopes,
   approvalDecisionSchema,
   changeMemberSchema,
+  claimStepSchema,
+  completeStepSchema,
   createApiKeySchema,
   createInvitationSchema,
   createRunSchema,
   createWorkflowSchema,
   createWorkflowVersionSchema,
   effectClasses,
+  failStepSchema,
+  heartbeatStepSchema,
+  memberRoles,
   reconciliationDecisionSchema,
   rotateApiKeySchema,
   runControls,
@@ -150,6 +154,7 @@ const attemptSchema = named("Attempt", z.object({
   attemptNo: count,
   epoch: count,
   workerId: z.string(),
+  claimedBy: z.string().nullable().meta({ description: "Who claimed it through the API. Null for AgentFlow's own workers." }),
   status: openEnum(["RUNNING", "SUCCEEDED", "FAILED", "ABANDONED", "CANCELLED"]),
   startedAt: timestamp,
   deadlineAt: timestamp,
@@ -347,7 +352,7 @@ const limitsSchema = named("Limits", z.object({
 
 const scopes = z.array(openEnum(apiScopes));
 const reviewerRoles = z.array(z.string());
-const memberRole = openEnum([...Object.keys(apiRoles), "owner"]);
+const memberRole = openEnum([...memberRoles, "owner"]);
 
 const apiKeySchema = named("ApiKey", z.object({
   id: z.string(),
@@ -386,6 +391,28 @@ const invitationSchema = named("Invitation", z.object({
 const activeKeys = z.array(z.object({ id: z.string(), name: z.string() }))
   .meta({ description: "API keys this person created that still work." });
 const tenant = { orgId: id, environmentId: id };
+
+const claimedStepSchema = named("ClaimedStep", z.object({
+  attemptId: id.meta({ description: "Names this claim in the calls that follow." }),
+  runId: id,
+  stepId: id,
+  stepKey: z.string(),
+  handler: z.string(),
+  effectClass: openEnum(effectClasses),
+  input: json.meta({ description: "The run's input for the first step, otherwise what the step before returned." }),
+  attemptNo: count,
+  maxAttempts: count,
+  idempotencyKey: z.string().meta({ description: "The same for every attempt at this step. Send it with an external write, so the receiver can tell a repeat." }),
+  leaseMs: count.meta({ description: "The claim is lost this long after it was made, unless a heartbeat renews it." }),
+  leaseExpiresAt: timestamp,
+  deadlineAt: timestamp.meta({ description: "When the attempt times out, whether or not the lease is renewed." }),
+}));
+const settledStepSchema = named("SettledStep", z.object({
+  attemptId: id,
+  runId: id,
+  stepStatus: openEnum(stepStatuses).meta({ description: "UNKNOWN waits for someone to reconcile the write. CANCELLED means the run was cancelled and the result discarded." }),
+  nextAttemptAt: timestamp.nullable(),
+}));
 
 const approvalListSchema = named("ApprovalList", z.object({ approvals: z.array(approvalSchema) }));
 
@@ -525,8 +552,31 @@ export const operations = {
   },
   reconcileToolExecution: {
     method: "post", path: "/tool-executions/{id}/reconcile", scope: "effects:reconcile", summary: "Settle an external write whose outcome is unknown",
-    description: "Confirming needs both `receiverId` and `receipt`.",
+    description: "Confirming needs both `receiverId` and `receipt`. For a remote step, `receipt` becomes what the step returned.",
     body: reconciliationDecisionSchema, response: runSchema,
+  },
+
+  claimStep: {
+    method: "post", path: "/step-attempts/claim", scope: "steps:execute", summary: "Claim the oldest ready remote step",
+    description: "`step` is null when no step with one of these handlers is ready, or the environment runs as many steps as it may. " +
+      "Then wait before asking again: a second is enough, and requests are limited per environment.",
+    body: claimStepSchema, response: named("StepClaim", z.object({ step: claimedStepSchema.nullable() })),
+  },
+  heartbeatStep: {
+    method: "post", path: "/step-attempts/{id}/heartbeat", scope: "steps:execute", summary: "Renew a claim",
+    description: "Send one every third of `leaseMs`. 409 means the claim is lost: stop the work, because its result would be refused.",
+    body: heartbeatStepSchema, response: named("StepLease", z.object({ attemptId: id, leaseMs: count, leaseExpiresAt: timestamp })),
+  },
+  completeStep: {
+    method: "post", path: "/step-attempts/{id}/complete", scope: "steps:execute", summary: "Record what a claimed step returned",
+    description: "`output` becomes the input of the next step. Repeating the call with the same output is safe. 409 means the claim is lost and nothing was recorded.",
+    body: completeStepSchema, response: settledStepSchema,
+  },
+  failStep: {
+    method: "post", path: "/step-attempts/{id}/fail", scope: "steps:execute", summary: "Record that a claimed step failed",
+    description: "Runs it again if `retryable`, while attempts are left. A step declared `UNSAFE_WRITE` waits for someone to reconcile it instead, " +
+      "unless `effect` is `NONE`: nothing was written.",
+    body: failStepSchema, response: settledStepSchema,
   },
 
   getUsage: {

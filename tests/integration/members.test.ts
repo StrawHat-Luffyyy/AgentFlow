@@ -5,7 +5,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createDatabase, migrate, type Database } from "@agentflow/db";
 import { createApiKey, createInvitation, personalTenant, type TenantScope } from "../../packages/runtime/src/index.ts";
-import { apiRoles, apiScopes, type ApiRole } from "@agentflow/shared";
+import { apiRoles, apiScopes, memberRoles, type ApiRole } from "@agentflow/shared";
 import { Queue } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../../apps/api/src/app.ts";
@@ -89,9 +89,10 @@ describe("joining", () => {
   });
 
   it("gives each role exactly its scopes", async () => {
-    for (const role of Object.keys(apiRoles) as ApiRole[]) {
+    for (const role of memberRoles) {
       expect([role, (await call(await newMember(role), "GET", "/me")).body.scopes]).toEqual([role, [...apiRoles[role]]]);
     }
+    expect((await call(owner, "POST", "/invitations", { name: "x", role: "worker" })).status).toBe(400); // for keys only
   }, 30_000);
 
   it("adds an organisation to an existing login without carrying the roles they hold in their own", async () => {

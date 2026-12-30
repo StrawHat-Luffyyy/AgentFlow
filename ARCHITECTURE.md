@@ -38,7 +38,8 @@ Sections 1 to 3 describe the code as it is at `c7f3b85`. Sections 4 to 9 describ
 3. A worker claims the step in PostgreSQL. The claim takes a time-limited lease and increments the step's epoch.
 4. The worker executes, renewing the lease on a heartbeat. Each model response is journalled in its own transaction.
 5. Completion commits the result, attempt, checkpoint, next step and next outbox row together, only if the epoch still matches.
-6. The scheduler repairs what crashes leave behind: expired leases, due retries, deadlines and lost deliveries. Each repair is its own transaction. A delivery counts as lost only when the queue says it no longer holds the job.
+6. A remote step follows the same path, except that a customer's worker claims it over HTTPS and no queue is involved (Decision 3).
+7. The scheduler repairs what crashes leave behind: expired leases, due retries, deadlines and lost deliveries. Each repair is its own transaction. A delivery counts as lost only when the queue says it no longer holds the job.
 
 ## 3. Invariants
 
@@ -105,6 +106,11 @@ Each entry records the choice, the reason, and what would change it.
 **Choice.** A developer writes step handlers with the SDK and runs them in their own process. That process claims work from AgentFlow over HTTPS using the same lease and epoch protocol internal workers use.
 **Reason.** This removes the closed handler set (D-01) without executing untrusted code in the platform. Customer secrets stay with the customer. The existing fencing design already fits an untrusted, unreliable worker.
 **Cost.** Developers must run a process. For quick starts, `agentflow dev` runs one locally.
+**Status.** The protocol exists since migration 0027, the SDK and `agentflow dev` do not. A step of kind `REMOTE` names a handler and an effect class. A worker holds an API key with the scope `steps:execute` and uses four `/v1` operations: claim, heartbeat, complete and fail. `packages/runtime/src/remote.ts` runs them through the same claim, fence and commit functions as our own workers, under row-level security.
+**No queue.** Remote steps have no outbox row and never reach BullMQ. A worker asks for the handlers it has, and PostgreSQL gives it the oldest ready step with `SKIP LOCKED`. Workers poll, about once a second when idle; holding the request open until there is work can be added later.
+**Identity of a claim.** The attempt's id stands for one step under one epoch. Only the principal that claimed an attempt may settle it, so a second key in the same environment cannot.
+**Writes.** AgentFlow does not see when a worker sends a write, so for the two write classes it records one as in flight in the claim itself. Losing such a worker during an `UNSAFE_WRITE` therefore always leaves the outcome `UNKNOWN`, even if nothing was sent. So does a reported failure, unless the worker says that nothing was sent.
+**Left out.** No tables for worker tokens or registered handlers: API keys do the first, and each claim names its handlers. So nothing warns of a step that no worker can run; it waits until the run's deadline.
 **Revisit if.** Customers ask for hosted execution. That is a separate product with its own isolation design, such as microVMs, and must not be approximated with an in-process sandbox.
 
 ### Decision 4: Workflows stay declarative
@@ -158,6 +164,7 @@ Each entry records the choice, the reason, and what would change it.
 | Operator | Developer, plus reconcile unknown effects |
 | Reviewer | Read runs awaiting review and decide approvals |
 | Admin | All of the above, plus members, keys, webhooks and limits |
+| Worker | Claim and settle remote steps, and nothing else. For keys only, not for members |
 | Owner | Admin, plus billing and organisation deletion |
 
 ### Decision 9: Webhooks use the outbox pattern
@@ -169,7 +176,7 @@ Each entry records the choice, the reason, and what would change it.
 
 **Choice.** Enforce per-environment concurrency when a step is claimed, in PostgreSQL. Dispatch takes ready steps round-robin across environments.
 **Reason.** Limits checked only at the queue would break invariant 1.
-**Status.** Exists since migration 0024. The queue is first in, first out, so the dispatcher keeps it only as long as the workers can empty it between two passes, and the rest waits in the outbox. Each free place goes to the environment with the least work running or queued, and a delivery goes to the front of the queue if its turn comes before that of the one there. `claimOperation` counts an environment's running steps under a lock before it commits; a refused step gets a new delivery. Limits are columns of `environments`, where NULL means the installation's default, and only the operator can set them (`pnpm limits`). Fairness is between environments, not between the members or workflows of one.
+**Status.** Exists since migration 0024. The queue is first in, first out, so the dispatcher keeps it only as long as the workers can empty it between two passes, and the rest waits in the outbox. Each free place goes to the environment with the least work running or queued, and a delivery goes to the front of the queue if its turn comes before that of the one there. `claimOperation` counts an environment's running steps under a lock before it commits; a refused step gets a new delivery. Steps on customers' own workers count towards the limit but not in the turns, because they take no worker slot of ours. Limits are columns of `environments`, where NULL means the installation's default, and only the operator can set them (`pnpm limits`). Fairness is between environments, not between the members or workflows of one.
 
 ### Decision 11: Licence
 
@@ -207,13 +214,12 @@ Each entry records the choice, the reason, and what would change it.
 | `audit_log` | Append-only record of access and administration, separate from run events |
 | `usage_daily` | Totals derived from `usage_records`. Limits are columns of `environments` (since 0024) |
 | `webhook_endpoints`, `webhook_deliveries` | Decision 9 |
-| `worker_tokens`, `handler_registrations` | Decision 3 |
 
 `usage_records` remains the only source for billing. Aggregates can always be rebuilt from it.
 
 ## 7. Code structure
 
-`packages/runtime/src/index.ts` lists the package's exports. The code is split by concern: `runs`, `claims`, `completion`, `failure`, `control`, `approvals`, `effects`, `harness-ops`, `repair` and `usage`. One shared fence (`fence.ts`: `lockClaim`, `assertFence`) replaced the repeated predicates, with the allowed control states as an explicit argument. That prevents a repeat of R-01.
+`packages/runtime/src/index.ts` lists the package's exports. The code is split by concern: `runs`, `claims`, `completion`, `failure`, `control`, `approvals`, `effects`, `remote`, `harness-ops`, `repair` and `usage`. One shared fence (`fence.ts`: `lockClaim`, `assertFence`) replaced the repeated predicates, with the allowed control states as an explicit argument. That prevents a repeat of R-01.
 
 Planned: the reference workflow and scripted providers move behind a plugin registration that the production entry points do not load by default.
 

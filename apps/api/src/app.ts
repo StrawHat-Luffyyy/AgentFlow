@@ -34,8 +34,11 @@ import {
   assertInvitationOpen,
   assertNameFree,
   changeMember,
+  claimRemoteStep,
+  completeRemoteStep,
   createApiKey,
   createInvitation,
+  failRemoteStep,
   findAccount,
   getApprovalReviewerRole,
   getRun,
@@ -55,6 +58,7 @@ import {
   listAuditLog,
   listAvailableProviders,
   getEnvironmentLimits,
+  heartbeatRemoteStep,
   homeTenant,
   listInvitations,
   listMembers,
@@ -500,6 +504,17 @@ export function createApp(
 
   serve("reconcileToolExecution", ({ id, body }, _request, response) =>
     reconcileToolExecution(database, tenantOf(response), id, body, principalOf(response).id));
+
+  // The remote worker protocol. PostgreSQL decides every claim; these steps are never in the queue.
+  serve("claimStep", async ({ body }, _request, response) => ({
+    step: await claimRemoteStep(database, tenantOf(response), principalOf(response).id, body, options.runLimits ?? {}),
+  }));
+  serve("heartbeatStep", ({ id, body }, _request, response) =>
+    heartbeatRemoteStep(database, tenantOf(response), principalOf(response).id, id, body.leaseMs));
+  serve("completeStep", ({ id, body }, _request, response) =>
+    completeRemoteStep(database, tenantOf(response), principalOf(response).id, id, body.output));
+  serve("failStep", ({ id, body }, _request, response) =>
+    failRemoteStep(database, tenantOf(response), principalOf(response).id, id, body));
 
   serve("listPendingApprovals", async ({ query }, _request, response) => {
     const principal = principalOf(response);

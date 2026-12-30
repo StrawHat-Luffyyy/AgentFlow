@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { createDatabase, migrate, type Database } from "@agentflow/db";
 import { AgentHarness, ProviderRegistry, ToolRegistry } from "@agentflow/harness";
 import { ScriptedResearchProvider } from "@agentflow/research";
+import { repairScheduling } from "../../packages/runtime/src/index.ts";
 import { errorSchema, operations, type Operation, type OperationName } from "../../packages/shared/src/contract.ts";
 import { Queue, type Job } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -147,6 +148,24 @@ describe("every operation answers as documented", () => {
     await database.query("UPDATE workflow_runs SET wait_reason = 'RECONCILIATION' WHERE id = $1", [run.id]);
     expect((await call("listRunToolExecutions", { id: run.id })).executions).toMatchObject([{ invocationStatus: "UNKNOWN", receipt: null }]);
     expect((await call("reconcileToolExecution", { id: execution, body: { resolution: "FAIL_FINAL" } })).lifecycle).toBe("FAILED");
+  });
+
+  it("for a step that a customer's worker runs", async () => {
+    const workflow = await call("createWorkflow", { body: { name: `v1-remote-${suffix}` } });
+    const version = await call("createWorkflowVersion", { id: workflow.id, body: { version: 1, definition: { steps: [
+      { key: "charge", kind: "REMOTE", handler: "v1-charge", effectClass: "RECEIVER_IDEMPOTENT_WRITE" },
+    ] } } });
+    const claim = { workerId: "v1", handlers: ["v1-charge"] };
+    expect(await call("claimStep", { body: claim })).toEqual({ step: null });
+    const run = await call("createRun", { body: { workflowVersionId: version.id, input: { cents: 5 }, retryPolicy: { initialBackoffMs: 0, maxBackoffMs: 0 } } });
+    const { step: first } = await call("claimStep", { body: claim });
+    expect(first).toMatchObject({ runId: run.id, input: { cents: 5 }, attemptNo: 1 });
+    await call("heartbeatStep", { id: first.attemptId, body: {} });
+    expect(await call("failStep", { id: first.attemptId, body: { message: "busy", retryable: true } })).toMatchObject({ stepStatus: "RETRY_WAIT" });
+    await repairScheduling(database, 60_000);
+    const { step: second } = await call("claimStep", { body: claim });
+    expect((await call("completeStep", { id: second.attemptId, body: { output: { charged: true } } })).stepStatus).toBe("SUCCEEDED");
+    expect(await call("getRun", { id: run.id })).toMatchObject({ publicStatus: "SUCCEEDED" });
   });
 
   it("for keys, members, invitations and the audit log", async () => {
