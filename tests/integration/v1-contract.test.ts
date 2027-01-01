@@ -79,7 +79,7 @@ beforeAll(async () => {
   // Tokens equal the ids here, for short tests.
   server = createApp(database, queue, [owner, guest].map((id) => ({
     id, roles: ["operator", "research-reviewer"], tokenHash: createHash("sha256").update(id).digest("hex"),
-  })), { plugins: new PluginRegistry([researchPlugin]) }).listen(0, "127.0.0.1");
+  })), { plugins: new PluginRegistry([researchPlugin]), webhookKey: "k".repeat(32) }).listen(0, "127.0.0.1");
   await once(server, "listening");
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -168,6 +168,17 @@ describe("every operation answers as documented", () => {
     const { step: second } = await call("claimStep", { body: claim });
     expect((await call("completeStep", { id: second.attemptId, body: { output: { charged: true } } })).stepStatus).toBe("SUCCEEDED");
     expect(await call("getRun", { id: run.id })).toMatchObject({ publicStatus: "SUCCEEDED" });
+  });
+
+  it("for webhooks", async () => {
+    const { endpoint } = await call("createWebhookEndpoint", { body: { url: "https://hooks.example.com/v1" } });
+    expect((await call("listWebhookEndpoints")).endpoints).toHaveLength(1);
+    expect((await call("changeWebhookEndpoint", { id: endpoint.id, body: { description: "changed" } })).description).toBe("changed");
+    await call("rotateWebhookSecret", { id: endpoint.id });
+    const delivery = await call("testWebhookEndpoint", { id: endpoint.id });
+    expect((await call("listWebhookDeliveries", { id: endpoint.id, query: "status=PENDING" })).deliveries).toMatchObject([{ id: delivery.id }]);
+    await call("redeliverWebhook", { id: delivery.id });
+    await call("deleteWebhookEndpoint", { id: endpoint.id });
   });
 
   it("for keys, members, invitations and the audit log", async () => {

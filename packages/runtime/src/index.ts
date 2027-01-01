@@ -139,6 +139,22 @@ export {
 } from "./api-keys.js";
 export { type Grant, type MemberRole } from "./grants.js";
 export {
+  type ClaimedWebhook,
+  type WebhookDelivery,
+  type WebhookEndpoint,
+  type WebhookOutcome,
+  changeWebhookEndpoint,
+  claimWebhooks,
+  createWebhookEndpoint,
+  deleteWebhookEndpoint,
+  listWebhookDeliveries,
+  listWebhookEndpoints,
+  redeliverWebhook,
+  rotateWebhookSecret,
+  settleWebhook,
+  testWebhookEndpoint,
+} from "./webhooks.js";
+export {
   type Invitation,
   type Member,
   acceptInvitation,

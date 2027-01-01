@@ -427,7 +427,7 @@ export interface Limits {
 export interface ApiKey {
   id: string;
   name: string;
-  scopes: Array<"runs:read" | "runs:write" | "workflows:write" | "approvals:decide" | "effects:reconcile" | "keys:manage" | "members:manage" | "audit:read" | "steps:execute" | (string & {})>;
+  scopes: Array<"runs:read" | "runs:write" | "workflows:write" | "approvals:decide" | "effects:reconcile" | "keys:manage" | "members:manage" | "audit:read" | "steps:execute" | "webhooks:manage" | (string & {})>;
   reviewerRoles: string[];
   createdBy: string;
   createdAt: string;
@@ -463,6 +463,62 @@ export interface Invitation {
   expiresAt: string;
 }
 
+export interface WebhookEndpoint {
+  id: string;
+  url: string;
+  description: string;
+  /** Empty means all, later ones included. */
+  events: Array<"run.succeeded" | "run.failed" | "run.cancelled" | "run.timed_out" | "run.budget_exceeded" | "run.needs_attention" | "approval.requested" | (string & {})>;
+  /** While false, no events are recorded for it, and what is still pending waits. */
+  enabled: boolean;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface IssuedWebhookEndpoint {
+  endpoint: WebhookEndpoint;
+  /** Verifies the signatures. Shown here and never again. */
+  secret: string;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  endpointId: string;
+  eventId: string;
+  eventType: "run.succeeded" | "run.failed" | "run.cancelled" | "run.timed_out" | "run.budget_exceeded" | "run.needs_attention" | "approval.requested" | "webhook.test" | (string & {});
+  /** DEAD means every attempt failed. It is sent again only on request. */
+  status: "PENDING" | "SUCCEEDED" | "DEAD" | (string & {});
+  attemptCount: number;
+  nextAttemptAt: string | null;
+  lastAttemptAt: string | null;
+  /** The HTTP status of the last answer, if there was one. */
+  lastStatus: number | null;
+  /** A code such as HTTP_500, OUTBOUND_TIMEOUT or DESTINATION_NOT_ALLOWED. */
+  lastError: string | null;
+  createdAt: string;
+  deliveredAt: string | null;
+}
+
+export interface WebhookEvent {
+  /** The same each time this event is sent. Use it to skip one that was handled already. */
+  id: string;
+  type: "run.succeeded" | "run.failed" | "run.cancelled" | "run.timed_out" | "run.budget_exceeded" | "run.needs_attention" | "approval.requested" | "webhook.test" | (string & {});
+  /** When it happened. Events can arrive out of order. */
+  timestamp: string;
+  /** Ids and states only: ask the API for the rest. Empty for `webhook.test`. */
+  data: {
+    runId?: string;
+    workflowId?: string;
+    workflowVersionId?: string;
+    /** The run's `publicStatus` when it happened. */
+    status?: "QUEUED" | "RUNNING" | "RETRY_WAIT" | "WAITING_APPROVAL" | "NEEDS_ATTENTION" | "PAUSE_REQUESTED" | "PAUSED" | "CANCEL_REQUESTED" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "TIMED_OUT" | "BUDGET_EXCEEDED" | (string & {});
+    approvalId?: string;
+    reviewerRole?: string;
+    /** When the approval expires. */
+    expiresAt?: string;
+  };
+}
+
 export interface ClaimedStep {
   /** Names this claim in the calls that follow. */
   attemptId: string;
@@ -496,10 +552,14 @@ export interface ApprovalList {
   approvals: Approval[];
 }
 
+export interface Done {
+  status: "ok";
+}
+
 export interface Caller {
   id: string;
   roles: string[];
-  scopes: Array<"runs:read" | "runs:write" | "workflows:write" | "approvals:decide" | "effects:reconcile" | "keys:manage" | "members:manage" | "audit:read" | "steps:execute" | (string & {})>;
+  scopes: Array<"runs:read" | "runs:write" | "workflows:write" | "approvals:decide" | "effects:reconcile" | "keys:manage" | "members:manage" | "audit:read" | "steps:execute" | "webhooks:manage" | (string & {})>;
   username?: string;
 }
 
@@ -581,6 +641,15 @@ export interface ApiKeyList {
   keys: ApiKey[];
 }
 
+export interface WebhookEndpointList {
+  endpoints: WebhookEndpoint[];
+}
+
+export interface WebhookDeliveryList {
+  deliveries: WebhookDelivery[];
+  nextCursor: string | null;
+}
+
 export interface MemberList {
   members: Member[];
 }
@@ -619,10 +688,6 @@ export interface Membership {
   member: Member;
   orgId: string;
   environmentId: string;
-}
-
-export interface Done {
-  status: "ok";
 }
 
 export interface AuditLog {
@@ -789,7 +854,7 @@ export type GetUsageQuery = {
 export type CreateApiKeyRequest = {
   name: string;
   role?: "viewer" | "developer" | "operator" | "reviewer" | "worker" | "admin" | undefined;
-  scopes?: Array<"runs:read" | "runs:write" | "workflows:write" | "approvals:decide" | "effects:reconcile" | "keys:manage" | "members:manage" | "audit:read" | "steps:execute"> | undefined;
+  scopes?: Array<"runs:read" | "runs:write" | "workflows:write" | "approvals:decide" | "effects:reconcile" | "keys:manage" | "members:manage" | "audit:read" | "steps:execute" | "webhooks:manage"> | undefined;
   /** Default: [] */
   reviewerRoles?: string[] | undefined;
   expiresAt?: string | undefined;
@@ -798,6 +863,36 @@ export type CreateApiKeyRequest = {
 export type RotateApiKeyRequest = {
   /** Default: 86400000 */
   overlapMs?: number | undefined;
+};
+
+export type CreateWebhookEndpointRequest = {
+  url: string;
+  /** Default: "" */
+  description?: string | undefined;
+  /** Default: [] */
+  events?: Array<"run.succeeded" | "run.failed" | "run.cancelled" | "run.timed_out" | "run.budget_exceeded" | "run.needs_attention" | "approval.requested"> | undefined;
+  /** Default: true */
+  enabled?: boolean | undefined;
+};
+
+export type ChangeWebhookEndpointRequest = {
+  url?: string | undefined;
+  description?: string | undefined;
+  events?: Array<"run.succeeded" | "run.failed" | "run.cancelled" | "run.timed_out" | "run.budget_exceeded" | "run.needs_attention" | "approval.requested"> | undefined;
+  enabled?: boolean | undefined;
+};
+
+export type RotateWebhookSecretRequest = {
+  /** Default: 86400000 */
+  overlapMs?: number | undefined;
+};
+
+export type ListWebhookDeliveriesQuery = {
+  /** Default: 50 */
+  limit?: number | undefined;
+  /** `nextCursor` of the previous page. */
+  cursor?: string | undefined;
+  status?: "PENDING" | "SUCCEEDED" | "DEAD" | undefined;
 };
 
 export type ChangeMemberRequest = {
@@ -1094,6 +1189,76 @@ export abstract class Operations {
    */
   revokeApiKey(id: string, options?: RequestOptions): Promise<ApiKey> {
     return this.send("DELETE", "/api-keys/{id}", { id }, options);
+  }
+
+  /**
+   * List webhook endpoints, newest first.
+   * Needs the scope `webhooks:manage`.
+   */
+  listWebhookEndpoints(options?: RequestOptions): Promise<WebhookEndpointList> {
+    return this.send("GET", "/webhook-endpoints", {}, options);
+  }
+
+  /**
+   * Have events sent to an address.
+   * The address must use https and lead to the public internet. 409 if webhooks are off on this installation, or the environment has as many endpoints as it may.
+   * Needs the scope `webhooks:manage`.
+   */
+  createWebhookEndpoint(body: CreateWebhookEndpointRequest, options?: RequestOptions): Promise<IssuedWebhookEndpoint> {
+    return this.send("POST", "/webhook-endpoints", { body }, options);
+  }
+
+  /**
+   * Change a webhook endpoint.
+   * What is left out stays as it is. The secret stays the same.
+   * Needs the scope `webhooks:manage`.
+   */
+  changeWebhookEndpoint(id: string, body?: ChangeWebhookEndpointRequest, options?: RequestOptions): Promise<WebhookEndpoint> {
+    return this.send("PATCH", "/webhook-endpoints/{id}", { id, body }, options);
+  }
+
+  /**
+   * Delete a webhook endpoint.
+   * What was not delivered yet is dropped.
+   * Needs the scope `webhooks:manage`.
+   */
+  deleteWebhookEndpoint(id: string, options?: RequestOptions): Promise<Done> {
+    return this.send("DELETE", "/webhook-endpoints/{id}", { id }, options);
+  }
+
+  /**
+   * Replace the secret of a webhook endpoint.
+   * During the overlap, deliveries carry a signature for each secret.
+   * Needs the scope `webhooks:manage`.
+   */
+  rotateWebhookSecret(id: string, body?: RotateWebhookSecretRequest, options?: RequestOptions): Promise<IssuedWebhookEndpoint> {
+    return this.send("POST", "/webhook-endpoints/{id}/rotate-secret", { id, body }, options);
+  }
+
+  /**
+   * Send a test event.
+   * Queues a `webhook.test`, whatever events the endpoint asked for.
+   * Needs the scope `webhooks:manage`.
+   */
+  testWebhookEndpoint(id: string, options?: RequestOptions): Promise<WebhookDelivery> {
+    return this.send("POST", "/webhook-endpoints/{id}/test", { id }, options);
+  }
+
+  /**
+   * What was sent to an endpoint, newest first.
+   * Needs the scope `webhooks:manage`.
+   */
+  listWebhookDeliveries(id: string, query?: ListWebhookDeliveriesQuery, options?: RequestOptions): Promise<WebhookDeliveryList> {
+    return this.send("GET", "/webhook-endpoints/{id}/deliveries", { id, query }, options);
+  }
+
+  /**
+   * Send an event again.
+   * With the same event id, at once, and with all its retries.
+   * Needs the scope `webhooks:manage`.
+   */
+  redeliverWebhook(id: string, options?: RequestOptions): Promise<WebhookDelivery> {
+    return this.send("POST", "/webhook-deliveries/{id}/redeliver", { id }, options);
   }
 
   /**

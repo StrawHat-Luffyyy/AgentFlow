@@ -63,12 +63,15 @@ describe("the packed SDK", () => {
         .step({ handler: "c", effectClass: "PURE", run: ({ content }) => ({ length: content.length }) });
     `);
     // The code shown in the documentation.
-    const shown = ["README.md", "packages/sdk/README.md"].map((file, index) => {
+    const shown = ["README.md", "packages/sdk/README.md"].flatMap((file) => {
       const text = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
       const code = [...text.matchAll(/```ts\r?\n(.*?)```/gs)].map((match) => match[1]!).filter((block) => block.includes("@agentflow/sdk"));
-      expect([file, code.length]).toEqual([file, 1]);
-      writeFileSync(join(project.directory, `shown${index}.ts`), code[0]!);
-      return `shown${index}.ts`;
+      expect(code, file).not.toEqual([]);
+      return code.map((block, index) => {
+        const name = `shown-${file.replaceAll("/", "-")}-${index}.ts`;
+        writeFileSync(join(project.directory, name), block);
+        return name;
+      });
     });
     // Declarations are checked too, and without DOM types, as in a server project.
     const options = `--noEmit --strict --exactOptionalPropertyTypes --noUncheckedIndexedAccess --skipLibCheck false --target ES2023 --lib ES2023 --types node --typeRoots "${modules}@types"`;

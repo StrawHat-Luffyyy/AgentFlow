@@ -143,5 +143,11 @@ export function breakingChanges(before: JsonObject, after: JsonObject): string[]
       else compareOperations(objectOf(operation), objectOf(now), at);
     }
   }
+  // What receivers are sent is like an answer: they must find everything they did before.
+  for (const [name, methods] of Object.entries(objectOf(before.webhooks))) {
+    const now = objectOf(objectOf(objectOf(after.webhooks)[name]).post);
+    if (now.requestBody === undefined) found.push(`webhook ${name}: removed`);
+    else found.push(...compareSchemas(contentOf(before, objectOf(objectOf(methods).post).requestBody), contentOf(after, now.requestBody), "response", `webhook ${name}`));
+  }
   return [...new Set(found)];
 }

@@ -14,4 +14,6 @@ const greetings = defineWorkflow<{ name: string }>({ name: "greetings" })
 await new Worker({ client, workflows: [greetings] }).run();
 ```
 
+`verifyWebhook` checks that a webhook came from AgentFlow and returns its event.
+
 Section 13.9 of the AgentFlow README describes it in full.

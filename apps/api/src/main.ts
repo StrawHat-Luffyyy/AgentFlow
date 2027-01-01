@@ -12,6 +12,7 @@ import { createOutboxDispatcher } from "./outbox.js";
 import { redisConnection } from "./redis.js";
 import { playwrightReportRenderer } from "./report-pdf.js";
 import { createRecoveryScheduler } from "./scheduler.js";
+import { createWebhookSender } from "./webhooks.js";
 
 const config = loadConfig();
 const credentials = readCredentials();
@@ -39,6 +40,7 @@ const scheduler = createRecoveryScheduler(
   config.DISPATCH_RECOVERY_MS,
   queue,
 );
+const webhooks = config.AGENTFLOW_WEBHOOK_KEY ? createWebhookSender(database, config.AGENTFLOW_WEBHOOK_KEY) : undefined;
 const modelPrices = modelPriceTableSchema.parse(config.AGENTFLOW_MODEL_PRICES ?? {});
 const models = allowedModels(config);
 const trustProxy = trustedProxies(config);
@@ -58,6 +60,7 @@ const app = createApp(database, queue, credentials, {
     maxTokens: config.AGENTFLOW_MAX_RUN_TOKENS,
     ...(models ? { allowedModels: models } : {}),
   },
+  ...(config.AGENTFLOW_WEBHOOK_KEY ? { webhookKey: config.AGENTFLOW_WEBHOOK_KEY } : {}),
   ...(trustProxy === undefined ? {} : { trustProxy }),
 });
 const onListening = () => console.log(`AgentFlow API listening on ${config.API_HOST ?? "all interfaces"}, port ${config.API_PORT}`);
@@ -72,6 +75,7 @@ server.on("error", (error: NodeJS.ErrnoException) => {
 });
 dispatcher.start();
 scheduler.start();
+webhooks?.start();
 
 let shuttingDown = false;
 async function shutdown(signal: string) {
@@ -79,7 +83,7 @@ async function shutdown(signal: string) {
   shuttingDown = true;
   console.log(`Received ${signal}; shutting down AgentFlow API`);
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  await scheduler.stop();
+  await Promise.all([scheduler.stop(), webhooks?.stop()]);
   await dispatcher.stop();
   await database.end();
   await telemetry.shutdown();

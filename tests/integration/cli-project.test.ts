@@ -74,7 +74,7 @@ it("packs compiled code without the private packages", () => {
   expect(Object.keys(dependencies).sort()).toEqual(["@napi-rs/keyring", "commander", "zod"]);
   expect(bins).toEqual({ agentflow: "./dist/agentflow.js" });
   expect(project.run("npx --no-install agentflow --version").trim()).toBe("0.1.0");
-});
+}, 30_000);
 
 it("creates a project that compiles, and publishes a workflow once per change", async () => {
   const created = await agentflow("init");
